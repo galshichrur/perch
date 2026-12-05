@@ -18,10 +18,15 @@ enum Updater {
     guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
     self.windowVisible = windowVisible
     Task { try? await Task.sleep(nanoseconds: 15_000_000_000); _ = await check() }
-    timer = Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in
+    // Every hour while awake. The timer stands still while the Mac sleeps, so waking up checks too,
+    // once the network is back.
+    timer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { _ in
       Task { @MainActor in _ = await check() }
     }
-    timer?.tolerance = 600
+    timer?.tolerance = 300
+    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+      Task { @MainActor in try? await Task.sleep(nanoseconds: 30_000_000_000); _ = await check() }
+    }
   }
 
   /// The window went out of sight or came back. A waiting update goes in when nobody is looking.
