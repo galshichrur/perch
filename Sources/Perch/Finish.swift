@@ -368,7 +368,11 @@ private struct FinishRow: View {
     case .look:
       pill(pr.ask != nil ? "Review" : "Open", Ask.new.color, filled: false) { store.open(pr.id, tab: .files) }
     case .back:
-      if pr.conflicting { pill("Fix conflicts", Status.blocked.color, filled: false) { nav.clash = pr.id } }
+      if pr.conflicting {
+        pill("Fix conflicts", Status.blocked.color, filled: false) { store.fixConflicts(pr) }
+          .disabled(store.relaying.contains(pr.id))
+          .help(store.chats[pr.id] != nil || Writers.shared.byPR[pr.id] != nil ? "Sends the conflicts to the agent that wrote it" : "Settle the conflicts here")
+      }
       // A review sends back the reviewer's words, which a failed check does not have: its output is on the page.
       else if pr.ciFailed && pr.status != .blocked { pill("See checks", Status.blocked.color, filled: false) { store.open(pr.id, tab: .checks) } }
       else { pill("Send back", Status.blocked.color, filled: false) { store.relay(pr) }.disabled(store.relaying.contains(pr.id)) }

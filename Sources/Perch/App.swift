@@ -1558,7 +1558,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       }
       // `--build` takes the picture of the build setup: the strip the Finish line shows, then the page in Settings.
       if args.contains("--build") {
-        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage(relay: .constant(false)) }
+        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage(relay: .constant(BuildWay.shared.back)) }
           .padding(z(36)).frame(width: 760).background(deskColor).font(.system(size: Zoom.s * 14)).toggleStyle(RowSwitch())
         let h = NSHostingView(rootView: page)
         let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 760, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)

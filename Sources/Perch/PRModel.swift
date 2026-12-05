@@ -1229,6 +1229,40 @@ final class PRStore: ObservableObject {
     relaySend(pr.id, key: pr.rounds.last?.key ?? "", note: pr.rounds.last?.note ?? pr.note, bodyKnown: nil, auto: false)
   }
 
+  /// Sends a pull request's conflicts to the agent that wrote it, the way a review goes back: the T3 Code chat
+  /// that opened it, which then opens, or else the agent session that wrote it. With neither, or when they do not
+  /// take it, Perch's own conflicts page opens.
+  func fixConflicts(_ pr: PR) {
+    let id = pr.id, number = Repos.number(of: id)
+    guard !relaying.contains(id) else { return }
+    let text = Relay.conflicts(number: number, repo: Repos.repo(of: id), head: pr.head, base: pr.base)
+    if demo { nav.clash = id; return }
+    if let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first, T3.cli != nil {
+      relaying.insert(id)
+      Task {
+        let ok = await T3.send(chat.id, text)
+        relaying.remove(id)
+        guard ok else { nav.clash = id; return }
+        Feel.play(.sent)
+        flash(chat.working ? "Sent to \(chat.title). It fixes the conflicts after what it is doing now" : "Sent the conflicts of #\(number) to \(chat.title)", for: 4)
+        T3.open(chat)
+      }
+      return
+    }
+    if let s = Writers.shared.byPR[id], !s.live, AgentRuns.shared.run(for: id)?.busy != true {
+      relaying.insert(id)
+      Task {
+        let ok = await AgentRuns.shared.reach(kind: s.kind, title: "Conflicts of #\(number)", prID: id, cwd: s.cwd, session: s.id, prompt: text)
+        relaying.remove(id)
+        guard ok else { nav.clash = id; return }
+        Feel.play(.sent)
+        flash("Sent the conflicts of #\(number) to the \(s.kind.title) session that wrote it", for: 4)
+      }
+      return
+    }
+    nav.clash = id
+  }
+
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
     guard !relaying.contains(id) else { return }
     let number = Repos.number(of: id), repo = Repos.repo(of: id), tag = "\(id)|\(key)"

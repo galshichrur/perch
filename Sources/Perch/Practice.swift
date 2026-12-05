@@ -21,6 +21,10 @@ final class BuildWay: ObservableObject {
   @Published private(set) var supported: [AgentKind] = []
   /// False until the first look is over, so nothing reads "not set up" before Perch knows.
   @Published private(set) var known = false
+  /// Repositories you said not to ask. They count as done, and the page can ask them again.
+  @Published private(set) var skipped = Set(UserDefaults.standard.stringArray(forKey: "buildSkipped") ?? [])
+  /// True once you closed the strip on the Finish line. It never comes back on its own: the sidebar keeps the count.
+  @Published private(set) var stripClosed = UserDefaults.standard.bool(forKey: "buildStripClosed")
   private var last = Date.distantPast
 
   /// The section a repository's AGENTS.md (or CLAUDE.md) carries, asking its agents to call the check.
@@ -41,18 +45,40 @@ final class BuildWay: ObservableObject {
     }
   }
 
-  var agentsDone: Bool { !supported.isEmpty && supported.allSatisfy { agents[$0] == .on } }
-  var reposDone: Bool { !Repos.all.isEmpty && Repos.all.allSatisfy { repos[$0] == .has } }
+  /// One connected agent is enough: you connect the ones you use. With only agents Perch cannot add its check to,
+  /// the sessions Perch starts carry it, so that counts too.
+  var agentsDone: Bool { supported.isEmpty ? !kinds.isEmpty : supported.contains { agents[$0] == .on } }
+  /// Your part of a repository is done once it asks, a pull request that asks waits for your merge, or you skipped it.
+  func repoDone(_ r: String) -> Bool {
+    if skipped.contains(r) { return true }
+    switch repos[r] { case .has?, .opened?: return true; default: return false }
+  }
+  var reposDone: Bool { !Repos.all.isEmpty && Repos.all.allSatisfy(repoDone) }
+  /// Repositories with nothing done yet, the ones a button can still ask.
+  var reposLeft: [String] { Repos.all.filter { repos[$0] == .missing && !skipped.contains($0) } }
   var steps: [Bool] { [agentsDone, reposDone, back] }
   var done: Int { steps.filter { $0 }.count }
   var complete: Bool { done == steps.count }
 
   /// The one thing to do next, in a few words, or nil when all is set.
   var next: String? {
-    if !agentsDone { return "Connect your agents, so they can check their own work" }
-    if !reposDone { return "Ask your repositories to use the check" }
-    if !back { return "Send reviews back to the agent that wrote the change" }
+    if !agentsDone { return "Connect the agent you build with, so it checks its own work" }
+    if !reposDone {
+      let left = Repos.all.filter { !repoDone($0) }.map(Repos.shortName)
+      return left.count == 1 ? "Ask \(left[0]) to use the check" : "Ask \(left.count) repositories to use the check"
+    }
+    if !back { return "Turn on sending reviews back to the agent" }
     return nil
+  }
+
+  func skip(_ r: String, _ on: Bool) {
+    if on { skipped.insert(r) } else { skipped.remove(r) }
+    UserDefaults.standard.set(Array(skipped), forKey: "buildSkipped")
+  }
+
+  func closeStrip() {
+    stripClosed = true
+    UserDefaults.standard.set(true, forKey: "buildStripClosed")
   }
 
   /// Looks at the agents and the repositories again, at most once a minute unless forced. A pull request Perch
@@ -133,10 +159,25 @@ final class BuildWay: ObservableObject {
   /// Opens a pull request that adds the section to the repository's AGENTS.md, or to CLAUDE.md when that is the
   /// only one there, on a new branch. Nothing changes on the main branch until you merge it.
   func ask(_ r: String) async {
-    let ok = await Asking.ask(.github, key: "", title: "Open a pull request in \(Repos.shortName(r))?",
-                              body: "It adds a short section to AGENTS.md (or CLAUDE.md, when that is the file there), asking agents to call Perch's check before they say a change is done. Nothing changes until you merge it.",
-                              allow: "Open the pull request", once: false)
-    guard ok else { return }
+    guard await confirm([r]) else { return }
+    await open(r)
+  }
+
+  /// One question for every repository not asked yet, then a pull request in each.
+  func askAll() async {
+    let left = reposLeft
+    guard !left.isEmpty, await confirm(left) else { return }
+    for r in left { await open(r) }
+  }
+
+  private func confirm(_ rs: [String]) async -> Bool {
+    let names = rs.map(Repos.shortName)
+    return await Asking.ask(.github, key: "", title: rs.count == 1 ? "Open a pull request in \(names[0])?" : "Open a pull request in \(rs.count) repositories?",
+                            body: (rs.count == 1 ? "It adds" : "Each one, in \(names.joined(separator: ", ")), adds") + " a short section to AGENTS.md (or CLAUDE.md, when that is the file there), asking agents to call Perch's check before they say a change is done. Nothing changes until you merge it.",
+                            allow: rs.count == 1 ? "Open the pull request" : "Open \(rs.count) pull requests", once: false)
+  }
+
+  private func open(_ r: String) async {
     repos[r] = .busy
     let b = Self.prefix + "-" + String(Int(Date().timeIntervalSince1970))
     func api(_ a: [String]) async -> (out: String, ok: Bool) {
@@ -259,31 +300,51 @@ struct BuildLoop: View {
   }
 }
 
-/// On the Finish line until all is set: the loop in small, how far along you are, and the one step to take.
+/// On the Finish line until you close it: the loop in small, how far along you are and the one step left. Once
+/// all is set it says so, and Done takes it away for good.
 struct BuildStrip: View {
   @ObservedObject var way = BuildWay.shared
 
   var body: some View {
-    if way.known, let next = way.next {
-      Button { SetupView.open(.t3) } label: {
-        HStack(spacing: z(14)) {
-          BuildLoop(way: way, big: false)
-          VStack(alignment: .leading, spacing: z(2)) {
-            Text("\(way.done) of 3 set up for building with agents").font(.system(size: Zoom.s * 13, weight: .semibold))
-            Text(next).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
+    if way.known, !way.stripClosed {
+      HStack(spacing: z(14)) {
+        Button { SetupView.open(.t3) } label: {
+          HStack(spacing: z(14)) {
+            if way.complete {
+              Image(systemName: "checkmark.circle.fill").font(.system(size: z(26))).foregroundStyle(Status.approved.color)
+            } else {
+              BuildLoop(way: way, big: false)
+            }
+            VStack(alignment: .leading, spacing: z(2)) {
+              Text(way.complete ? "All set up" : "\(way.done) of 3 set up for building with agents").font(.system(size: Zoom.s * 13, weight: .semibold))
+              Text(way.next ?? "Your agents check their own work, and fixes go back to them").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: z(8))
+            if !way.complete {
+              Text("Set up").font(.system(size: Zoom.s * 12.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+                .padding(.horizontal, z(12)).frame(height: z(28))
+                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+            }
           }
-          Spacer(minLength: z(8))
-          Text("Set up").font(.system(size: Zoom.s * 12.5, weight: .semibold)).foregroundStyle(Color.accentColor)
-            .padding(.horizontal, z(12)).frame(height: z(28))
-            .background(Capsule().fill(Color.accentColor.opacity(0.14)))
+          .contentShape(Rectangle())
         }
-        .padding(.horizontal, z(14)).padding(.vertical, z(12))
-        .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
-        .overlay(RoundedRectangle(cornerRadius: z(12), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
-        .contentShape(Rectangle())
+        .buttonStyle(Press())
+        .help("What your agents need so their work comes back checked")
+        if way.complete {
+          Button("Done") { withAnimation(.easeOut(duration: 0.2)) { way.closeStrip() } }
+            .font(.system(size: Zoom.s * 12.5, weight: .semibold)).buttonStyle(.plain).foregroundStyle(Status.approved.color)
+            .padding(.horizontal, z(12)).frame(height: z(28))
+            .background(Capsule().fill(Status.approved.color.opacity(0.14)))
+        } else {
+          IconButton(icon: "xmark", help: "Close. Build setup stays in Settings and in the sidebar") {
+            withAnimation(.easeOut(duration: 0.2)) { way.closeStrip() }
+          }
+        }
       }
-      .buttonStyle(Press())
-      .help("What your agents need so their work comes back checked")
+      .padding(.horizontal, z(14)).padding(.vertical, z(12))
+      .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
+      .overlay(RoundedRectangle(cornerRadius: z(12), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
+      .transition(.opacity)
     }
     EmptyView().task { await way.refresh() }
   }
@@ -299,8 +360,7 @@ struct BuildPage: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: z(26)) {
-      Text("Build wherever you like. These three steps ask your agents to check their own change before they say done, and send a review that asks for a fix back to the agent that wrote it, so more of what reaches you is ready.")
-        .font(.system(size: Zoom.s * 14)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      status
       BuildLoop(way: way).padding(.vertical, z(18)).padding(.horizontal, z(10))
         .background(RoundedRectangle(cornerRadius: z(14), style: .continuous).fill(Tone.card))
         .overlay(RoundedRectangle(cornerRadius: z(14), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
@@ -339,6 +399,29 @@ struct BuildPage: View {
     .task { await way.refresh(force: true) }
   }
 
+  /// Where you stand, in one line: all set, or the steps left.
+  private var status: some View {
+    let left = [way.agentsDone ? nil : "connect the agent you build with",
+                way.reposDone ? nil : "ask your repositories",
+                relay ? nil : "turn on sending reviews back"].compactMap { $0 }
+    let waiting = Repos.all.filter { if case .opened? = way.repos[$0] { return true } else { return false } }.count
+    return HStack(spacing: z(12)) {
+      Image(systemName: left.isEmpty ? "checkmark.circle.fill" : "circle.dashed")
+        .font(.system(size: z(22))).foregroundStyle(left.isEmpty ? Status.approved.color : Color.secondary)
+      VStack(alignment: .leading, spacing: z(2)) {
+        Text(!way.known ? "Looking at this Mac" : left.isEmpty ? "All set up" : "\(3 - left.count) of 3 done")
+          .font(.system(size: Zoom.s * 15, weight: .semibold))
+        Text(!way.known ? " " : left.isEmpty
+             ? "Your agents check their own work, and a fix goes back to the agent that wrote it." + (waiting > 0 ? " Merge the \(waiting == 1 ? "pull request" : "\(waiting) pull requests") Perch opened to finish." : "")
+             : "Left: " + left.joined(separator: ", ") + ".")
+          .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 0)
+    }
+    .padding(z(16))
+    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(left.isEmpty && way.known ? Status.approved.color.opacity(0.1) : Tone.card))
+  }
+
   @ViewBuilder private var agentRows: some View {
     let kinds = way.kinds
     if way.known, kinds.isEmpty {
@@ -350,13 +433,15 @@ struct BuildPage: View {
       row {
         AgentGlyph(kind: k, size: z(24))
       } title: { Text(k.title) } words: {
-        Text(!can ? "Has the check in the sessions Perch starts" : link == .on ? "Connected. Its chats can call the check" : link == .failed ? "That did not work. Try again" : link == nil || link == .checking ? "Looking" : "Not connected")
+        Text(!can ? "Has the check in the sessions Perch starts" : link == .on ? "Connected. Its chats can call the check" : link == .failed ? "That did not work. Try again" : link == nil || link == .checking ? "Looking" : way.agentsDone ? "Optional. Connect it if you build with it too" : "Not connected")
       } trailing: {
         if can {
           switch link {
           case .busy, .checking, nil: ProgressView().controlSize(.small)
           case .on: Button("Disconnect") { Task { await way.disconnect(k) } }
-          default: Button("Connect") { Task { await way.connect(k) } }.buttonStyle(.borderedProminent)
+          default:
+            if way.agentsDone { Button("Connect") { Task { await way.connect(k) } } }
+            else { Button("Connect") { Task { await way.connect(k) } }.buttonStyle(.borderedProminent) }
           }
         } else {
           Image(systemName: "checkmark.circle.fill").foregroundStyle(Status.approved.color)
@@ -369,24 +454,43 @@ struct BuildPage: View {
     if Repos.all.isEmpty {
       Text("Pick your repositories first, under Repositories.").foregroundStyle(.secondary)
     }
+    let left = way.reposLeft.count
+    if left > 1 {
+      HStack {
+        Text("\(left) not asked yet").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
+        Spacer(minLength: z(8))
+        Button("Ask all \(left)") { Task { await way.askAll() } }.buttonStyle(.borderedProminent)
+      }
+    }
     ForEach(Repos.all, id: \.self) { r in
-      let rule = way.repos[r]
+      let rule = way.repos[r], skip = way.skipped.contains(r)
       row {
         Image(systemName: "shippingbox.fill").font(.system(size: Zoom.s * 14)).foregroundStyle(.secondary).frame(width: z(24))
       } title: { Text(Repos.shortName(r)) } words: {
         switch rule {
+        case _ where skip && rule != .has: Text("Skipped")
         case .has: Text("Its agents are asked to call the check")
-        case .opened: Text("Pull request open. Merge it to finish")
+        case .opened: Text("Done on your side. It starts once you merge the pull request")
         case .failed: Text("Could not read it. Try again")
         case .missing: Text("Not asked yet")
         default: Text("Looking")
         }
       } trailing: {
         switch rule {
+        case _ where skip && rule != .has: Button("Ask it after all") { way.skip(r, false) }.buttonStyle(.plain).foregroundStyle(.secondary)
         case .has: Image(systemName: "checkmark.circle.fill").foregroundStyle(Status.approved.color)
-        case .opened(let url): Button("View") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+        case .opened(let url):
+          HStack(spacing: z(10)) {
+            Button("View") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Status.approved.color.opacity(0.6))
+          }
         case .busy, .checking, nil: ProgressView().controlSize(.small)
-        default: Button("Open a pull request") { Task { await way.ask(r) } }
+        case .failed: Button("Try again") { Task { await way.refresh(force: true) } }
+        default:
+          HStack(spacing: z(10)) {
+            Button("Skip") { way.skip(r, true) }.buttonStyle(.plain).foregroundStyle(.secondary)
+            Button("Open a pull request") { Task { await way.ask(r) } }
+          }
         }
       }
     }

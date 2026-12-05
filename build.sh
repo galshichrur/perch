@@ -14,7 +14,9 @@ APP="dist/Perch.app"
 if swift build -c release --arch arm64 --arch x86_64 2>&1 | grep -q "Build complete"; then
   BIN=".build/out/Products/Release/Perch"
 else
-  swift build -c release 2>&1 | grep -E "error|Build complete" || true
+  # A failed build must stop here: an older binary from an earlier build would still be on disk.
+  swift build -c release 2>&1 | tee /tmp/perch-build.log | grep -E "error|Build complete" || true
+  grep -q "Build complete" /tmp/perch-build.log || { echo "Build failed" >&2; exit 1; }
   BIN="$(swift build -c release --show-bin-path)/Perch"
 fi
 [[ -x "$BIN" ]] || { echo "Build failed" >&2; exit 1; }

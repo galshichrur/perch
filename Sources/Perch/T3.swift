@@ -153,6 +153,20 @@ enum Relay {
     return out
   }
 
+  /// A pull request that conflicts with its base, for the chat or session that wrote it.
+  static func conflicts(number: Int, repo: String, head: String, base: String) -> String {
+    """
+    Pull request #\(number) in \(repo), the one you opened in this conversation, now conflicts with `\(base)`.
+
+    Bring branch `\(head)` up to date: fetch, rebase it onto `origin/\(base)`, and resolve each conflict so both \
+    sides keep working. Run the tests, and Perch's perch_check tool when you have it, then push with \
+    `--force-with-lease`. Do not merge the pull request. If a conflict needs a decision only your human can make, \
+    stop and say what it is.
+
+    Then end your turn. Perch watches the pull request and tells you if anything else comes up.
+    """
+  }
+
   /// The same review for a chat that starts from nothing: it is told where the branch is and where to read what was asked.
   static func fresh(number: Int, repo: String, title: String, head: String, folder: String, origin: Chat, note: String, body: String) -> String {
     let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
