@@ -680,6 +680,55 @@ POSTS = [
     ]),
 ]
 
+
+# ---------------------------------------------------------------------------------------------------------
+# One banner a post: a flat tinted ground and one small drawing of what the post is about, in the app's dot
+# colours. The drawing stays in the middle third, so the blog list can crop the same picture to a thumbnail.
+# ---------------------------------------------------------------------------------------------------------
+G, A, R, B, P, W = "#5fbf77", "#e9a23b", "#ef6a5b", "#5b8def", "#8b6cf0", "#ffffff"
+def _dot(x, y, c, r=22): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>'
+def _ring(x, y, r, o): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="{W}" stroke-opacity="{o}" stroke-width="2"/>'
+def _loop():
+    path = '<rect x="400" y="140" width="400" height="160" rx="80" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>'
+    return path + _dot(480, 140, B) + _dot(720, 140, G) + _dot(720, 300, B) + _dot(480, 300, A) + \
+        '<path d="M592 290l16 10-16 10" fill="none" stroke="#e9a23b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 600 300)"/>'
+def _checks():
+    out = ""
+    for i in range(7):
+        x = 372 + i * 76
+        if i == 4: out += f'<circle cx="{x}" cy="220" r="26" fill="none" stroke="{A}" stroke-width="3" stroke-dasharray="6 7"/>'
+        else: out += _dot(x, 220, G, 26) + f'<path d="M{x-10} 221l7 7 13-14" fill="none" stroke="#10241a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'
+    return out
+def _lock():
+    return '<path d="M548 210v-38a52 52 0 01104 0v38" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="12" stroke-linecap="round"/>' + \
+           '<rect x="510" y="205" width="180" height="140" rx="26" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".3" stroke-width="3"/>' + _dot(600, 268, G, 16) + \
+           '<rect x="594" y="276" width="12" height="36" rx="6" fill="#5fbf77"/>'
+def _windows():
+    return '<rect x="390" y="110" width="300" height="220" rx="18" fill="#fff" fill-opacity=".06" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>' + \
+           '<line x1="470" y1="110" x2="470" y2="330" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>' + \
+           '<rect x="560" y="190" width="190" height="120" rx="18" fill="#33281a" stroke="#e9a23b" stroke-width="3"/>' + \
+           '<rect x="740" y="96" width="90" height="70" rx="12" fill="#33281a" stroke="#fff" stroke-opacity=".4" stroke-width="3"/>' + \
+           _dot(760, 76, G, 6) + _dot(780, 76, A, 6) + _dot(800, 76, R, 6)
+def _emerge():
+    return _ring(600, 220, 150, ".05") + _ring(600, 220, 108, ".09") + _ring(600, 220, 68, ".15") + _dot(600, 220, G, 30)
+def _nine():
+    cs = [G, A, R, A, G, G, R, A, G]
+    return "".join(_dot(510 + (i % 3) * 90, 130 + (i // 3) * 90, c, 24) for i, c in enumerate(cs))
+BANNERS = {
+    "how-to-build-with-agents": ("#1a2d22", _loop),
+    "green-is-not-proof": ("#1b2a20", _checks),
+    "post-quantum-in-plain-words": ("#1d2340", _lock),
+    "perch-1-6": ("#33281a", _windows),
+    "out-of-stealth": ("#222226", _emerge),
+    "why-i-built-perch": ("#262036", _nine),
+}
+def banner_svg(slug):
+    ground, draw = BANNERS[slug]
+    return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440"><rect width="1200" height="440" fill="{ground}"/><g transform="translate(600 220) scale(1.25) translate(-600 -220)">{draw()}</g></svg>'
+def banner(p, up, cls):
+    if p["slug"] not in BANNERS: return ""
+    return f'<img class="{cls}" src="{up}img/blog/{p["slug"]}.svg" width="1200" height="440" alt="" loading="lazy">'
+
 def simple(p):
     stamp = f"<p class=\"stamp\">Last updated {p['updated']}</p>" if p.get("updated") else ""
     body = f"""<article>
@@ -696,7 +745,8 @@ def nice(d):
     return f"{d.day} {d.strftime('%B %Y')}"
 
 def row(p, up):
-    return f"<a class=\"post\" href=\"{up}{p['slug']}/\"><time datetime=\"{p['date']}\">{nice(p['date'])}</time><div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div></a>"
+    pic = banner(p, "../" if up == "" else "@IMG@", "thumb")
+    return f"<a class=\"post\" href=\"{up}{p['slug']}/\"><time datetime=\"{p['date']}\">{nice(p['date'])}</time><div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div>{pic}</a>"
 
 def blog():
     rows = "".join(row(p, "") for p in POSTS)
@@ -711,6 +761,7 @@ def post(p):
     others = "".join(row(o, "@BLOG@") for o in POSTS if o is not p)
     body = f"""<article>
   <div class="head"><a class="crumb" href="@BLOG@">Blog</a><h1>{E(p['title'])}</h1><time datetime="{p['date']}">{nice(p['date'])}</time></div>
+  <div class="prose article cover-pic">{banner(p, "../", "banner")}</div>
   <div class="prose plain article">
 {chr(10).join(block(b) for b in p['blocks'])}
   </div>
@@ -721,7 +772,7 @@ def post(p):
     # One folder deeper than the other pages: links to the rest of the site climb one more step.
     return shell(f"blog/{p['slug']}", f"{p['title']}: Perch", p["desc"], body, [article], p["title"]) \
         .replace("href=\"../", "href=\"../../").replace("src=\"../", "src=\"../../")\
-        .replace("@BLOG@", "../")
+        .replace("@BLOG@", "../").replace("@IMG@", "../../")
 
 def notes(md):
     out, items = [], []
@@ -844,19 +895,22 @@ a.card:hover{transform:translateY(-2px)}
 /* the blog: a plain list, one line between posts */
 .posts{max-width:44rem;margin:2.75rem auto 0;padding:0 1.25rem}
 .posts h2{font-size:.9375rem;font-weight:500;color:var(--dim);letter-spacing:0;margin:4rem 0 1rem}
-.post{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-top:1px solid var(--line)}
+.post{display:grid;grid-template-columns:8.5rem minmax(0,1fr) auto;gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-top:1px solid var(--line)}
 .post:last-child{border-bottom:1px solid var(--line)}
 .post time{color:var(--dim);font-size:.9375rem}
 .post b{display:block;font-size:1.3125rem;font-weight:600;line-height:1.2;letter-spacing:-.025em;text-wrap:balance;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em;text-decoration-thickness:1.5px;transition:text-decoration-color .2s}
 .post:hover b{text-decoration-color:#ffffff80}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
-@media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}}
+@media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}.post .thumb{order:-1;width:100%;height:7rem;margin-bottom:.5rem}}
 /* a blog post reads like an article: pictures sit in the text column, with no frame around them */
 .prose.article figure{margin:2rem 0 0;padding:0;background:none;border-radius:0;overflow:visible}
-.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line)}
-.prose.article figure img.fit{margin-inline:0}
+.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line);max-width:min(100%,30rem);margin-inline:auto}
+.prose.article figure img.fit{max-width:min(100%,20rem)!important}
 .prose.article figure:has(img.fit){padding:0}
-.prose.article figcaption{text-align:left;margin-top:.6rem;font-size:.875rem}
+.prose.article figcaption{margin-top:.6rem;font-size:.875rem}
+.prose.cover-pic{padding-top:2rem}
+.banner{display:block;width:100%;height:auto;border-radius:.75rem}
+.post .thumb{width:9rem;height:5.25rem;object-fit:cover;border-radius:.5rem;align-self:center}
 .prose.article .stats{gap:0 1.5rem}
 .prose.article .stats div{background:none;border-radius:0;border-top:1px solid var(--line);padding:1rem 0 0}
 .prose.article .stats b{font-size:1.75rem}
@@ -965,6 +1019,7 @@ def main():
     for p in SIMPLE: write(f"{p['slug']}/index.html", simple(p))
     write("blog/index.html", blog())
     for p in POSTS: write(f"blog/{p['slug']}/index.html", post(p))
+    for slug in BANNERS: write(f"img/blog/{slug}.svg", banner_svg(slug))
     slugs = all_slugs()
     write("sitemap.xml", "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n" +
           "".join(f"  <url><loc>{BASE}/{s + '/' if s else ''}</loc><lastmod>{TODAY}</lastmod></url>\n" for s in [""] + slugs) + "</urlset>\n")
