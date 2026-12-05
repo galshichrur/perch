@@ -6,7 +6,7 @@ Run it from the repository root:   python3 tools/site.py
 
 When the site moves to its own domain, change BASE below, put the domain in docs/CNAME and run it again.
 """
-import sys, datetime, html, json, pathlib, re, subprocess
+import sys, datetime, hashlib, html, json, pathlib, re, subprocess
 
 BASE = "https://perchgit.com"   # no slash at the end
 INDEXNOW = "2c90abc5ab896d957ca94081f3f211cb"
@@ -409,7 +409,7 @@ def shell(slug, title, desc, body, extra_ld=None, h1=None):
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 {icons("#1c1c1f")}
 <link rel="preload" href="../fonts/OpenRunde-Semibold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../site.css">
+<link rel="stylesheet" href="../site.css?v={hashlib.md5(CSS.encode()).hexdigest()[:8]}">
 {ld({"@context": "https://schema.org", "@graph": graph})}
 {ANALYTICS}
 </head>
@@ -685,42 +685,41 @@ POSTS = [
 # One banner a post: a flat tinted ground and one small drawing of what the post is about, in the app's dot
 # colours. The drawing stays in the middle third, so the blog list can crop the same picture to a thumbnail.
 # ---------------------------------------------------------------------------------------------------------
-G, A, R, B, P, W = "#5fbf77", "#e9a23b", "#ef6a5b", "#5b8def", "#8b6cf0", "#ffffff"
-def _dot(x, y, c, r=22): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{c}"/>'
-def _ring(x, y, r, o): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="none" stroke="{W}" stroke-opacity="{o}" stroke-width="2"/>'
+W = "#ffffff"
+def _dot(x, y, r=22, o=1): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{W}" fill-opacity="{o}"/>'
+def _line(d, o=".45", w=4): return f'<path d="{d}" fill="none" stroke="{W}" stroke-opacity="{o}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round"/>'
 def _loop():
-    path = '<rect x="400" y="140" width="400" height="160" rx="80" fill="none" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>'
-    return path + _dot(480, 140, B) + _dot(720, 140, G) + _dot(720, 300, B) + _dot(480, 300, A) + \
-        '<path d="M592 290l16 10-16 10" fill="none" stroke="#e9a23b" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" transform="rotate(180 600 300)"/>'
+    return '<rect x="420" y="140" width="360" height="160" rx="80" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="4"/>' + \
+        _dot(500, 140) + _dot(700, 140) + _dot(700, 300) + _dot(500, 300, 22, .55) + _line("M608 288l-12 12 12 12", "1", 5)
 def _checks():
     out = ""
     for i in range(7):
-        x = 372 + i * 76
-        if i == 4: out += f'<circle cx="{x}" cy="220" r="26" fill="none" stroke="{A}" stroke-width="3" stroke-dasharray="6 7"/>'
-        else: out += _dot(x, 220, G, 26) + f'<path d="M{x-10} 221l7 7 13-14" fill="none" stroke="#10241a" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>'
+        x = 408 + i * 64
+        if i == 4: out += f'<circle cx="{x}" cy="220" r="24" fill="none" stroke="#fff" stroke-width="4" stroke-dasharray="7 8"/>'
+        else: out += _dot(x, 220, 26) + f'<path d="M{x-10} 221l7 7 13-14" fill="none" stroke="#3f9a59" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
     return out
 def _lock():
-    return '<path d="M548 210v-38a52 52 0 01104 0v38" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="12" stroke-linecap="round"/>' + \
-           '<rect x="510" y="205" width="180" height="140" rx="26" fill="#fff" fill-opacity=".1" stroke="#fff" stroke-opacity=".3" stroke-width="3"/>' + _dot(600, 268, G, 16) + \
-           '<rect x="594" y="276" width="12" height="36" rx="6" fill="#5fbf77"/>'
+    return _line("M550 210v-36a50 50 0 01100 0v36", ".9", 14) + \
+           '<rect x="512" y="205" width="176" height="136" rx="28" fill="#fff"/>' + \
+           '<circle cx="600" cy="262" r="15" fill="#7457e0"/><rect x="594" y="270" width="12" height="34" rx="6" fill="#7457e0"/>'
 def _windows():
-    return '<rect x="390" y="110" width="300" height="220" rx="18" fill="#fff" fill-opacity=".06" stroke="#fff" stroke-opacity=".28" stroke-width="3"/>' + \
-           '<line x1="470" y1="110" x2="470" y2="330" stroke="#fff" stroke-opacity=".18" stroke-width="3"/>' + \
-           '<rect x="560" y="190" width="190" height="120" rx="18" fill="#33281a" stroke="#e9a23b" stroke-width="3"/>' + \
-           '<rect x="740" y="96" width="90" height="70" rx="12" fill="#33281a" stroke="#fff" stroke-opacity=".4" stroke-width="3"/>' + \
-           _dot(760, 76, G, 6) + _dot(780, 76, A, 6) + _dot(800, 76, R, 6)
+    return '<rect x="400" y="120" width="290" height="210" rx="20" fill="#fff" fill-opacity=".22"/>' + \
+           '<rect x="560" y="196" width="190" height="118" rx="18" fill="#fff"/>' + \
+           '<rect x="738" y="100" width="92" height="66" rx="12" fill="#fff" fill-opacity=".6"/>' + \
+           _dot(764, 78, 6) + _dot(784, 78, 6) + _dot(804, 78, 6)
 def _emerge():
-    return _ring(600, 220, 150, ".05") + _ring(600, 220, 108, ".09") + _ring(600, 220, 68, ".15") + _dot(600, 220, G, 30)
+    return _dot(600, 220, 150, .1) + _dot(600, 220, 105, .16) + _dot(600, 220, 64, .28) + _dot(600, 220, 30)
 def _nine():
-    cs = [G, A, R, A, G, G, R, A, G]
-    return "".join(_dot(510 + (i % 3) * 90, 130 + (i // 3) * 90, c, 24) for i, c in enumerate(cs))
+    os = [1, .55, .3, .55, 1, 1, .3, .55, 1]
+    return "".join(_dot(510 + (i % 3) * 90, 130 + (i // 3) * 90, 24, o) for i, o in enumerate(os))
+# Flat grounds in the site's own colours, a white drawing on each.
 BANNERS = {
-    "how-to-build-with-agents": ("#1a2d22", _loop),
-    "green-is-not-proof": ("#1b2a20", _checks),
-    "post-quantum-in-plain-words": ("#1d2340", _lock),
-    "perch-1-6": ("#33281a", _windows),
-    "out-of-stealth": ("#222226", _emerge),
-    "why-i-built-perch": ("#262036", _nine),
+    "how-to-build-with-agents": ("#4f7fe6", _loop),
+    "green-is-not-proof": ("#4caf66", _checks),
+    "post-quantum-in-plain-words": ("#7457e0", _lock),
+    "perch-1-6": ("#e39a2f", _windows),
+    "out-of-stealth": ("#e8604f", _emerge),
+    "why-i-built-perch": ("#3a3a40", _nine),
 }
 def banner_svg(slug):
     ground, draw = BANNERS[slug]
@@ -746,7 +745,7 @@ def nice(d):
 
 def row(p, up):
     pic = banner(p, "../" if up == "" else "@IMG@", "thumb")
-    return f"<a class=\"post\" href=\"{up}{p['slug']}/\"><time datetime=\"{p['date']}\">{nice(p['date'])}</time><div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div>{pic}</a>"
+    return f"<a class=\"post\" href=\"{up}{p['slug']}/\">{pic}<div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span><time datetime=\"{p['date']}\">{nice(p['date'])}</time></div></a>"
 
 def blog():
     rows = "".join(row(p, "") for p in POSTS)
@@ -895,13 +894,12 @@ a.card:hover{transform:translateY(-2px)}
 /* the blog: a plain list, one line between posts */
 .posts{max-width:44rem;margin:2.75rem auto 0;padding:0 1.25rem}
 .posts h2{font-size:.9375rem;font-weight:500;color:var(--dim);letter-spacing:0;margin:4rem 0 1rem}
-.post{display:grid;grid-template-columns:8.5rem minmax(0,1fr) auto;gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-top:1px solid var(--line)}
+.post{display:grid;grid-template-columns:12rem minmax(0,1fr);gap:1.75rem;align-items:center;padding:1.5rem 0;border-top:1px solid var(--line)}
 .post:last-child{border-bottom:1px solid var(--line)}
-.post time{color:var(--dim);font-size:.9375rem}
-.post b{display:block;font-size:1.3125rem;font-weight:600;line-height:1.2;letter-spacing:-.025em;text-wrap:balance;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em;text-decoration-thickness:1.5px;transition:text-decoration-color .2s}
-.post:hover b{text-decoration-color:#ffffff80}
+.post time{display:block;margin-top:.6rem;color:var(--dim);font-size:.875rem}
+.post b{display:block;font-size:1.3125rem;font-weight:600;line-height:1.2;letter-spacing:-.025em;text-wrap:balance}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
-@media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}.post .thumb{order:-1;width:100%;height:7rem;margin-bottom:.5rem}}
+@media (max-width:560px){.post{grid-template-columns:1fr;gap:.9rem;padding:1.35rem 0}.post .thumb{width:100%;height:auto;aspect-ratio:2/1}}
 /* a blog post reads like an article: pictures sit in the text column, with no frame around them */
 .prose.article figure{margin:2rem 0 0;padding:0;background:none;border-radius:0;overflow:visible}
 .prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line);max-width:min(100%,30rem);margin-inline:auto}
@@ -910,7 +908,8 @@ a.card:hover{transform:translateY(-2px)}
 .prose.article figcaption{margin-top:.6rem;font-size:.875rem}
 .prose.cover-pic{padding-top:2rem}
 .banner{display:block;width:100%;height:auto;border-radius:.75rem}
-.post .thumb{width:9rem;height:5.25rem;object-fit:cover;border-radius:.5rem;align-self:center}
+.post .thumb{display:block;width:12rem;height:7.5rem;object-fit:cover;border-radius:.75rem;transition:transform .25s cubic-bezier(.23,1,.32,1)}
+@media (hover:hover){.post:hover .thumb{transform:scale(1.02)}}
 .prose.article .stats{gap:0 1.5rem}
 .prose.article .stats div{background:none;border-radius:0;border-top:1px solid var(--line);padding:1rem 0 0}
 .prose.article .stats b{font-size:1.75rem}
