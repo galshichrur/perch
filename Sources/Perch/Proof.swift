@@ -27,35 +27,44 @@ struct Proof: Equatable {
     func add(_ id: String, _ kind: Kind, _ icon: String, _ text: String, _ go: Go? = nil) { p.facts.append(.init(id: id, kind: kind, icon: icon, text: text, go: go)) }
 
     // Checks: what ran on the newest commit, and whether the pull request changes how checks run.
-    let ran = d.checks.filter { $0.rank != 3 }
+    // Neutral is a finished check that did not fail. Skipped and stale ones did not run.
+    let ran = d.checks.filter { $0.state != "SKIPPED" && $0.state != "STALE" }
     let failed = ran.filter { $0.rank == 0 }.count, running = ran.filter { $0.rank == 1 }.count
-    if ran.isEmpty { add("checks", .info, "circle.dashed", "No checks ran") }
+    if d.checks.isEmpty { add("checks", .info, "circle.dashed", "No checks ran") }
+    else if ran.isEmpty { add("checks", .info, "circle.dashed", "Every check was skipped", .checks) }
     else if failed > 0 { add("checks", .bad, "xmark.octagon.fill", failed == ran.count ? "\(count(failed, "check")) failed" : "\(failed) of \(ran.count) checks failed", .checks) }
     else if running > 0 { add("checks", .info, "clock", "\(count(running, "check")) still running", .checks) }
+    // GitHub hands over the first 100. With that many, more may exist that were not read.
+    else if d.checks.count >= GitHub.checksRead { add("checks", .info, "checkmark.circle", "The first \(GitHub.checksRead) checks passed, more were not read", .checks) }
     else { add("checks", .good, "checkmark.circle.fill", ran.count == 1 ? "Its check passed" : "All \(ran.count) checks passed", .checks) }
     if let ci = files.first(where: { isCI($0.path) }) { add("ci", .warn, "gearshape.fill", "Changes how checks run, in \(name(ci.path))", .file(ci.path)) }
 
     // Tests: removed, skipped or weakened is what turns "the tests pass" into nothing.
     let tests = files.filter { isTest($0.path) }
     let code = files.filter { !isTest($0.path) && isCode($0.path) }
-    if let gone = tests.first(where: { $0.note == "Deleted" }) {
-      add("test-gone", .bad, "trash.fill", "Deletes a test file, \(name(gone.path))", .file(gone.path))
-      p.flag = "Deletes a test"
+    func warn(_ id: String, _ kind: Kind, _ icon: String, _ text: String, _ path: String, flag: String) {
+      add(id + "|" + path, kind, icon, text, .file(path))  // one line per file, each with its own id
+      p.flag = p.flag ?? flag
     }
-    if let skip = tests.first(where: { f in f.lines.contains { $0.kind == 1 && skips($0.text) } }) {
-      add("test-skip", .warn, "forward.fill", "Skips a test in \(name(skip.path))", .file(skip.path))
-      p.flag = p.flag ?? "Skips a test"
+    if let gone = tests.first(where: { $0.note == "Deleted" }) {
+      warn("test-gone", .bad, "trash.fill", "Deletes a test file, \(name(gone.path))", gone.path, flag: "Deletes a test")
     }
     for f in tests where f.note != "Deleted" {
-      let lost = f.lines.filter { $0.kind == 2 && asserts($0.text) }.count - f.lines.filter { $0.kind == 1 && asserts($0.text) }.count
-      if lost >= 2 {
-        add("test-weak", .warn, "minus.circle.fill", "Removes \(lost) checks from \(name(f.path))", .file(f.path))
-        p.flag = p.flag ?? "Removes test checks"
-        break
+      func net(_ match: (String) -> Bool) -> Int { f.lines.filter { $0.kind == 2 && match($0.text) }.count - f.lines.filter { $0.kind == 1 && match($0.text) }.count }
+      if f.lines.contains(where: { $0.kind == 1 && skips($0.text) }) {
+        warn("test-skip", .warn, "forward.fill", "Skips a test in \(name(f.path))", f.path, flag: "Skips a test")
+      } else if net(declares) > 0 {
+        let n = net(declares)
+        warn("test-gone", .warn, "minus.circle.fill", n == 1 ? "Removes a test from \(name(f.path))" : "Removes \(n) tests from \(name(f.path))", f.path, flag: "Removes a test")
+      } else if f.lines.contains(where: { $0.kind == 1 && alwaysPasses($0.text) }) {
+        warn("test-weak", .warn, "minus.circle.fill", "Adds a check that always passes, in \(name(f.path))", f.path, flag: "A check that always passes")
+      } else if net(asserts) >= 2 {
+        warn("test-weak", .warn, "minus.circle.fill", "Removes \(net(asserts)) checks from \(name(f.path))", f.path, flag: "Removes test checks")
       }
     }
+    // A changed test file says nothing about whether coverage got better, so it is a fact, not a pass.
     if !tests.isEmpty, !p.facts.contains(where: { $0.id.hasPrefix("test-") }) {
-      add("tests", .good, "checkmark.circle.fill", tests.count == 1 ? "Changes a test, \(name(tests[0].path))" : "Changes \(tests.count) test files", .file(tests[0].path))
+      add("tests", .info, "testtube.2", tests.count == 1 ? "Changes a test, \(name(tests[0].path))" : "Changes \(tests.count) test files", .file(tests[0].path))
     } else if tests.isEmpty, code.reduce(0, { $0 + $1.adds + $1.dels }) >= 30 {
       add("tests", .info, "questionmark.circle", "No test changed")
     }
@@ -67,13 +76,18 @@ struct Proof: Equatable {
     if lines > 800 || max(d.changedFiles, files.count) > 25 { add("size", .warn, "square.stack.3d.up.fill", "Large: \(lines.formatted()) lines, \(spread)") }
     else { add("size", .info, "square.stack.3d.up", "+\(d.additions) −\(d.deletions), \(spread)") }
 
-    // Review: someone other than the author, and whether that someone is a person.
-    let said = (d.reviewers ?? []).filter { $0.state != "REQUESTED" }
-    let people = said.filter { !isBot($0.login) }
-    if let no = said.first(where: { $0.state == "CHANGES_REQUESTED" }) { add("review", .bad, "arrow.uturn.backward.circle.fill", "\(no.login) asked for changes", .talk) }
-    else if let yes = people.first(where: { $0.state == "APPROVED" }) { add("review", .good, "person.fill.checkmark", "Approved by \(yes.login)", .talk) }
-    else if let bot = said.first(where: { $0.state == "APPROVED" }) { add("review", .info, "person.fill.questionmark", "Approved only by \(bot.login), a bot", .talk) }
-    else if let any = said.first { add("review", .info, "text.bubble", "Reviewed by \(any.login), not approved yet", .talk) }
+    // Review: what each person other than the author said last, read from the reviews they sent. Being asked to
+    // look again does not undo what they already said.
+    var said: [String: String] = [:]
+    for e in d.events where e.review && e.author.lowercased() != d.author.lowercased() {
+      if e.state != "COMMENTED" || said[e.author] == nil { said[e.author] = e.state }
+    }
+    let people = said.filter { !isBot($0.key) }
+    if let no = said.first(where: { $0.value == "CHANGES_REQUESTED" }) { add("review", .bad, "arrow.uturn.backward.circle.fill", "\(no.key) asked for changes", .talk) }
+    else if let yes = people.first(where: { $0.value == "APPROVED" }) { add("review", .good, "person.fill.checkmark", "Approved by \(yes.key)", .talk) }
+    else if let bot = said.first(where: { $0.value == "APPROVED" }) { add("review", .info, "person.fill.questionmark", "Approved only by \(bot.key), a bot", .talk) }
+    else if let any = said.first { add("review", .info, "text.bubble", "Reviewed by \(any.key), not approved yet", .talk) }
+    else if let asked = d.reviewers?.first(where: { $0.state == "REQUESTED" }) { add("review", .info, "person", "Waiting for \(asked.login) to review") }
     else { add("review", .info, "person", "No review yet") }
     if sentBack > 0 { add("rounds", sentBack >= Proof.rounds ? .warn : .info, "arrow.triangle.2.circlepath", sentBack == 1 ? "Sent back to its chat once" : "Sent back to its chat \(sentBack) times") }
 
@@ -89,14 +103,16 @@ struct Proof: Equatable {
     // One-way doors: a revert cannot take these back, so a person looks first.
     let doors: [(String, (String) -> Bool)] = [("changes the database", isMigration), ("touches secrets", isSecret), ("changes the servers it runs on", isInfra),
                                                ("touches payments", isMoney), ("changes sign-in", isAuth)]
+    // GitHub's own file list counts too, so a diff too large to send still shows a migration.
+    let paths = files.map(\.path) + (d.viewed?.keys.sorted() ?? [])
     for (why, test) in doors {
-      guard let f = files.first(where: { test($0.path) }) else { continue }
+      guard let path = paths.first(where: test) else { continue }
       p.oneWay = why
-      add("lane", .warn, "lock.fill", "Merge asks first: it \(why)", .file(f.path))
+      add("lane", .warn, "lock.fill", "Merge asks first: it \(why)", .file(path))
       break
     }
     if p.oneWay == nil {
-      let gone = files.filter { $0.note == "Deleted" && !isTest($0.path) }
+      let gone = files.filter { $0.note == "Deleted" }
       if gone.count >= 3 { p.oneWay = "deletes \(gone.count) files"; add("lane", .warn, "lock.fill", "Merge asks first: it deletes \(gone.count) files", .file(gone[0].path)) }
     }
 
@@ -108,7 +124,7 @@ struct Proof: Equatable {
   static let rounds = 3
 
   private static let ids = ["lane", "checks", "ci", "test-gone", "test-skip", "test-weak", "tests", "review", "rounds", "size", "pictures", "logs", "chat"]
-  private static func order(_ id: String) -> Int { ids.firstIndex(of: id) ?? ids.count }
+  private static func order(_ id: String) -> Int { ids.firstIndex(of: String(id.split(separator: "|").first ?? "")) ?? ids.count }
   private static func count(_ n: Int, _ word: String) -> String { n == 1 ? "1 \(word)" : "\(n) \(word)s" }
   private static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
 
@@ -158,12 +174,20 @@ struct Proof: Equatable {
   }
   static func isBot(_ login: String) -> Bool {
     let l = login.lowercased()
-    return l.hasSuffix("[bot]") || l.hasSuffix("-bot") || l.hasSuffix("bot") && l.count > 3
+    return l.hasSuffix("[bot]") || l.hasSuffix("-bot")
       || ["copilot", "coderabbitai", "greptile-apps", "claude", "codex", "cursor", "devin-ai-integration", "graphite-app"].contains(l)
   }
   /// An added line that turns a test off, in the common test frameworks.
   static func skips(_ line: String) -> Bool {
     line.range(of: #"(\.skip\(|\bx(it|describe|test)\(|\.only\(|@Disabled|@Ignore|XCTSkip|\.disabled\(|pytest\.mark\.skip|unittest\.skip|\bt\.Skip\(|#\[ignore\]|\bpending\()"#, options: .regularExpression) != nil
+  }
+  /// A line that starts a test, in the common test frameworks.
+  static func declares(_ line: String) -> Bool {
+    line.range(of: #"(\bfunc test\w*\(|@Test\b|^\s*(it|test)\(|\bdef test_\w*\(|\bfn test_\w*\(|\bfunc Test\w*\()"#, options: .regularExpression) != nil
+  }
+  /// A check written so it cannot fail.
+  static func alwaysPasses(_ line: String) -> Bool {
+    line.range(of: #"(XCTAssertTrue\(true\)|XCTAssert\(true\)|#expect\(true\)|expect\(true\)\.toBe\(true\)|assert True\b|assert\(true\)|assertTrue\(true\))"#, options: .regularExpression) != nil
   }
   /// A line that checks something, in the common test frameworks.
   static func asserts(_ line: String) -> Bool {
@@ -260,5 +284,24 @@ private struct ProofLineStyle: ButtonStyle {
         .contentShape(Rectangle())
         .onHover { hover.v = $0 }
     }
+  }
+}
+
+/// How a Merge button looks in each of its moments, the same on every screen: ready, asking first (a lock),
+/// counting down (a press keeps it open), or busy.
+struct MergeLook {
+  let title: String
+  let icon: String?
+  let color: Color?
+  let busy: Bool
+  let help: String
+  /// For the buttons with no icon: the lock becomes "Merge…", the way a menu says a question comes next.
+  var short: String { icon == "lock.fill" ? "Merge…" : title }
+
+  static func of(_ step: String?, oneWay: Bool) -> MergeLook {
+    if let step, step.hasPrefix("Undo") { return MergeLook(title: step, icon: "arrow.uturn.backward", color: nil, busy: false, help: "Keep it open") }
+    if let step { return MergeLook(title: step, icon: nil, color: Status.approved.color, busy: true, help: step) }
+    if oneWay { return MergeLook(title: "Merge", icon: "lock.fill", color: Status.approved.color, busy: false, help: "Asks first: a revert may not undo this one") }
+    return MergeLook(title: "Merge", icon: "arrow.triangle.merge", color: Status.approved.color, busy: false, help: "Squash and merge into main")
   }
 }

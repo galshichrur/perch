@@ -169,7 +169,10 @@ struct TaskRow: View {
     case .planned:
       QuietPill(title: "Send", tint: .accentColor, help: "Send the plan to an agent") { board.send(job.id) }
     case .needs:
-      if let pr, pr.canMerge { QuietPill(title: "Merge", tint: Status.approved.color, help: "Squash and merge into main") { store.merge(pr) } }
+      if let pr, pr.canMerge || store.merging[pr.id] != nil {
+        let look = MergeLook.of(store.merging[pr.id], oneWay: store.proof(pr.id)?.oneWay != nil)
+        QuietPill(title: look.short, tint: look.color, help: look.help) { store.merge(pr) }.disabled(look.busy)
+      }
       else if let pr { QuietPill(title: "Open", help: "Open its pull request") { store.open(pr.id) } }
       else if job.thread != nil { QuietPill(title: "Answer", tint: job.phase.color, help: "Open the chat in T3 Code") { board.openChat(job) } }
     case .review:
@@ -340,7 +343,8 @@ struct TaskPage: View {
       }
     } else if let pr, store.merged.contains(pr.id) { MergedPill() }
     else if let pr, pr.canMerge || store.merging[pr.id] != nil {
-      BigButton(title: store.merging[pr.id] ?? "Merge", icon: "arrow.triangle.merge", color: Status.approved.color, busy: store.merging[pr.id] != nil) { store.merge(pr) }
+      let look = MergeLook.of(store.merging[pr.id], oneWay: store.proof(pr.id)?.oneWay != nil)
+      BigButton(title: look.title, icon: look.icon, color: look.color, busy: look.busy) { store.merge(pr) }.help(look.help)
     } else if j.phase == .needs, j.number == nil {
       BigButton(title: "Open the chat", icon: "bubble.left.fill", color: j.phase.color) { board.openChat(j) }
     } else if let pr, j.phase != .done {

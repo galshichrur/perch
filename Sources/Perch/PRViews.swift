@@ -41,7 +41,7 @@ struct PRRow: View, Equatable {
     else if pr.status == .waiting || pr.status == .blocked { parts.append(pr.note.isEmpty ? pr.status.label : pr.note) }
     if pr.ciFailed { parts.append("Checks failed") }
     else if let flag { parts.append(flag) }
-    else if pr.status == .approved, pr.held, pr.ask == nil { parts.append(pr.heldWhy) }
+    if pr.status == .approved, pr.held, pr.ask == nil { parts.append(pr.heldWhy) }
     if pr.conflicting { parts.append(pr.conflictFiles.map { $0.count == 1 ? "Conflict in \(($0[0] as NSString).lastPathComponent)" : "Conflicts in \($0.count) files" } ?? "Conflicts with \(pr.base)") }
     return parts.joined(separator: " · ")
   }
@@ -104,7 +104,8 @@ struct PRRow: View, Equatable {
       } else if hover || merging != nil {
         if !chats.isEmpty { ChatButton(chats: chats) }
         if pr.canMerge || (merging != nil && !pr.inStack) {
-          quiet(merging ?? "Merge", help: "Squash and merge into main") { store.merge(pr) }
+          let look = MergeLook.of(merging, oneWay: oneWay)
+          quiet(look.short, help: look.help) { store.merge(pr) }
         } else if pr.conflicting, pr.ask == nil {
           quiet("Resolve", help: "See the conflicts and pick what to keep") { store.openClash(pr) }
         } else if let a = pr.ask, a.yours {
@@ -140,6 +141,7 @@ struct PRRow: View, Equatable {
       else if pr.ask == .back { parts.append("changed since your review") }
     } else if let step = merging { parts.append(step) }
     else if pr.ciFailed { parts.append("Checks failed") }
+    else if let flag { parts.append(flag) }
     else if pr.conflicting { parts.append("Conflicts") }
     else if pr.sentAt != nil { parts.append("Waiting for review") }
     else if pr.pendingSince != nil { parts.append(pr.rounds.isEmpty ? "No review yet" : "Needs a new review") }
@@ -154,7 +156,7 @@ struct PRRow: View, Equatable {
         .background(Capsule().fill(Color.primary.opacity(0.09)))
         .contentShape(Capsule())
     }
-    .buttonStyle(.plain).disabled(merging != nil && merging?.hasPrefix("Undo") != true).help(help)
+    .buttonStyle(.plain).disabled(MergeLook.of(merging, oneWay: false).busy).help(help)
   }
 
   private var full: some View {
@@ -242,9 +244,8 @@ struct PRRow: View, Equatable {
         MergedPill()
       } else if pr.canMerge || (merging != nil && !pr.inStack) {
         // While it merges the button stays where it is and says what it is doing, so nothing jumps.
-        let undo = merging?.hasPrefix("Undo") == true
-        pill(undo ? "arrow.uturn.backward" : merging != nil ? nil : oneWay ? "lock.fill" : "arrow.triangle.merge", merging ?? "Merge", undo ? nil : Status.approved.color,
-             help: undo ? "Keep it open" : oneWay ? "Asks first: a revert may not undo this one" : "Squash and merge into main") { store.merge(pr) }
+        let look = MergeLook.of(merging, oneWay: oneWay)
+        pill(look.icon, look.title, look.color, help: look.help) { store.merge(pr) }
       } else if pr.conflicting, pr.ask == nil {
         pill("arrow.triangle.merge", "Resolve", Status.blocked.color, help: "See the conflicts and pick what to keep") { store.openClash(pr) }
       } else if let a = pr.ask {
@@ -265,7 +266,7 @@ struct PRRow: View, Equatable {
       .glass(Capsule(), tint: color, plain: (color ?? Color.primary).opacity(0.2))
       .contentShape(Capsule())
     }
-    .buttonStyle(.plain).disabled(merging != nil).help(help)
+    .buttonStyle(.plain).disabled(MergeLook.of(merging, oneWay: false).busy).help(help)
   }
 }
 
@@ -527,12 +528,14 @@ struct PRList: View {
               if !shared.isEmpty { ChatButton(chats: shared) }
               // A stack goes in as one, when all of it is approved: all or none, in one click.
               let part = store.readyPart(of: g)
-              let busy = g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false
-              if (store.wholeStackReady(g) || busy), !part.contains(where: { store.merged.contains($0.id) }) {
+              let step = part.first.flatMap { store.merging[$0.id] }
+              let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
+              let undo = step?.hasPrefix("Undo") == true
+              if (store.wholeStackReady(g) || busy || undo), !part.contains(where: { store.merged.contains($0.id) }) {
                 Button { store.mergeStack(g) } label: {
                   HStack(spacing: z(5)) {
-                    if busy { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.triangle.merge").font(.system(size: Zoom.s * 10, weight: .bold)) }
-                    Text(busy ? "Merging" : (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
+                    if busy { ProgressView().controlSize(.mini) } else { Image(systemName: undo ? "arrow.uturn.backward" : "arrow.triangle.merge").font(.system(size: Zoom.s * 10, weight: .bold)) }
+                    Text(step ?? (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
                   }
                   // The small views keep it quiet: green text on a faint plate, not a filled pill.
                   .padding(.horizontal, z(plain ? 10 : 12)).frame(height: z(plain ? 24 : 26)).foregroundStyle(plain ? Status.approved.color : .white)
@@ -541,7 +544,7 @@ struct PRList: View {
                   .contentShape(Capsule())
                 }
                 .buttonStyle(.plain).disabled(busy)
-                .help("Squash and merge the whole stack, all of it or none of it")
+                .help(undo ? "Keep the stack open" : "Squash and merge the whole stack, all of it or none of it")
               } else if !part.isEmpty, g[0].inStack {
                 // Part of the stack is approved. Merging only that part makes GitHub push the rest again, which can
                 // cost the rest their approvals, so it is not one click: it waits in a menu, with the warning.

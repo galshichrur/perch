@@ -56,7 +56,8 @@ struct DiffFile: Identifiable {
         n += 1
         files[i].lines.append(DiffLine(id: n, kind: 3, old: 0, new: 0, text: line))
       } else if !inHunk {
-        if line.hasPrefix("Binary files") { files[i].note = "Binary file" }
+        // A deleted binary file stays "Deleted": that it is gone matters more than what it was.
+        if line.hasPrefix("Binary files") { if files[i].note != "Deleted" { files[i].note = "Binary file" } }
         else if line.hasPrefix("rename from ") { files[i].note = "Renamed from " + line.dropFirst(12) }
         else if line.hasPrefix("deleted file") { files[i].note = "Deleted" }
         else if line.hasPrefix("new file") { files[i].note = "New file" }
@@ -685,10 +686,8 @@ struct DetailHead: View {
     if store.merged.contains(pr.id) {
       MergedPill()
     } else if pr.canMerge || (store.merging[pr.id] != nil && !pr.inStack) {
-      let undo = store.merging[pr.id]?.hasPrefix("Undo") == true
-      let lock = store.proof(pr.id)?.oneWay != nil
-      BigButton(title: store.merging[pr.id] ?? "Merge", icon: undo ? "arrow.uturn.backward" : lock ? "lock.fill" : "arrow.triangle.merge",
-                color: undo ? nil : Status.approved.color, busy: store.merging[pr.id] != nil && !undo) { store.merge(pr) }
+      let look = MergeLook.of(store.merging[pr.id], oneWay: store.proof(pr.id)?.oneWay != nil)
+      BigButton(title: look.title, icon: look.icon, color: look.color, busy: look.busy) { store.merge(pr) }.help(look.help)
     } else if pr.conflicting, pr.ask == nil {
       BigButton(title: "Resolve conflicts", icon: "arrow.triangle.merge", color: Status.blocked.color) { store.openClash(pr) }
     } else if let a = pr.ask, a.yours {

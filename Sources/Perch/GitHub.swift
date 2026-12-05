@@ -170,6 +170,8 @@ enum GitHub {
     return (nil, http.statusCode == 406 ? "This change is too large for GitHub to send as one diff" : "The diff could not be read")
   }
 
+  /// How many checks of the newest commit the page reads.
+  static let checksRead = 100
   static let query = """
   query($o:String!,$r:String!,$n:Int!){viewer{login} repository(owner:$o,name:$r){pullRequest(number:$n){
   id number title url state isDraft createdAt body additions deletions changedFiles headRefName baseRefName headRefOid
@@ -181,7 +183,7 @@ enum GitHub {
   reviews(last:100){nodes{id author{login} state body submittedAt commit{oid}}}
   reviewThreads(first:100){nodes{id isResolved isOutdated path line startLine diffSide comments(first:40){nodes{id author{login} body createdAt diffHunk pullRequestReview{id}}}}}
   commits(last:100){totalCount nodes{commit{oid messageHeadline messageBody committedDate author{name user{login}} statusCheckRollup{state}}}}
-  last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion status detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}
+  last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:\(checksRead)){nodes{__typename ... on CheckRun{name conclusion status detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}
   }}}
   """
 
@@ -371,7 +373,7 @@ extension PRStore {
     }
   }
 
-  private func take(_ id: Int, _ d: PRDetail, _ p: Parsed) {
+  func take(_ id: Int, _ d: PRDetail, _ p: Parsed) {
     parsed[id] = p
     details[id] = d
     // The description's pictures too, so they are there when the page opens.

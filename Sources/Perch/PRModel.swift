@@ -467,8 +467,6 @@ final class PRStore: ObservableObject {
 
   private var thumbURL: [Int: String] = [:]
   private var ghToken: String?
-  /// Pull requests whose review loop hit its cap, so the pill about it shows once.
-  var capped: Set<Int> = []
   /// Merges waiting out their few seconds of undo.
   var arming: [Int: Task<Void, Never>] = [:]
   @Published var merging: [Int: String] = [:]  // PR number to the step it is on
@@ -1110,14 +1108,8 @@ final class PRStore: ObservableObject {
 
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
     guard !relaying.contains(id) else { return }
-    // After a few trips the loop stops by itself: the pull request comes back to you, once, with a pill.
-    if auto, sentBack(id) >= Proof.rounds {
-      if !capped.contains(id) {
-        capped.insert(id)
-        Herald.post(.init(id: id, status: .blocked, image: nil, icon: "hand.raised.fill", words: "#\(Repos.number(of: id)) went back \(Proof.rounds) times. Your call"))
-      }
-      return
-    }
+    // After a few trips the loop stops by itself. The review's own pill already said it is back with you.
+    if auto, sentBack(id) >= Proof.rounds { return }
     guard let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first else {
       if !auto { flash("No chat in T3 Code opened #\(Repos.number(of: id))") }
       return
@@ -1171,41 +1163,16 @@ final class PRStore: ObservableObject {
   /// Squash-merges an approved PR. One that conflicts with its base has no Merge button: its conflicts are settled first.
   /// `anyway` is for the merge test on a throwaway repository, where nobody can approve.
   func merge(_ pr: PR, anyway: Bool = false) {
-    // A second press inside the few seconds before it merges takes it back.
-    if let wait = arming[pr.id] {
-      wait.cancel()
-      arming[pr.id] = nil
-      merging[pr.id] = nil
-      Feel.play(.step)
-      flash("#\(pr.number) stays open")
-      return
-    }
+    if disarm(pr.id) { flash("#\(pr.number) stays open"); return }
     guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
     // A test on a throwaway repository merges at once.
-    if anyway { mergeNow(pr, anyway: true); return }
-    // A change a revert cannot take back is never one click: say what it touches, then merge on a yes.
-    if let why = proof(pr.id)?.oneWay {
-      Task {
-        guard await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge #\(pr.number)?",
-                                   body: "It \(why). A revert may not undo that, so a look at the files first is worth it.", action: "Merge") else { return }
-        mergeNow(pr)
+    if anyway { mergeNow(pr, head: nil, anyway: true); return }
+    arm([pr]) { [weak self] in
+      guard let self, let now = self.find(pr.id), now.canMerge else {
+        Feel.play(.failed); self?.flash("#\(pr.number) changed, so it was not merged"); return
       }
-      return
-    }
-    // A few seconds to change your mind: the button counts down and a press stops it.
-    Feel.play(.tap)
-    arming[pr.id] = Task { [weak self] in
-      for left in stride(from: Self.undoSeconds, to: 0, by: -1) {
-        self?.merging[pr.id] = "Undo \(left)"
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        if Task.isCancelled { return }
-      }
-      guard let self else { return }
-      self.arming[pr.id] = nil
-      self.merging[pr.id] = nil
-      // A push or a new review in those seconds counts: merge what is there now, if it still may.
-      let now = self.find(pr.id) ?? pr
-      if now.canMerge { self.mergeNow(now) } else { Feel.play(.failed); self.flash("#\(pr.number) changed, so it was not merged") }
+      // Only the commit the proof was read from: a push in those seconds makes GitHub say no.
+      self.mergeNow(now, head: self.details[pr.id]?.headOid)
     }
   }
 
@@ -1223,7 +1190,66 @@ final class PRStore: ObservableObject {
   /// How long a merge waits for a change of mind.
   static let undoSeconds = 5
 
-  private func mergeNow(_ pr: PR, anyway: Bool = false) {
+  /// Stops a merge that waits on its proof or its countdown, for every pull request it covers. True when one did.
+  @discardableResult func disarm(_ id: Int) -> Bool {
+    guard let wait = arming[id] else { return false }
+    wait.cancel()
+    for (k, t) in arming where t == wait { arming[k] = nil; merging[k] = nil }
+    Feel.play(.step)
+    return true
+  }
+
+  /// The moment before a merge, for one pull request or a stack. Each is read fresh from GitHub first, so the proof
+  /// is about what would merge. A change a revert cannot take back asks in a card. Anything else counts down a few
+  /// seconds on its button, and a press stops it. `go` runs only when nothing stopped it and the pull requests are
+  /// all still here.
+  private func arm(_ group: [PR], then go: @escaping () -> Void) {
+    let ids = group.map(\.id)
+    for id in ids { merging[id] = "Checking" }
+    let wait = Task { @MainActor [weak self] in
+      guard let self else { return }
+      var door: String?
+      for p in group {
+        guard let proof = await self.freshProof(p) else {
+          if Task.isCancelled { return }
+          self.unarm(ids); Feel.play(.failed); self.flash("Could not read #\(p.number) to check it, so nothing was merged", for: 6)
+          return
+        }
+        if door == nil, let why = proof.oneWay { door = group.count == 1 ? "It \(why)" : "#\(p.number) \(why)" }
+      }
+      if Task.isCancelled { return }
+      if let door {
+        self.unarm(ids)
+        let n = group.count == 1 ? "#\(group[0].number)" : "these \(group.count) pull requests"
+        guard await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge \(n)?",
+                                   body: "\(door). A revert may not undo that, so a look at the files first is worth it.", action: "Merge") else { return }
+      } else {
+        for left in stride(from: Self.undoSeconds, to: 0, by: -1) {
+          for id in ids { self.merging[id] = "Undo \(left)" }
+          try? await Task.sleep(nanoseconds: 1_000_000_000)
+          if Task.isCancelled { return }
+        }
+        self.unarm(ids)
+      }
+      // Closed or merged somewhere else in the meantime: nothing to do.
+      guard ids.allSatisfy({ self.find($0) != nil }) else { return }
+      go()
+    }
+    for id in ids { arming[id] = wait }
+  }
+
+  private func unarm(_ ids: [Int]) { for id in ids where arming[id] != nil { arming[id] = nil; merging[id] = nil } }
+
+  /// The proof of what is on GitHub now: the copy here when it is about the newest push, read again when it is not.
+  private func freshProof(_ pr: PR) async -> Proof? {
+    if let d = details[pr.id], d.stamp == pr.stamp, parsed[pr.id] != nil { return proof(pr.id) }
+    if demo { return proof(pr.id) ?? Proof() }
+    guard let d = await GitHub.detail(pr.repo, pr.number, stamp: pr.stamp) else { return nil }
+    take(pr.id, d, Parsed.make(d))
+    return proof(pr.id)
+  }
+
+  private func mergeNow(_ pr: PR, head: String?, anyway: Bool = false) {
     guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
     merging[pr.id] = "Merging"
     Feel.play(.tap)
@@ -1236,7 +1262,8 @@ final class PRStore: ObservableObject {
         let m: (out: String, ok: Bool) = demo ? await { try? await Task.sleep(nanoseconds: 900_000_000); return ("", true) }()
           // A squash lands under the pull request's own title. Left alone, GitHub names a one-commit pull request
           // after that commit, which is often a working note.
-          : await run(Config.gh, ["pr", "merge", "\(pr.number)", "--repo", pr.repo, pr.mergeMethod] + (pr.mergeMethod == "--squash" ? (pr.fullTitle.map { ["--subject", "\($0) (#\(pr.number))"] } ?? []) : []), mergeErr: true)
+          : await run(Config.gh, ["pr", "merge", "\(pr.number)", "--repo", pr.repo, pr.mergeMethod] + (head.map { ["--match-head-commit", $0] } ?? [])
+                      + (pr.mergeMethod == "--squash" ? (pr.fullTitle.map { ["--subject", "\($0) (#\(pr.number))"] } ?? []) : []), mergeErr: true)
         if m.ok {
           // A repository with a merge queue answers "fine" and only queues it. Say Merged only when GitHub does.
           if !demo {
@@ -1317,7 +1344,19 @@ final class PRStore: ObservableObject {
   /// Nothing is rebased or pushed, so the pull requests above keep their approvals.
   func mergeStack(_ group: [PR], only forced: [PR]? = nil) {
     let part = forced ?? readyPart(of: group)
-    guard let top = part.last, let key = group.first?.stackNumber, !stackMerging.contains(key) else { return }
+    if let first = part.first, disarm(first.id) { flash("The stack stays open"); return }
+    guard part.last != nil, let key = group.first?.stackNumber, !stackMerging.contains(key), part.allSatisfy({ merging[$0.id] == nil }) else { return }
+    let stamps = part.map(\.stamp)
+    arm(part) { [weak self] in
+      guard let self else { return }
+      // A push in those seconds changes what would merge: stop, and let the list catch up.
+      guard part.map({ self.find($0.id)?.stamp ?? "" }) == stamps else { Feel.play(.failed); self.flash("The stack changed, so it was not merged"); return }
+      self.mergeStackNow(group, part: part, key: key)
+    }
+  }
+
+  private func mergeStackNow(_ group: [PR], part: [PR], key: Int) {
+    guard let top = part.last, !stackMerging.contains(key) else { return }
     stackMerging.insert(key)
     for p in part { merging[p.id] = "Merging" }
     Task {

@@ -99,6 +99,8 @@ extension PRStore {
     let form = CloseForm(tell: chat != nil)
     Task {
       guard await Asking.card(CloseCard(pr: pr, chat: chat, form: form), width: 380) else { return }
+      // A merge counting down on it would land after the close, or fail on a closed pull request.
+      disarm(pr.id)
       let words = form.words
       flash("Closing #\(pr.number)", for: 10)
       let ok = demo ? true : await run(Config.gh, ["pr", "close", "\(pr.number)", "--repo", pr.repo] + (words.isEmpty ? [] : ["--comment", "Closed: \(words)"]), timeout: 30).ok
@@ -108,7 +110,12 @@ extension PRStore {
         return
       }
       var told = false
-      if form.tell, let chat, !demo { told = await T3.send(chat.id, Relay.closed(number: pr.number, repo: pr.repo, words: words)) }
+      if form.tell, let chat, !demo {
+        // Reviews of it may have gone to a chat of its own, when the first was busy. That one is working on it now.
+        let own = fixers[String(pr.id)]
+        let to = await Task.detached(priority: .userInitiated) { own.flatMap { T3.state(of: $0) == nil ? nil : $0 } }.value ?? chat.id
+        told = await T3.send(to, Relay.closed(number: pr.number, repo: pr.repo, words: words))
+      }
       Feel.play(.step)
       flash(told || (demo && form.tell && chat != nil) ? "Closed #\(pr.number) and told the chat why" : "Closed #\(pr.number)", for: 4)
       leave(pr.id)
