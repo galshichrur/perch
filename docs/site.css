@@ -92,19 +92,22 @@ a.card:hover{transform:translateY(-2px)}
 /* the blog: a plain list, one line between posts */
 .posts{max-width:44rem;margin:2.75rem auto 0;padding:0 1.25rem}
 .posts h2{font-size:.9375rem;font-weight:500;color:var(--dim);letter-spacing:0;margin:4rem 0 1rem}
-.post{display:grid;grid-template-columns:8.5rem minmax(0,1fr);gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-top:1px solid var(--line)}
+.post{display:grid;grid-template-columns:8.5rem minmax(0,1fr) auto;gap:1.5rem;align-items:baseline;padding:1.6rem 0;border-top:1px solid var(--line)}
 .post:last-child{border-bottom:1px solid var(--line)}
 .post time{color:var(--dim);font-size:.9375rem}
 .post b{display:block;font-size:1.3125rem;font-weight:600;line-height:1.2;letter-spacing:-.025em;text-wrap:balance;text-decoration:underline;text-decoration-color:transparent;text-underline-offset:.2em;text-decoration-thickness:1.5px;transition:text-decoration-color .2s}
 .post:hover b{text-decoration-color:#ffffff80}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
-@media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}}
+@media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}.post .thumb{order:-1;width:100%;height:7rem;margin-bottom:.5rem}}
 /* a blog post reads like an article: pictures sit in the text column, with no frame around them */
 .prose.article figure{margin:2rem 0 0;padding:0;background:none;border-radius:0;overflow:visible}
-.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line)}
-.prose.article figure img.fit{margin-inline:0}
+.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line);max-width:min(100%,30rem);margin-inline:auto}
+.prose.article figure img.fit{max-width:min(100%,20rem)!important}
 .prose.article figure:has(img.fit){padding:0}
-.prose.article figcaption{text-align:left;margin-top:.6rem;font-size:.875rem}
+.prose.article figcaption{margin-top:.6rem;font-size:.875rem}
+.prose.cover-pic{padding-top:2rem}
+.banner{display:block;width:100%;height:auto;border-radius:.75rem}
+.post .thumb{width:9rem;height:5.25rem;object-fit:cover;border-radius:.5rem;align-self:center}
 .prose.article .stats{gap:0 1.5rem}
 .prose.article .stats div{background:none;border-radius:0;border-top:1px solid var(--line);padding:1rem 0 0}
 .prose.article .stats b{font-size:1.75rem}
