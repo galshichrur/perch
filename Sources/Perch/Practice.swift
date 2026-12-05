@@ -1,7 +1,9 @@
 // How to build with agents, and how far this Mac is set up for it. You build wherever you like: T3 Code, Orca,
-// a terminal. Perch talks to the agents themselves, so no app has to be connected. Three things make every agent there work the right way, and Perch can check and set up each one:
-// 1. the agents have Perch's check among their tools, 2. each repository asks them to call it before they say
-// done, 3. a review that asks for a fix goes back to the agent that wrote the change.
+// a terminal. Perch talks to the agents themselves, so no app has to be connected. Everything here stays on
+// this Mac: Perch never writes to a repository and never opens a pull request to set itself up. Two things make every
+// agent there work the right way: 1. the agent has Perch's check among its own tools, and the check's server
+// itself asks the agent to call it before it says done, 2. a review that asks for a fix goes back to the agent
+// that wrote the change.
 import AppKit
 import SwiftUI
 
@@ -10,10 +12,8 @@ final class BuildWay: ObservableObject {
   static let shared = BuildWay()
 
   enum Link: Equatable { case checking, on, off, busy, failed }
-  enum Rule: Equatable { case checking, has, missing, busy, opened(String), failed }
 
   @Published private(set) var agents: [AgentKind: Link] = [:]
-  @Published private(set) var repos: [String: Rule] = [:]
   @Published private(set) var back = Settings.relayReviews
   /// The agents on this Mac, and those Perch can add its check to. Read while refreshing, never while drawing:
   /// the first look for a tool reads the shell's environment.
@@ -21,59 +21,22 @@ final class BuildWay: ObservableObject {
   @Published private(set) var supported: [AgentKind] = []
   /// False until the first look is over, so nothing reads "not set up" before Perch knows.
   @Published private(set) var known = false
-  /// Repositories you said not to ask. They count as done, and the page can ask them again.
-  @Published private(set) var skipped = Set(UserDefaults.standard.stringArray(forKey: "buildSkipped") ?? [])
   /// True once you closed the strip on the Finish line. It never comes back on its own: the sidebar keeps the count.
   @Published private(set) var stripClosed = UserDefaults.standard.bool(forKey: "buildStripClosed")
   private var last = Date.distantPast
 
-  /// The section a repository's AGENTS.md (or CLAUDE.md) carries, asking its agents to call the check.
-  static let lines = """
-  ## Before you say a change is done or open a pull request
-
-  Call the `perch_check` tool (Perch's MCP server) on your branch first. Fix or explain everything it \
-  reports. Never delete, skip or weaken a test to make the check pass.
-  """
-
-  /// True when a file asks agents to call the check: "call" before `perch_check` in one sentence, with no
-  /// "not" or "never" in between. A file that only mentions it, or says not to call it, does not count.
-  static func asks(_ text: String) -> Bool {
-    guard let re = try? NSRegularExpression(pattern: "\\bcall\\b[^.\\n]{0,40}perch_check", options: [.caseInsensitive]) else { return false }
-    return re.matches(in: text, range: NSRange(text.startIndex..., in: text)).contains { m in
-      let said = (Range(m.range, in: text).map { String(text[$0]) } ?? "").lowercased()
-      return !said.contains(" not ") && !said.contains("n't") && !said.contains("never")
-    }
-  }
-
   /// One connected agent is enough: you connect the ones you use. With only agents Perch cannot add its check to,
   /// the sessions Perch starts carry it, so that counts too.
   var agentsDone: Bool { supported.isEmpty ? !kinds.isEmpty : supported.contains { agents[$0] == .on } }
-  /// Your part of a repository is done once it asks, a pull request that asks waits for your merge, or you skipped it.
-  func repoDone(_ r: String) -> Bool {
-    if skipped.contains(r) { return true }
-    switch repos[r] { case .has?, .opened?: return true; default: return false }
-  }
-  var reposDone: Bool { !Repos.all.isEmpty && Repos.all.allSatisfy(repoDone) }
-  /// Repositories with nothing done yet, the ones a button can still ask.
-  var reposLeft: [String] { Repos.all.filter { repos[$0] == .missing && !skipped.contains($0) } }
-  var steps: [Bool] { [agentsDone, reposDone, back] }
+  var steps: [Bool] { [agentsDone, back] }
   var done: Int { steps.filter { $0 }.count }
   var complete: Bool { done == steps.count }
 
   /// The one thing to do next, in a few words, or nil when all is set.
   var next: String? {
     if !agentsDone { return "Connect the agent you build with, so it checks its own work" }
-    if !reposDone {
-      let left = Repos.all.filter { !repoDone($0) }.map(Repos.shortName)
-      return left.count == 1 ? "Ask \(left[0]) to use the check" : "Ask \(left.count) repositories to use the check"
-    }
     if !back { return "Turn on sending fixes back to the agent" }
     return nil
-  }
-
-  func skip(_ r: String, _ on: Bool) {
-    if on { skipped.insert(r) } else { skipped.remove(r) }
-    UserDefaults.standard.set(Array(skipped), forKey: "buildSkipped")
   }
 
   /// The switch for sending reviews back. It acts at once, wherever it is pressed.
@@ -89,19 +52,17 @@ final class BuildWay: ObservableObject {
     UserDefaults.standard.set(true, forKey: "buildStripClosed")
   }
 
-  /// Looks at the agents and the repositories again, at most once a minute unless forced. A pull request Perch
-  /// opened is read again too: once it is merged the repository is done, once it is closed it is not.
+  /// Looks at the agents on this Mac again, at most once a minute unless forced.
   func refresh(force: Bool = false) async {
     back = Settings.relayReviews
     guard force || Date().timeIntervalSince(last) > 60 else { return }
     last = Date()
     if demo {
       // The pictures of the app show it set up, the way it looks after the first day.
-      // `--undone` shows the first day instead: one agent and one repository still to do.
+      // `--undone` shows the first day instead: nothing connected yet.
       let undone = CommandLine.arguments.contains("--undone")
       kinds = [.claude, .codex, .gemini]; supported = kinds
-      agents = [.claude: .on, .codex: undone ? .off : .on, .gemini: .off]
-      repos = Dictionary(uniqueKeysWithValues: Repos.all.enumerated().map { ($1, undone && $0 > 0 ? Rule.missing : Rule.has) })
+      agents = [.claude: undone ? .off : .on, .codex: undone ? .off : .on, .gemini: .off]
       back = !undone
       known = true
       return
@@ -111,7 +72,6 @@ final class BuildWay: ObservableObject {
     for k in supported where agents[k] != .busy {
       switch await PerchToolsInstall.has(k) { case true?: agents[k] = .on; case false?: agents[k] = .off; case nil: agents[k] = .failed }
     }
-    for r in Repos.all where repos[r] != .busy { repos[r] = await Self.rule(in: r) }
     known = true
   }
 
@@ -130,101 +90,6 @@ final class BuildWay: ObservableObject {
     agents[k] = await PerchToolsInstall.has(k) == false ? .off : .failed
     if agents[k] == .off { Since.clear("agent." + k.rawValue) }
   }
-
-  /// A file in a repository, as GitHub has it: its sha and text, not there, or not read. A file that could not
-  /// be read is never taken for one that is missing.
-  private enum Read { case file(sha: String, text: String), none, failed }
-
-  private static func read(_ r: String, _ f: String, ref: String? = nil) async -> Read {
-    let path = "repos/\(r)/contents/\(f)" + (ref.map { "?ref=\($0)" } ?? "")
-    let o = await run(Config.gh, ["api", path, "--jq", "[.sha, .content] | @tsv"], timeout: 30, mergeErr: true)
-    guard o.ok else { return o.out.contains("HTTP 404") ? .none : .failed }
-    let parts = o.out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\t", maxSplits: 1).map(String.init)
-    guard parts.count == 2, let d = Data(base64Encoded: parts[1].replacingOccurrences(of: "\\n", with: "")),
-          let text = String(data: d, encoding: .utf8) else { return .failed }
-    return .file(sha: parts[0], text: text)
-  }
-
-  /// Whether the repository's main branch already asks agents to call the check, or a pull request of Perch's
-  /// that does is open.
-  private static func rule(in r: String) async -> Rule {
-    var failed = false
-    for f in ["AGENTS.md", "CLAUDE.md"] {
-      switch await read(r, f) {
-      case .file(_, let text): if asks(text) { return .has }
-      case .none: break
-      case .failed: failed = true
-      }
-    }
-    let pr = await run(Config.gh, ["api", "repos/\(r)/pulls?state=open&per_page=100",
-                                   "--jq", "[.[] | select(.head.ref | startswith(\"\(prefix)\"))][0].html_url // empty"], timeout: 30)
-    let url = pr.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    if pr.ok, !url.isEmpty { return .opened(url) }
-    return pr.ok && !failed ? .missing : .failed
-  }
-
-  /// Every try gets a new branch under this name, made from the main branch, so a branch is never shared with
-  /// other work and a second try never adds the section twice.
-  private static let prefix = "perch/check-before-done"
-
-  /// Opens a pull request that adds the section to the repository's AGENTS.md, or to CLAUDE.md when that is the
-  /// only one there, on a new branch. Nothing changes on the main branch until you merge it.
-  func ask(_ r: String) async {
-    guard await confirm([r]) else { return }
-    await open(r)
-  }
-
-  /// One question for every repository not asked yet, then a pull request in each.
-  func askAll() async {
-    let left = reposLeft
-    guard !left.isEmpty, await confirm(left) else { return }
-    for r in left { await open(r) }
-  }
-
-  private func confirm(_ rs: [String]) async -> Bool {
-    let names = rs.map(Repos.shortName)
-    return await Asking.ask(.github, key: "", title: rs.count == 1 ? "Open a pull request in \(names[0])?" : "Open a pull request in \(rs.count) repositories?",
-                            body: (rs.count == 1 ? "It adds" : "Each one, in \(names.joined(separator: ", ")), adds") + " a short section to AGENTS.md (or CLAUDE.md, when that is the file there), asking agents to call Perch's check before they say a change is done. Nothing changes until you merge it.",
-                            allow: rs.count == 1 ? "Open the pull request" : "Open \(rs.count) pull requests", once: false)
-  }
-
-  private func open(_ r: String) async {
-    repos[r] = .busy
-    let b = Self.prefix + "-" + String(Int(Date().timeIntervalSince1970))
-    func api(_ a: [String]) async -> (out: String, ok: Bool) {
-      let o = await run(Config.gh, ["api"] + a, timeout: 60)
-      return (o.out.trimmingCharacters(in: .whitespacesAndNewlines), o.ok)
-    }
-    let base = await api(["repos/\(r)", "--jq", ".default_branch"])
-    let sha = await api(["repos/\(r)/git/ref/heads/\(base.out)", "--jq", ".object.sha"])
-    guard base.ok, sha.ok, !sha.out.isEmpty,
-          await api(["-X", "POST", "repos/\(r)/git/refs", "-f", "ref=refs/heads/\(b)", "-f", "sha=\(sha.out)"]).ok else { repos[r] = .failed; return }
-    // Anything that goes wrong from here takes the new branch away again.
-    func fail() async { _ = await api(["-X", "DELETE", "repos/\(r)/git/refs/heads/\(b)"]); repos[r] = .failed }
-    var file = "AGENTS.md", old = "", fileSha = ""
-    switch await Self.read(r, "AGENTS.md", ref: b) {
-    case .file(let s, let t): fileSha = s; old = t
-    case .failed: await fail(); return
-    case .none:
-      switch await Self.read(r, "CLAUDE.md", ref: b) {
-      case .file(let s, let t): file = "CLAUDE.md"; fileSha = s; old = t
-      case .failed: await fail(); return
-      case .none: break
-      }
-    }
-    let text = (old.isEmpty ? "" : old.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n") + Self.lines + "\n"
-    var put = ["-X", "PUT", "repos/\(r)/contents/\(file)", "-f", "message=Ask agents to call Perch's check before they say done",
-               "-f", "content=\(Data(text.utf8).base64EncodedString())", "-f", "branch=\(b)"]
-    if !fileSha.isEmpty { put += ["-f", "sha=\(fileSha)"] }
-    guard await api(put).ok else { await fail(); return }
-    let pr = await api(["-X", "POST", "repos/\(r)/pulls", "-f", "title=Ask agents to call Perch's check before they say done",
-                        "-f", "head=\(b)", "-f", "base=\(base.out)",
-                        "-f", "body=Adds a short section to \(file) that asks coding agents working in this repository to call Perch's `perch_check` tool before they say a change is done or open a pull request. The check flags deleted, skipped or weakened tests, changes to how CI runs, and one-way doors such as migrations and secrets.",
-                        "--jq", ".html_url"])
-    guard pr.ok, !pr.out.isEmpty else { await fail(); return }
-    repos[r] = .opened(pr.out)
-    Feel.play(.sent)
-  }
 }
 
 // MARK: - The picture
@@ -239,7 +104,7 @@ struct BuildLoop: View {
 
   private var stops: [Stop] {
     [Stop(id: 0, icon: "hammer.fill", title: "You build", words: "", tint: .accentColor, lit: true),
-     Stop(id: 1, icon: "checkmark.shield.fill", title: "It checks itself", words: "Before it says done", tint: Status.approved.color, lit: way.agentsDone && way.reposDone),
+     Stop(id: 1, icon: "checkmark.shield.fill", title: "It checks itself", words: "Before it says done", tint: Status.approved.color, lit: way.agentsDone),
      Stop(id: 2, icon: "flag.checkered", title: "You decide", words: "On the Finish line", tint: Ask.new.color, lit: true),
      Stop(id: 3, icon: "arrow.uturn.backward", title: "A fix goes back", words: "Up to 3 rounds", tint: Color(red: 0.94, green: 0.73, blue: 0.24), lit: way.back)]
   }
@@ -250,7 +115,7 @@ struct BuildLoop: View {
       if big { ret }
     }
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("How you build: \(way.done) of 3 steps set up")
+    .accessibilityLabel("How you build: \(way.done) of 2 steps set up")
   }
 
   /// The way back under the stops: from the last stop to the first, so the four read as a loop.
@@ -339,7 +204,7 @@ struct BuildStrip: View {
               BuildLoop(way: way, big: false)
             }
             VStack(alignment: .leading, spacing: z(2)) {
-              Text(way.complete ? "Build setup is done" : "Build setup: \(way.done) of 3").font(.system(size: Zoom.s * 13, weight: .semibold))
+              Text(way.complete ? "Build setup is done" : "Build setup: \(way.done) of 2").font(.system(size: Zoom.s * 13, weight: .semibold))
               Text(way.next ?? "Agents check their work, and fixes go back to them").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: z(8))
@@ -374,7 +239,7 @@ struct BuildStrip: View {
 
 // MARK: - The page
 
-/// Build setup, a page of the main window: the loop, then its three parts. Each part is one card with its state
+/// Build setup, a page of the main window: the loop, then its two parts. Each part is one card with its state
 /// at the left and what you can do at the right. A switch or a button acts at once.
 struct BuildPage: View {
   @ObservedObject var way = BuildWay.shared
@@ -385,16 +250,10 @@ struct BuildPage: View {
         .background(RoundedRectangle(cornerRadius: z(14), style: .continuous).fill(Tone.card))
         .overlay(RoundedRectangle(cornerRadius: z(14), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
         .padding(.bottom, z(6))
-      part(1, "Agents check their work", "Connect the ones you build with", done: way.agentsDone) {
+      part(1, "Agents check their work", "Connect the ones you build with. Nothing leaves this Mac", done: way.agentsDone) {
         Button("Manage") { SetupView.open(.connections) }.help("Every connection, in Settings")
       } content: { agentChips }
-      part(2, "Repositories ask for the check", "One pull request adds the ask to AGENTS.md", done: way.reposDone) {
-        IconButton(icon: "doc.on.doc", help: "Copy the section, to add it yourself") {
-          NSPasteboard.general.clearContents(); NSPasteboard.general.setString(BuildWay.lines, forType: .string); Feel.play(.step)
-        }
-        if way.reposLeft.count > 1 { Button("Ask all \(way.reposLeft.count)") { Task { await way.askAll() } }.buttonStyle(.borderedProminent) }
-      } content: { repoRows }
-      part(3, "Fixes go back to the agent", "Up to 3 rounds, then Perch asks you", done: way.back) {
+      part(2, "Fixes go back to the agent", "Up to 3 rounds, then Perch asks you", done: way.back) {
         Toggle("", isOn: Binding(get: { way.back }, set: { way.setBack($0) })).labelsHidden().toggleStyle(.switch)
       } content: { EmptyView() }
     }
@@ -406,18 +265,18 @@ struct BuildPage: View {
     if way.known, way.kinds.isEmpty {
       Text("No coding agent on this Mac yet.").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary)
     } else {
-      LazyVGrid(columns: [GridItem(.adaptive(minimum: z(190)), spacing: z(8))], alignment: .leading, spacing: z(8)) {
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: z(230)), spacing: z(8))], alignment: .leading, spacing: z(8)) {
         ForEach(way.kinds) { k in
           let link = way.agents[k], can = way.supported.contains(k)
           let on = !can || link == .on
           Button { if can, link == .off || link == .failed { Task { await way.connect(k) } } } label: {
             HStack(spacing: z(10)) {
               AgentGlyph(kind: k, size: z(26))
-              Text(k.title).font(.system(size: Zoom.s * 13.5, weight: .semibold)).lineLimit(1)
+              Text(k.title).font(.system(size: Zoom.s * 13.5, weight: .semibold)).lineLimit(1).fixedSize()
               Spacer(minLength: z(4))
               if on { Image(systemName: "checkmark.circle.fill").font(.system(size: Zoom.s * 15)).foregroundStyle(Status.approved.color) }
               else if link == .off || link == .failed {
-                Text(link == .failed ? "Try again" : "Connect").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(Color.accentColor)
+                Text(link == .failed ? "Try again" : "Connect").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(Color.accentColor).fixedSize()
                   .padding(.horizontal, z(10)).frame(height: z(24)).background(Capsule().fill(Color.accentColor.opacity(0.14)))
               } else { ProgressView().controlSize(.small) }
             }
@@ -430,40 +289,6 @@ struct BuildPage: View {
           .accessibilityLabel("\(k.title), \(on ? "connected" : "not connected")")
         }
       }
-    }
-  }
-
-  @ViewBuilder private var repoRows: some View {
-    if Repos.all.isEmpty {
-      Button("Pick your repositories") { SetupView.open(.repos) }
-    }
-    ForEach(Repos.all, id: \.self) { r in
-      let rule = way.repos[r], skip = way.skipped.contains(r) && rule != .has
-      HStack(spacing: z(10)) {
-        RepoTile(repo: r, size: 22)
-        Text(Repos.shortName(r)).font(.system(size: Zoom.s * 13.5, weight: .semibold)).lineLimit(1)
-        Group {
-          switch rule {
-          case _ where skip: Text("Skipped")
-          case .opened: Text("Merge the pull request to finish")
-          case .failed: Text("Could not read it")
-          default: EmptyView()
-          }
-        }
-        .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
-        Spacer(minLength: z(8))
-        switch rule {
-        case _ where skip: Button("Undo") { way.skip(r, false) }
-        case .has: Image(systemName: "checkmark.circle.fill").font(.system(size: Zoom.s * 15)).foregroundStyle(Status.approved.color)
-        case .opened(let url): Button("View") { if let u = URL(string: url) { NSWorkspace.shared.open(u) } }
-        case .busy, .checking, nil: ProgressView().controlSize(.small)
-        case .failed: Button("Try again") { Task { await way.refresh(force: true) } }
-        default:
-          Button("Skip") { way.skip(r, true) }.buttonStyle(.plain).foregroundStyle(.secondary)
-          Button("Open pull request") { Task { await way.ask(r) } }
-        }
-      }
-      .frame(minHeight: z(30))
     }
   }
 

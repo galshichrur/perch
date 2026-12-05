@@ -185,13 +185,13 @@ private struct SetupRow: View {
               Image(systemName: "checkmark.circle.fill").font(.system(size: z(16))).foregroundStyle(Status.approved.color)
             } else {
               Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
-              Circle().trim(from: 0, to: CGFloat(way.done) / 3).stroke(Status.approved.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+              Circle().trim(from: 0, to: CGFloat(way.done) / 2).stroke(Status.approved.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
             }
           }
           .frame(width: z(16), height: z(16)).frame(width: z(20))
           Text("Build setup").font(.system(size: Zoom.s * 14, weight: on ? .semibold : .medium)).foregroundStyle(Color.primary.opacity(on ? 1 : 0.8))
           Spacer(minLength: z(4))
-          if !way.complete { Text("\(way.done)/3").font(.system(size: Zoom.s * 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary) }
+          if !way.complete { Text("\(way.done)/2").font(.system(size: Zoom.s * 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, z(10)).frame(height: z(36))
         .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(on ? 0.09 : h.v ? 0.05 : 0)))
@@ -279,7 +279,7 @@ private struct BuildCount: View {
   @ObservedObject private var way = BuildWay.shared
   var body: some View {
     if way.known {
-      Text(way.complete ? "All set up" : "\(way.done) of 3 done").font(.system(size: Zoom.s * 13, weight: .semibold))
+      Text(way.complete ? "All set up" : "\(way.done) of 2 done").font(.system(size: Zoom.s * 13, weight: .semibold))
         .foregroundStyle(way.complete ? Status.approved.color : Color.secondary)
     }
   }
