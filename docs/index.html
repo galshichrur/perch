@@ -652,6 +652,7 @@ footer::after{content:none}
 .look .vig{background:linear-gradient(#141416 0,#141416f2 14%,#141416bf 28%,#14141666 42%,#14141600 60%)}
 .photo img{object-position:30% 45%}
 .photo img{object-position:36% 50%}
+#menubar .photo img{object-position:64% 40%}
 
 /* one pane for both sides: your pull requests, and your turn to review */
 .ptx .seg{margin:2.25rem 0 0}
@@ -749,8 +750,6 @@ body{overflow-x:clip;overflow-y:visible}
 .live .scene.sky::after{opacity:calc(1 - var(--b,0))}
 
 /* good news: two low cards, the words and the photo */
-main>section.row.lowrow{min-height:clamp(18rem,27vw,25rem)}
-.lowrow .ptx{justify-content:center}
 .photo.wide img{object-position:50% 57%}
 @media (max-width:62rem){.photo.wide{height:min(62vw,22rem)}}
 
@@ -1058,7 +1057,7 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
 </section>
 
 <section id="menubar" class="row flip">
-  <div class="pn photo"><img loading="lazy" src="img/menubar.webp" width="1800" height="1800" alt="A MacBook on the grass in Central Park with the Manhattan skyline behind it. On its screen the Perch dots sit in the menu bar, and under them the list of pull requests, each with a green, amber or red dot"></div>
+  <div class="pn photo"><img loading="lazy" src="img/menubar.webp" width="1254" height="1254" alt="A MacBook on the grass in Central Park with the Manhattan skyline behind it. On its screen the Perch dots sit in the menu bar, and the list of pull requests opens to the right under them, each with a green, amber or red dot"></div>
   <div class="pn ptx">
     <h2>It lives in your menu bar</h2>
     <p>Click the three dots and the list drops down.</p>
@@ -1164,14 +1163,6 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
     </div>
   </div>
 </div>
-
-<section id="news" class="row mini lowrow">
-  <div class="pn ptx">
-    <h2>Good news finds you</h2>
-    <p>An approval drops under your menu bar with confetti, whatever app you are in.</p>
-  </div>
-  <div class="pn photo wide"><img loading="lazy" src="img/news.webp" width="1800" height="1800" alt="The Perch pill on a dark background: a green check, a small picture of the pull request and its number, 412, with confetti flying out from under it"></div>
-</section>
 
 <section id="start">
   <div class="head">
