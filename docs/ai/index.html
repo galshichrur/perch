@@ -83,8 +83,8 @@ document.readyState==="loading"?document.addEventListener("DOMContentLoaded",rea
 <ul><li>It does not review your code.</li><li>It does not write comments or approve anything.</li><li>It does not change a pull request or a branch.</li></ul>
 <h2 id="without-an-ai-tool">Without an AI tool</h2>
 <p>Perch still works. The colors then follow GitHub's own review state: approved is green, changes requested is red. Rows keep their real titles, and stacks are still shown in order.</p>
-<h2 id="t3-code">T3 Code</h2>
-<p>If you write pull requests with agents in <a href="https://t3.codes">T3 Code</a>, each pull request in Perch gets a button that opens the chat that made it. The button turns blue while an agent is still working there. Perch reads T3 Code's records on your Mac and changes nothing.</p>
+<h2 id="your-coding-agent">Your coding agent</h2>
+<p>Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. When a review asks for changes, it goes back to the session that wrote the pull request, with its whole context. If <a href="https://t3.codes">T3 Code</a> is on your Mac, each pull request can also open the chat that made it.</p>
   <h2 id="questions">Questions</h2>
   <div class="faq"><details><summary>Do I need to give Perch an API key?</summary><p>No. Perch runs the tool you already use, with the sign-in that tool already has.</p></details><details><summary>What does Perch send to the AI?</summary><p>The titles and the start of the descriptions of your open pull requests, and the text of a new review. It is sent by the AI tool on your Mac, under your own account with that tool.</p></details><details><summary>Which tool is used by default?</summary><p>The first one Perch finds: Claude Code, then Codex, then Gemini.</p></details></div>
   </div>

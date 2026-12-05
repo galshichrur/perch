@@ -241,8 +241,8 @@ PAGES = [
       ("ul", ["It does not review your code.", "It does not write comments or approve anything.", "It does not change a pull request or a branch."]),
       ("h2", "Without an AI tool"),
       ("p", "Perch still works. The colors then follow GitHub's own review state: approved is green, changes requested is red. Rows keep their real titles, and stacks are still shown in order."),
-      ("h2", "T3 Code"),
-      ("p", "If you write pull requests with agents in <a href=\"https://t3.codes\">T3 Code</a>, each pull request in Perch gets a button that opens the chat that made it. The button turns blue while an agent is still working there. Perch reads T3 Code's records on your Mac and changes nothing."),
+      ("h2", "Your coding agent"),
+      ("p", "Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. When a review asks for changes, it goes back to the session that wrote the pull request, with its whole context. If <a href=\"https://t3.codes\">T3 Code</a> is on your Mac, each pull request can also open the chat that made it."),
     ],
     faq=[("Do I need to give Perch an API key?", "No. Perch runs the tool you already use, with the sign-in that tool already has."),
          ("What does Perch send to the AI?", "The titles and the start of the descriptions of your open pull requests, and the text of a new review. It is sent by the AI tool on your Mac, under your own account with that tool."),
@@ -872,13 +872,14 @@ footer::after{content:"Perch";grid-column:1/-1;display:block;text-align:center;f
 HOME_FAQ = [("Is it really free?", "Yes. Perch is free and open source under the MIT license."),
             ("Which Macs does it run on?", "macOS 14 or later, on Apple silicon and Intel."),
             ("What does it need?", "The GitHub CLI, signed in. The first start checks for it, helps you install it and signs you in."),
+            ("Which coding agents does it work with?", "Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP. For Claude Code and Codex, Perch finds the session that wrote a pull request even when you started it in another app, like T3 Code, Zed or a terminal. For the others, it finds the sessions Perch started. Agents that work in the cloud get your review as a comment on the pull request."),
             ("Can I review other people's pull requests?", "Yes. The Review side lists every pull request that waits for your review, and you can approve or request changes in the app."),
             ("Do I need an AI tool?", "No. If Claude Code, Codex or Gemini is on your Mac, Perch uses it to read each review and to give stacks and pull requests short names. Without one, Perch uses GitHub's own review state and your pull request titles."),
             ("Does it work with GitHub Enterprise?", "Not yet. Perch works with github.com.")]
 
 def home_head():
-    title = "Perch: GitHub pull requests in your Mac menu bar"
-    desc = "Perch is a free, open source Mac menu bar app for GitHub pull requests. See who approved, review and merge PRs, and run your dev servers without the browser."
+    title = "Perch: every pull request over the finish line, from your Mac menu bar"
+    desc = "Perch is a free, open source Mac menu bar app for GitHub pull requests. It checks what your coding agent wrote, sends reviews back to the session that wrote it, and lands what is ready. Works with Claude Code, Codex, Gemini, Copilot and OpenCode."
     graph = [{"@type": "WebSite", "@id": BASE + "/#site", "url": BASE + "/", "name": "Perch", "description": desc, "inLanguage": "en"}, APP_LD, faq_ld(HOME_FAQ)]
     return f"""<title>{title}</title>
 <meta name="description" content="{desc}">
@@ -886,12 +887,12 @@ def home_head():
 <meta name="robots" content="index, follow, max-image-preview:large, max-video-preview:-1">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Perch">
-<meta property="og:title" content="Perch: every pull request is one dot">
-<meta property="og:description" content="GitHub pull requests in your Mac menu bar. Green means merge. Review, merge and hand tasks to agents without the browser. Free and open source.">
+<meta property="og:title" content="Perch: every pull request, over the finish line">
+<meta property="og:description" content="Your agents write the code. Perch checks it, sends it back to the agent that wrote it, and lands what is ready. Works with every coding agent. Free and open source.">
 <meta property="og:url" content="{BASE}/">
 {share("home", "Every pull request is one dot. The Perch window with a list of pull requests, each with a green, amber or red mark.")}
-<meta name="twitter:title" content="Perch: every pull request is one dot">
-<meta name="twitter:description" content="GitHub pull requests in your Mac menu bar. Green means merge. Review, merge and hand tasks to agents without the browser. Free and open source.">
+<meta name="twitter:title" content="Perch: every pull request, over the finish line">
+<meta name="twitter:description" content="Your agents write the code. Perch checks it, sends it back to the agent that wrote it, and lands what is ready. Works with every coding agent. Free and open source.">
 {icons("#1c1c1f")}
 {ld({"@context": "https://schema.org", "@graph": graph})}
 {ANALYTICS}
@@ -933,7 +934,7 @@ def main():
     write(INDEXNOW + ".txt", INDEXNOW + "\n")   # proves to Bing and the other IndexNow engines that the site is ours
     write("llms.txt", f"""# Perch
 
-> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), hands tasks to the AI agent on your Mac and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: free.
+> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), sends a review that asks for changes back to the coding agent session that wrote the pull request, opens and lands pull requests for finished local work, hands tasks to the AI agent on your Mac and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: free.
 
 Install: `{INSTALL}`
 
@@ -945,6 +946,7 @@ Install: `{INSTALL}`
 - Works with github.com. GitHub Enterprise is not supported yet.
 - Shows the repositories the user picks, each as its own section of one list.
 - Optional AI: Claude Code, Codex or Gemini (through Antigravity), using the tool already signed in on the Mac. No API key is asked for.
+- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP (the Agent Client Protocol). Perch also gives agents an MCP tool, perch_check, that checks a branch before it becomes a pull request.
 - Perch has no server. It talks to GitHub with the user's own sign-in.
 
 ## Source
