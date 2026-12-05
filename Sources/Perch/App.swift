@@ -1192,7 +1192,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     if !testing { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.warmDrop() } }
     if !demo, !testing { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Links.startUp() } }
     if !demo, !testing { prs.startPulse() }
-    if !demo { Updater.start { [weak self] in self?.visible == true } }
+    // The welcome and Settings count too: an update never restarts Perch in the middle of setup.
+    if !demo { Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true } }
     // First start: ask the few things the app cannot guess.
     if !Settings.isSetUp { openWelcome() }
   }
