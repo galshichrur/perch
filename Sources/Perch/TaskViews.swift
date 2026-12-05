@@ -154,7 +154,7 @@ struct TaskRow: View {
     .onTapGesture(perform: pick)
     .contextMenu {
       Button("Open") { pick() }
-      if job.thread != nil { Button("Open the chat in T3 Code") { board.openChat(job) } }
+      if job.thread != nil, !board.ownRun(job) { Button("Open the chat in T3 Code") { board.openChat(job) } }
       if let u = job.prURL { Button("Open the pull request on GitHub") { openLink(u) } }
       if job.thread == nil { Button("Send to an agent") { board.send(job.id) } }
       Divider()
@@ -174,12 +174,12 @@ struct TaskRow: View {
         QuietPill(title: look.short, tint: look.color, help: look.help) { store.merge(pr) }.disabled(look.busy)
       }
       else if let pr { QuietPill(title: "Open", help: "Open its pull request") { store.open(pr.id) } }
-      else if job.thread != nil { QuietPill(title: "Answer", tint: job.phase.color, help: "Open the chat in T3 Code") { board.openChat(job) } }
+      else if job.thread != nil, !board.ownRun(job) { QuietPill(title: "Answer", tint: job.phase.color, help: "Open the chat in T3 Code") { board.openChat(job) } }
     case .review:
       if let pr { QuietPill(title: "Read", help: "Open its pull request") { store.open(pr.id, tab: .files) } }
       else if let u = job.prURL { QuietPill(title: "Open", help: "Open the pull request on GitHub") { openLink(u) } }
     case .working:
-      if job.thread != nil { QuietPill(title: "Watch", help: "Open the chat in T3 Code") { board.openChat(job) } }
+      if job.thread != nil, !board.ownRun(job) { QuietPill(title: "Watch", help: "Open the chat in T3 Code") { board.openChat(job) } }
     default: EmptyView()
     }
   }
@@ -205,7 +205,7 @@ struct TaskList: View {
             if !jobs.isEmpty { section(g.name, jobs, done: g.name == "Done") }
           }
           if board.all.isEmpty {
-            Text(board.canRun ? "Write one line. An agent does it." : "Tasks need T3 Code on this Mac.")
+            Text(board.canRun ? "Write one line. An agent does it." : "Tasks need a coding agent on this Mac: Claude Code, Codex or Gemini.")
               .font(.system(size: Zoom.s * 13)).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.vertical, z(40))
           }
         }
@@ -266,7 +266,7 @@ struct TaskBar: View {
       .buttonStyle(.plain).help("Back to the list (Esc)")
       Spacer()
       if let job {
-        if job.thread != nil { tool("bubble.left.fill", "Open the chat in T3 Code") { board.openChat(job) } }
+        if job.thread != nil, !board.ownRun(job) { tool("bubble.left.fill", "Open the chat in T3 Code") { board.openChat(job) } }
         if let u = job.prURL { tool("safari", "Open the pull request on GitHub") { openLink(u) } }
         tool("trash", "Remove from the board. The chat and the pull request stay") { board.remove(job.id) }
       }
@@ -298,6 +298,7 @@ struct TaskPage: View {
           title(j)
           state(j)
           HStack(spacing: z(10)) { next(j); if j.thread == nil { where_(j) }; Spacer(minLength: 0) }.padding(.top, z(2))
+          if let r = board.agentRun(of: j) { TaskRunCard(run: r) }
           if j.thread != nil, j.phase != .done { tell }
           if let n = j.number { pull(j, n) }
           plan(j).padding(.top, z(6))
@@ -339,17 +340,19 @@ struct TaskPage: View {
       else {
         BigButton(title: board.sending.contains(id) ? "Starting" : "Send to an agent", icon: "paperplane.fill", busy: board.sending.contains(id), key: .return) { board.send(id) }
           .disabled(board.drafting.contains(id) || !board.canRun).opacity(board.canRun ? 1 : 0.5)
-          .help(board.canRun ? "Starts a chat in T3 Code, in a worktree and a branch of its own (Command Return)" : "This needs T3 Code on this Mac")
+          .help(board.canRun ? "Starts the agent in a worktree and a branch of its own (Command Return)" : "This needs a coding agent on this Mac: Claude Code, Codex or Gemini")
       }
     } else if let pr, store.merged.contains(pr.id) { MergedPill() }
     else if let pr, pr.canMerge || store.merging[pr.id] != nil {
       let look = MergeLook.of(store.merging[pr.id], oneWay: store.proof(pr.id)?.oneWay != nil)
       BigButton(title: look.title, icon: look.icon, color: look.color, busy: look.busy) { store.merge(pr) }.help(look.help)
-    } else if j.phase == .needs, j.number == nil {
+    } else if j.phase == .needs, j.number == nil, board.ownRun(j), board.agentRun(of: j)?.busy != true {
+      BigButton(title: "Pick it up again", icon: "arrow.clockwise", color: j.phase.color) { Task { _ = await board.tell(id, "Go on with the task. If you are done, open the pull request.") } }
+    } else if j.phase == .needs, j.number == nil, !board.ownRun(j) {
       BigButton(title: "Open the chat", icon: "bubble.left.fill", color: j.phase.color) { board.openChat(j) }
     } else if let pr, j.phase != .done {
       BigButton(title: "Read the pull request", icon: "eye.fill", color: j.phase == .needs ? j.phase.color : nil) { store.open(pr.id, tab: .files) }
-    } else if j.phase == .working {
+    } else if j.phase == .working, !board.ownRun(j) {
       BigButton(title: "Watch", icon: "bubble.left.fill", color: nil) { board.openChat(j) }
     } else if let u = j.prURL, j.phase != .done {
       BigButton(title: "Open the pull request", icon: "arrow.up.right", color: nil) { openLink(u) }
@@ -365,7 +368,7 @@ struct TaskPage: View {
           Button { board.set(id, engine: m) } label: { if m.model == e.model && m.provider == e.provider { Label(m.name, systemImage: "checkmark") } else { Text(m.name) } }
         }
       } label: { Chip(icon: "cpu", text: e.name, arrow: true) }
-      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("The model the agent runs on. These are the ones your T3 Code chats used lately")
+      .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Who runs it: an agent on this Mac, or a model your T3 Code chats used lately")
     }
   }
 
@@ -617,4 +620,11 @@ private struct MemoryLine: View {
     .contentShape(Rectangle())
     .onHover { Hover.set(h, $0, row: true) }
   }
+}
+
+/// The agent Perch runs for a task, on the task's page: what it says, and its asks.
+private struct TaskRunCard: View {
+  @ObservedObject var run: AgentRun
+  @ObservedObject private var runs = AgentRuns.shared
+  var body: some View { AgentCard(run: run) {}.padding(.horizontal, -z(10)) }
 }

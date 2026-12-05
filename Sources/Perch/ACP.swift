@@ -308,3 +308,39 @@ enum PerchTools {
     return [["name": "perch", "command": me, "args": ["--mcp"], "env": [] as [Any]]]
   }
 }
+
+/// Adds Perch's check to each agent's own tool list, through the agent's own `mcp add`, so sessions started in any
+/// app have it too. Perch already hands it to the sessions it starts itself.
+enum PerchToolsInstall {
+  static func command(_ k: AgentKind, me: String) -> (String, [String])? {
+    let t = Tools.find(k.tool)
+    guard Tools.has(t) else { return nil }
+    switch k {
+    case .claude: return (t, ["mcp", "add", "--scope", "user", "perch", "--", me, "--mcp"])
+    case .codex: return (t, ["mcp", "add", "perch", "--", me, "--mcp"])
+    case .gemini: return (t, ["mcp", "add", "--scope", "user", "perch", "--", me, "--mcp"])
+    default: return nil
+    }
+  }
+  static var supported: [AgentKind] { AgentKind.onMac.filter { [.claude, .codex, .gemini].contains($0) } }
+
+  /// True when the agent already lists a server named perch.
+  static func has(_ k: AgentKind) async -> Bool {
+    let t = Tools.find(k.tool)
+    guard Tools.has(t) else { return false }
+    let r = await run(t, ["mcp", "list"], timeout: 30, mergeErr: true)
+    return r.out.split(separator: "\n").contains { $0.lowercased().hasPrefix("perch") || $0.lowercased().contains(" perch") || $0.lowercased().contains("perch:") }
+  }
+
+  /// Adds it to every agent that does not have it yet. Returns the names it was added to.
+  static func addAll() async -> [String] {
+    guard let me = Bundle.main.executablePath else { return [] }
+    var done: [String] = []
+    for k in supported {
+      if await has(k) { done.append(k.title); continue }
+      guard let (path, args) = command(k, me: me) else { continue }
+      if await run(path, args, timeout: 60, mergeErr: true).ok { done.append(k.title) }
+    }
+    return done
+  }
+}

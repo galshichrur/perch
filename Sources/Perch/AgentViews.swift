@@ -130,3 +130,59 @@ struct AgentCard: View {
     run.said.split(separator: "\n").last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map { String($0.prefix(120)) }
   }
 }
+
+/// The agents on this Mac, on the Settings page: which ones Perch can talk to, and a button that gives each of
+/// them Perch's check for sessions started in any app.
+struct AgentsRows: View {
+  @StateObject private var hasTools = Box<[AgentKind: Bool]>([:])
+  @StateObject private var adding = Box(false)
+  var body: some View {
+    let kinds = AgentKind.onMac
+    VStack(alignment: .leading, spacing: z(10)) {
+      if kinds.isEmpty && !T3.installed {
+        Text("No coding agent on this Mac yet. Perch works with Claude Code, Codex, Gemini, Copilot and OpenCode.").foregroundStyle(.secondary)
+      }
+      ForEach(kinds) { k in
+        HStack(spacing: z(10)) {
+          AgentGlyph(kind: k, size: z(22))
+          VStack(alignment: .leading, spacing: z(1)) {
+            Text(k.title).font(.system(size: Zoom.s * 13, weight: .semibold))
+            Text(k.adapter != nil && Adapters.npm == nil ? "Needs Node to talk to Perch" : hasTools.v[k] == true ? "Talks to Perch, has Perch's check" : "Talks to Perch")
+              .font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary)
+          }
+          Spacer()
+          Image(systemName: "checkmark.circle.fill").foregroundStyle(Status.approved.color)
+        }
+      }
+      if T3.installed {
+        HStack(spacing: z(10)) {
+          Image(systemName: "bubble.left.fill").frame(width: z(22))
+          VStack(alignment: .leading, spacing: z(1)) {
+            Text("T3 Code").font(.system(size: Zoom.s * 13, weight: .semibold))
+            Text("Pull requests show a button that opens their chat").font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary)
+          }
+        }
+      }
+      if !PerchToolsInstall.supported.isEmpty, PerchToolsInstall.supported.contains(where: { hasTools.v[$0] != true }) {
+        Button(adding.v ? "Adding" : "Give every agent Perch's check") {
+          adding.v = true
+          Task {
+            _ = await PerchToolsInstall.addAll()
+            await refresh()
+            adding.v = false
+            Feel.play(.sent)
+          }
+        }
+        .disabled(adding.v)
+        .help("Adds perch_check to each agent's own tools, so it can check its change before it opens a pull request, in any app")
+      }
+    }
+    .task { await refresh() }
+  }
+
+  private func refresh() async {
+    var out: [AgentKind: Bool] = [:]
+    for k in PerchToolsInstall.supported { out[k] = await PerchToolsInstall.has(k) }
+    hasTools.v = out
+  }
+}

@@ -57,8 +57,12 @@ struct Engine: Codable, Hashable, Sendable {
   var provider: String
   var model: String
   var options: [String] = []
+  /// An agent Perch runs itself over ACP, in place of a T3 Code model.
+  static func agent(_ k: AgentKind) -> Engine { Engine(provider: "acp", model: k.rawValue) }
+  var agent: AgentKind? { provider == "acp" ? AgentKind(rawValue: model) : nil }
   /// The name as people say it: "opus 5.5", "gpt-6.2-sol".
   var name: String {
+    if let a = agent { return a.title }
     var s = model
     if s.hasPrefix("claude-") { s.removeFirst(7) }
     let parts = s.split(separator: "-").map(String.init)
@@ -89,7 +93,8 @@ struct Todo: Codable, Identifiable, Equatable {
   var moved = Date()        // when it last changed place on the board
   var phase: Phase = .inbox
   var why = ""              // one quiet line: what is going on
-  var thread: String?
+  var thread: String?       // the T3 Code chat, or "acp:" and the session id when Perch runs the agent itself
+  var folder: String?       // the worktree Perch made for it
   var branch: String?
   var repo: String?
   var number: Int?
@@ -338,7 +343,7 @@ enum Brief {
     agents work in this repository at the same time: touch only this worktree, and never switch the branch of \
     another folder. Read the code before you change it. Keep to this task; note anything else you find instead of fixing it.
 
-    When the work is done and you have checked it, commit, push, and open a pull request against `\(base.replacingOccurrences(of: "origin/", with: ""))`. \
+    When the work is done, check it. If you have Perch's perch_check tool, call it and fix what it flags. Then commit, push, and open a pull request against `\(base.replacingOccurrences(of: "origin/", with: ""))`. \
     Do not merge it. Then end your turn. If the plan turns out wrong, or something blocks you, stop and say what \
     it is instead of guessing: the human sees it on their board and answers here.
     """
@@ -373,7 +378,11 @@ final class Board: ObservableObject {
   private var notices: [Int: String] = [:]
   private static let file = Config.supportDir.appendingPathComponent("tasks.json")
 
-  var canRun: Bool { demo || (T3.installed && T3.cli != nil) }
+  var canRun: Bool { demo || !engines.isEmpty }
+  /// Your projects in Perch, so tasks run with no T3 Code at all.
+  private static func ownPlaces() -> [Place] { Projects.load().map { Place(id: "local:" + $0.folder, title: $0.name, root: $0.folder) } }
+  /// The agents Perch can run itself, first; then the models your T3 Code chats used, when it is there.
+  private static func merge(_ t3: [Engine]?) -> [Engine] { AgentKind.onMac.map(Engine.agent) + (t3 ?? []) }
   /// The project a new task goes to: the one picked last, or the one T3 Code used last.
   var place: Place? {
     let last = UserDefaults.standard.string(forKey: "taskPlace")
@@ -497,9 +506,10 @@ final class Board: ObservableObject {
       Feel.play(.sent)
       return
     }
-    guard let e = j.engine ?? engine else { store?.flash("T3 Code has no model to run it on yet. Start one chat there first"); Feel.play(.failed); return }
+    guard let e = j.engine ?? engine else { store?.flash("No agent on this Mac to run it. Install Claude Code, Codex or Gemini"); Feel.play(.failed); return }
     sending.insert(id)
     let notes = Memory.shared.text(for: j.root)
+    if let kind = e.agent { launchHere(j, kind: kind, engine: e, notes: notes); return }
     Task {
       let base = await Board.base(of: j.root)
       let branch = "perch/" + Brief.slug(j.title) + "-" + String(j.id.prefix(4)).lowercased()
@@ -518,10 +528,57 @@ final class Board: ObservableObject {
     }
   }
 
+  /// Runs the task with an agent Perch talks to itself: a worktree and a branch of its own, made here, and a new
+  /// session in it with Perch's tools. The agent runs while Perch runs; after a restart a word to it picks it up again.
+  private func launchHere(_ j: Todo, kind: AgentKind, engine e: Engine, notes: String) {
+    let id = j.id
+    Task {
+      let base = await Board.base(of: j.root)
+      let branch = "perch/" + Brief.slug(j.title) + "-" + String(j.id.prefix(4)).lowercased()
+      let folder = Config.supportDir.appendingPathComponent("worktrees/\((j.root as NSString).lastPathComponent)/\(Brief.slug(j.title))-\(String(j.id.prefix(4)).lowercased())").path
+      try? FileManager.default.createDirectory(atPath: (folder as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+      let made = await run("/usr/bin/git", ["-C", j.root, "worktree", "add", "-b", branch, folder, base], timeout: 60, mergeErr: true)
+      guard made.ok else {
+        sending.remove(id)
+        change(id) { move(&$0, .planned, "Could not make a worktree: " + String(made.out.prefix(80))) }
+        Feel.play(.failed)
+        return
+      }
+      let repo = Repos.named(Scan.origin(of: j.root)) ?? ""
+      let text = Brief.message(j, notes: notes, branch: branch, base: base)
+      change(id) { $0.thread = "acp:"; $0.branch = branch; $0.engine = e; $0.folder = folder; move(&$0, .working, "Starting \(kind.title)") }
+      sending.remove(id)
+      AgentRuns.shared.start(kind: kind, title: j.title, prID: nil, cwd: folder, session: nil, prompt: text) { [weak self] sid in
+        self?.change(id) { $0.thread = "acp:" + sid }
+        if !repo.isEmpty { Writers.shared.started(AgentSession(kind: kind, id: sid, cwd: folder, title: j.title, updated: Date()), repo: repo, branch: branch) }
+      }
+      Feel.play(.sent)
+      store?.flash("\(kind.title) is on it: \(j.title)", for: 3)
+    }
+  }
+
+  /// True for a task Perch runs itself, with no chat in another app.
+  func ownRun(_ j: Todo) -> Bool { j.thread?.hasPrefix("acp:") == true }
+
+  /// The run Perch drives for a task, while it runs.
+  func agentRun(of j: Todo) -> AgentRun? {
+    guard let t = j.thread, t.hasPrefix("acp:") else { return nil }
+    let sid = String(t.dropFirst(4))
+    return AgentRuns.shared.all.first { $0.prID == nil && ($0.sessionId == sid || (sid.isEmpty && $0.title == j.title)) }
+  }
+
   /// A word to the agent, from the task's own page. It lands as the chat's next turn.
   func tell(_ id: String, _ text: String) async -> Bool {
     guard let j = find(id), let thread = j.thread else { return false }
     if demo { Feel.play(.sent); return true }
+    if thread.hasPrefix("acp:"), let kind = j.engine?.agent, let folder = j.folder {
+      let sid = String(thread.dropFirst(4))
+      guard !sid.isEmpty, agentRun(of: j)?.busy != true else { store?.flash("\(kind.title) is still working. Say it when it stops"); return false }
+      AgentRuns.shared.start(kind: kind, title: j.title, prID: nil, cwd: folder, session: sid, prompt: text)
+      change(id) { move(&$0, .working, "Agent working") }
+      Feel.play(.sent)
+      return true
+    }
     let ok = await T3.send(thread, text)
     Feel.play(ok ? .sent : .failed)
     if ok { tick() } else { store?.flash("Could not reach the chat in T3 Code") }
@@ -529,7 +586,7 @@ final class Board: ObservableObject {
   }
 
   func openChat(_ j: Todo) {
-    guard let t = j.thread, t != "demo" else { return }
+    guard let t = j.thread, t != "demo", !t.hasPrefix("acp:") else { return }
     T3.open(Chat(id: t, title: j.title, updated: Date(), working: false, archived: false))
   }
 
@@ -548,17 +605,23 @@ final class Board: ObservableObject {
 
   private func tick() {
     ticks += 1
-    let ids = all.filter { $0.phase != .done }.compactMap(\.thread)
+    let ids = all.filter { $0.phase != .done }.compactMap(\.thread).filter { !$0.hasPrefix("acp:") }
+    applyHere()
     // Projects and models change seldom: once at start, then every minute.
     let lists = ticks % 12 == 1
     // With nothing out, and the lists read, there is nothing to ask.
     guard !ids.isEmpty || lists else { return }
+    let t3 = T3.installed
     Task.detached(priority: .utility) {
-      let live = T3.live(ids)
-      let places = lists ? T3.places() : nil, engines = lists ? T3.engines() : nil
+      let live = t3 ? T3.live(ids) : [:]
+      let places = lists ? (t3 ? T3.places() : []) : nil, engines = lists ? (t3 ? T3.engines() : []) : nil
       await MainActor.run {
-        if let places, places != self.places { self.places = places }
-        if let engines, engines != self.engines { self.engines = engines }
+        if let places {
+          let own = Board.ownPlaces().filter { o in !places.contains { Writers.same($0.root, o.root) } }
+          let all = places + own
+          if all != self.places { self.places = all }
+        }
+        if let engines { let all = Board.merge(engines); if all != self.engines { self.engines = all } }
         self.apply(live, asked: ids)
       }
     }
@@ -586,6 +649,35 @@ final class Board: ObservableObject {
     if changed { save() }
     // A place came free: the task that waited longest goes.
     if running < Board.most, let next = all.last(where: { $0.phase == .queued }) { launch(next.id) }
+  }
+
+  /// Tasks Perch runs itself: where each stands, from its run and from the pull request on its branch.
+  private func applyHere() {
+    var changed = false
+    for i in all.indices {
+      guard let t = all[i].thread, t.hasPrefix("acp:"), all[i].phase != .done else { continue }
+      var j = all[i]
+      let was = j.phase
+      var l = T3.Live()
+      l.branch = j.branch ?? ""
+      if let r = agentRun(of: j) {
+        l.busy = r.busy
+        l.asks = r.ask != nil ? "command" : ""
+        switch r.state { case .done: l.last = "done"; case .failed: l.last = "failed"; case .stopped: l.last = "interrupted"; default: l.last = "" }
+      } else {
+        l.last = "interrupted"  // Perch restarted while it ran, or it ran before: a word to it picks it up again
+      }
+      if j.number == nil, let b = j.branch, let pr = store?.prs.first(where: { $0.head == b }) {
+        j.repo = pr.repo; j.number = Repos.number(of: pr.id); j.prTitle = pr.title; j.prURL = pr.url
+      }
+      let (phase, why) = stand(j, l)
+      move(&j, phase, why)
+      guard j != all[i] else { continue }
+      all[i] = j
+      changed = true
+      if j.phase != was { announce(j, from: was) }
+    }
+    if changed { save() }
   }
 
   /// One task's place, from the facts. A working agent comes first: whatever is wrong, it is on it.

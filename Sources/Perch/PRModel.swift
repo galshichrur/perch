@@ -786,7 +786,7 @@ final class PRStore: ObservableObject {
     fresh.formIntersection((list + askList).map(\.id))
     updated = Date()
     loadChats()
-    if !demo { Writers.shared.scan(list) }
+    if !demo { Writers.shared.scan(list); retryRelays(list) }
     warmAll()
     nameGroups(list)
     loadStacks(list)
@@ -1163,6 +1163,18 @@ final class PRStore: ObservableObject {
       } else {
         done(await T3.send(chat.id, Relay.prompt(number: number, repo: repo, note: note, body: body)), nil)
       }
+    }
+  }
+
+  /// A review that could not go back when it came (its agent was busy, or not found yet) goes once it can.
+  /// Only reviews from the last day: turning the switch on does not send old ones.
+  private func retryRelays(_ list: [PR]) {
+    guard Settings.relayReviews else { return }
+    let day = Date().addingTimeInterval(-86400)
+    for pr in list where pr.ask == nil && pr.status == .blocked {
+      guard let r = pr.rounds.last, r.status == .blocked, r.at > day, relayed["\(pr.id)|\(r.key)"] == nil,
+            Writers.shared.byPR[pr.id] != nil || chats[pr.id] != nil else { continue }
+      relaySend(pr.id, key: r.key, note: r.note, bodyKnown: nil, auto: true)
     }
   }
 

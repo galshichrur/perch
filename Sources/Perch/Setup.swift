@@ -80,7 +80,7 @@ struct SetupView: View {
       case .runs: return "Local runs"
       case .slack: return "Slack"
       case .ai: return "AI"
-      case .t3: return "T3 Code"
+      case .t3: return "Agents"
       case .memory: return "Memory"
       case .sounds: return "Sounds and taps"
       }
@@ -93,7 +93,7 @@ struct SetupView: View {
       case .runs: return "play"
       case .slack: return "paperplane"
       case .ai: return "sparkle"
-      case .t3: return "bubble.left"
+      case .t3: return "terminal"
       case .memory: return "text.book.closed"
       case .sounds: return "speaker.wave.2"
       }
@@ -228,23 +228,10 @@ struct SetupView: View {
   }
 
   @ViewBuilder private var s7: some View {
-    group("T3 Code", "bubble.left.fill", Color(red: 0.48, green: 0.52, blue: 0.98),
-          note: T3.installed
-            ? "Perch finds T3 Code by itself and reads which chat made which pull request. With the switch on, a review that still needs a change goes straight to that chat as its next turn, so the agent fixes it or says why it should stay, with no copy and paste. You can also send any review by hand from the pull request. Off, Perch only shows the chat button."
-            : "Nothing to set up. Perch finds T3 Code by itself, reads which chat made which pull request, and changes nothing there.") {
-      HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(T3.installed ? "Connected" : "Not on this Mac").font(.system(size: f(13), weight: .semibold))
-          Text(T3.installed ? "Pull requests show a button that opens their chat" : "Write pull requests with agents, then open their chat from Perch")
-            .font(.system(size: f(11.5))).foregroundStyle(.secondary)
-        }
-        Spacer()
-        if T3.installed { Image(systemName: "checkmark.circle.fill").foregroundStyle(Status.approved.color) }
-        else { Button("Get T3 Code") { openLink("https://t3.codes") } }
-      }
-      if T3.installed {
-        Toggle("Send a review back to the chat that opened the pull request", isOn: $relay.v)
-      }
+    group("Agents", "terminal.fill", Color(red: 0.48, green: 0.52, blue: 0.98),
+          note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. It finds the session that wrote each pull request, and with the switch on, a review that still needs a change goes back to that session, which fixes it or says why it should stay. Perch never runs an agent you did not ask for.") {
+      AgentsRows()
+      Toggle("Send a review back to the agent that wrote the pull request", isOn: $relay.v)
     }
   }
 
@@ -576,8 +563,8 @@ struct SetupView: View {
         LoginItem.set(ok)
       } else { LoginItem.set(startup) }
       if relayOn, !Settings.relayReviews {
-        let ok = await Asking.ask(.t3, key: "t3.relay", title: "Send reviews back to T3 Code?",
-                                  body: "When a pull request a T3 chat wrote gets a review, Perch posts it back into that chat.",
+        let ok = await Asking.ask(.t3, key: "t3.relay", title: "Send reviews back to the agent?",
+                                  body: "When a pull request an agent wrote gets a review that asks for a change, Perch hands it to that agent's session, which fixes it or says why not.",
                                   allow: "Send reviews")
         d.set(ok, forKey: "relayReviews")
       } else { d.set(relayOn, forKey: "relayReviews") }
