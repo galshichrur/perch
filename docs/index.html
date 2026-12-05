@@ -1249,7 +1249,6 @@ function side(on,servers){
    '<div class="tools">'+svg("team")+svg("turn")+svg("gear")+'</div></div>'}
 var CHIPS='<div class="chips"><span class="on">Everyone <em>4</em></span><span><i style="--c:#9b6fd6"></i>mira <em>2</em></span><span><i style="--c:#5fbf9a"></i>jonas <em>1</em></span><span><i style="--c:#5b8def"></i>leo <em>1</em></span></div>';
 function listView(k,title,gs,chips,on){return '<div class="view'+(k===on?"":" off")+'" data-v="'+k+'"><div class="col"><div class="ttl">'+title+'<small>All repositories</small></div>'+(chips||"")+'<div class="repo">atlas<b>7</b></div>'+rows(gs)+'</div></div>'}
-  return '<div class="prow"'+(k?' data-k="'+k+'"':"")+'>'+m+'<span>'+t+'</span><time>'+tm+'</time></div>'}
 function frow(c,ic,t,note,logo,lc,pill,go,k){return '<div class="prow fx"'+(k?' data-k="'+k+'"':'')+'><i class="mk" style="--c:'+C[c]+'">'+svg(ic)+'</i>'+(logo?'<svg class="ag" style="color:'+lc+'"><use href="#'+logo+'"/></svg>':'')+'<span>'+t+'</span><em>'+note+'</em><u class="fp'+(go?' ok':'')+'">'+pill+'</u></div>'}
 function finishView(on){return '<div class="view'+(on==="finish"?"":" off")+'" data-v="finish"><div class="col"><div class="ttl">Finish line<small>3 need you</small></div>'+
   '<div class="grp"><div class="gh">On this Mac</div>'+frow("blue","pr","Export invoices as CSV","3 commits, no pull request","","","Land it",1)+'</div>'+
