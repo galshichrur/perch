@@ -233,21 +233,23 @@ struct Card<Content: View>: View {
 /// The quick look's sheet: a dark, dense glass with a hairline around it, so it reads as a panel that popped
 /// up over the work and not as one more window.
 struct PeekGlass: View {
+  var menu = false  // under the menu bar: the system's own menu material, so it reads as a menu
   @Environment(\.colorScheme) private var scheme
   var body: some View {
     ZStack {
-      PeekBlur()
+      PeekBlur(menu: menu)
       // The app's own sheet color, thin enough that what is behind the panel shows through.
-      Color(nsColor: Tone.desk).opacity(scheme == .dark ? 0.45 : 0.4)
+      if !menu { Color(nsColor: Tone.desk).opacity(scheme == .dark ? 0.45 : 0.4) }
     }
   }
 }
 
 private struct PeekBlur: NSViewRepresentable {
+  var menu = false
   func makeNSView(context: Context) -> NSVisualEffectView {
     let v = NSVisualEffectView()
     if plainMode { v.wantsLayer = true; v.layer?.backgroundColor = NSColor(white: lightTest ? 0.96 : 0.09, alpha: 1).cgColor; v.state = .inactive; return v }
-    v.material = .hudWindow; v.blendingMode = .behindWindow; v.state = .active
+    v.material = menu ? .menu : .hudWindow; v.blendingMode = .behindWindow; v.state = .active
     return v
   }
   func updateNSView(_ v: NSVisualEffectView, context: Context) {}

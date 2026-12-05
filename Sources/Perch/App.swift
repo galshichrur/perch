@@ -1573,6 +1573,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else { print("FAIL: no picture") }
         exit(0)
       }
+      // `--drop` takes the picture of the sheet that hangs from the menu bar, as tall as its list.
+      if args.contains("--drop") {
+        let h = NSHostingView(rootView: AnyView(DropRoot(prs: prs, nav: prs.nav)))
+        let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 460, height: 900), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = h
+        w.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        w.setContentSize(NSSize(width: 460, height: DropRoot.bar + dropList + z(10)))
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+        h.cacheDisplay(in: h.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+        exit(0)
+      }
       let v = window.contentView!
       let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
       v.cacheDisplay(in: v.bounds, to: rep)

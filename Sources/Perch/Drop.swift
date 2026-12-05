@@ -36,29 +36,14 @@ final class DropWindow: NSPanel {
     super.orderFront(nil)
   }
 
-  /// It comes down out of the menu bar: it grows from its top edge, under the dots, and fades in. Both run on
-  /// the window server and the graphics card, so nothing is laid out again while it moves. Most of the way is
-  /// covered in the first frames, then it settles.
-  func show(from x: CGFloat) {
+  /// It opens the way a menu does: at once, with a fade of a few frames.
+  func show() {
     shown = true
     ignoresMouseEvents = false
     makeKeyAndOrderFront(nil)
     watch()
-    let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    if !still, let layer = contentView?.layer {
-      let b = layer.bounds
-      // Around the point under the dots, at the top edge. The view is not flipped: the top is the far end of y.
-      let px = min(max(x - frame.minX, 0), b.width), py = b.height
-      func at(_ k: CGFloat) -> CATransform3D { CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(px, py, 0), k, k, 1), -px, -py, 0) }
-      let grow = CASpringAnimation(keyPath: "transform")
-      grow.fromValue = NSValue(caTransform3D: at(0.9))
-      grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
-      grow.mass = 1; grow.stiffness = 520; grow.damping = 38; grow.initialVelocity = 14
-      grow.duration = min(grow.settlingDuration, 0.32)
-      layer.add(grow, forKey: "drop")
-    }
     NSAnimationContext.runAnimationGroup { c in
-      c.duration = still ? 0 : 0.09
+      c.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.06
       c.timingFunction = CAMediaTimingFunction(name: .easeOut)
       animator().alphaValue = 1
     }
@@ -74,8 +59,8 @@ final class DropWindow: NSPanel {
     closedAt = Date()
     ignoresMouseEvents = true
     NSAnimationContext.runAnimationGroup({ c in
-      c.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.08
-      c.timingFunction = CAMediaTimingFunction(name: .easeIn)
+      c.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.12
+      c.timingFunction = CAMediaTimingFunction(name: .easeOut)
       animator().alphaValue = 0
     }, completionHandler: { [weak self] in
       MainActor.assumeIsolated {
@@ -126,9 +111,9 @@ struct DropRoot: View {
       PRFooter(store: prs, review: review.v, focus: Repos.many ? nav.focus : nil, quiet: true)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    .background(PeekGlass())
-    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 1))
+    .background(PeekGlass(menu: true))
+    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1), lineWidth: 1))
     .ignoresSafeArea()
   }
 
@@ -193,8 +178,7 @@ extension AppDelegate {
     if window.showing { summoned = false; before = nil; window.orderOut(nil) }
     let d = drop ?? makeDrop()
     sizeDrop(list: nil)
-    let x = statusItem?.button.flatMap { b in b.window?.convertToScreen(b.convert(b.bounds, to: nil)).midX } ?? d.frame.midX
-    d.show(from: x)
+    d.show()
     Feel.play(.step)
   }
 
@@ -225,7 +209,8 @@ extension AppDelegate {
     return d
   }
 
-  /// The sheet is as tall as what is in it, up to most of the screen, and hangs from the menu bar under the dots.
+  /// The sheet is as tall as what is in it, up to most of the screen. Like a menu, it hangs from the menu bar
+  /// with its left edge under the dots and opens to the right, unless the screen ends first.
   func sizeDrop(list: CGFloat?) {
     if let list, list > 0 { dropList = list }
     guard let d = drop,
@@ -235,7 +220,7 @@ extension AppDelegate {
     let most = min(v.height * (reading ? 0.82 : 0.75), z(reading ? 780 : 700))
     let want = reading ? most : DropRoot.bar + (dropList > 0 ? dropList + z(10) : z(240)) + DropRoot.commandsHeight
     let size = NSSize(width: min(z(reading ? 580 : 460), v.width - 16), height: min(max(want, z(260)), most))
-    let f = NSRect(x: min(max(at.midX - size.width / 2, v.minX + 8), v.maxX - size.width - 8), y: v.maxY - size.height - 4, width: size.width, height: size.height)
+    let f = NSRect(x: min(max(at.minX, v.minX + 8), v.maxX - size.width - 8), y: v.maxY - size.height - 3, width: size.width, height: size.height)
     if abs(f.height - d.frame.height) > 1 || abs(f.width - d.frame.width) > 1 || abs(f.minX - d.frame.minX) > 1 || abs(f.maxY - d.frame.maxY) > 1 {
       d.setFrame(f, display: true, animate: d.shown)
       d.invalidateShadow()
