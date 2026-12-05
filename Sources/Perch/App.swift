@@ -700,14 +700,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       let dir = args[i + 1]
       window.makeKeyAndOrderFront(nil)
       Task { @MainActor in
+        prs.nav.side = .mine
+        await prs.refresh()
         try? await Task.sleep(nanoseconds: 1_500_000_000)
-        guard let pr = prs.prs.first(where: \.canMerge) else { exit(1) }
+        // With the stack tool, pull requests in a stack merge as a stack, from its header.
+        let stack = Dictionary(grouping: prs.prs.filter(\.inStack), by: { $0.stackNumber ?? 0 }).values.map { $0.sorted { $0.order < $1.order } }.first { !prs.readyPart(of: $0).isEmpty }
+        guard let pr = prs.prs.first(where: \.canMerge) ?? stack.flatMap({ prs.readyPart(of: $0).first }) else { exit(1) }
         typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         let grab = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage").map { unsafeBitCast($0, to: Fn.self) }
         var log: [String] = []
-        prs.merge(pr)
-        for (t, name) in [(0.35, "1-merging"), (1.25, "2-merged"), (3.3, "3-after")] {
-          try? await Task.sleep(nanoseconds: UInt64(t * 1e9) - (name == "1-merging" ? 0 : (name == "2-merged" ? 350_000_000 : 1_250_000_000)))
+        if pr.canMerge { prs.merge(pr) } else if let stack { prs.mergeStack(stack) }
+        // The merge counts down first, so a press can still keep it open; then it merges and says so.
+        let start = ProcessInfo.processInfo.systemUptime
+        for (t, name) in [(1.3, "1-undo"), (5.6, "2-merging"), (6.9, "3-merged"), (9.0, "4-after")] {
+          let wait = t - (ProcessInfo.processInfo.systemUptime - start)
+          if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
           if let s = grab?(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
              let png = NSBitmapImageRep(cgImage: s).representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
           log.append("\(name): merging \(prs.merging[pr.id] ?? "-"), merged \(prs.merged.contains(pr.id)), in list \(prs.prs.contains { $0.id == pr.id })")
@@ -722,7 +729,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       window.makeKeyAndOrderFront(nil)
       Task { @MainActor in
         try? await Task.sleep(nanoseconds: 800_000_000)
-        if args.count > i + 2, args[i + 2] == "uninstall" {
+        if args.count > i + 2, args[i + 2] == "close", let pr = prs.prs.first(where: { $0.ask == nil && !(prs.chats[$0.id] ?? []).isEmpty }) {
+          prs.close(pr)
+        } else if args.count > i + 2, args[i + 2] == "merge", let pr = prs.find(413) ?? prs.prs.first(where: { $0.ask == nil }) {
+          // The card a merge asks with when a revert may not undo it, as the merge itself words it.
+          Task { _ = await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge #\(pr.number)?",
+                                          body: "It changes the database. A revert may not undo that, so a look at the files first is worth it.", action: "Merge") }
+        } else if args.count > i + 2, args[i + 2] == "uninstall" {
           Task { _ = await Asking.confirm(Uninstall.tile, title: "Uninstall Perch?",
                                           body: "Perch turns off open at login, gives links back to Safari, deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
                                           action: "Uninstall") }
@@ -1526,6 +1539,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // `--finish` shows the review being written, `--split` the side by side diff.
         if args.contains("--finish") { Reviewing.shared.finishing = n }
         if args.contains("--split") { Reviewing.shared.split = true }
+        // `--capped` shows it after its review went back to the chat as many times as Perch sends it on its own.
+        if args.contains("--capped") { for r in 1...Proof.rounds { prs.relayed["\(n)|r\(r)"] = Date().addingTimeInterval(Double(-600 * r)) } }
         if args.contains("--comment"), let f = prs.parsed[n]?.files.first(where: { $0.path.hasSuffix("InvoiceRow.tsx") }), let l = f.lines.first(where: { $0.new == 13 }) {
           Reviewing.shared.pick(n, f, l, side: "RIGHT", shift: false)
         }

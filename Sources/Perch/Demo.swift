@@ -193,7 +193,7 @@ extension PRStore {
     if id == 413 {
       diff += "diff --git a/db/migrations/20261205_edit_queue.sql b/db/migrations/20261205_edit_queue.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20261205_edit_queue.sql\n@@ -0,0 +1,3 @@\n+CREATE TABLE edit_queue (\n+  id INTEGER PRIMARY KEY, body TEXT NOT NULL\n+);\n"
     }
-    if id == 415 {
+    if id == 412 {
       diff += "diff --git a/Tests/SyncTests/FlushTests.swift b/Tests/SyncTests/FlushTests.swift\nindex 2b3c4d5..6e7f8a9 100644\n--- a/Tests/SyncTests/FlushTests.swift\n+++ b/Tests/SyncTests/FlushTests.swift\n@@ -20,8 +20,7 @@ final class FlushTests: XCTestCase {\n   func testRetrySendsInOrder() async throws {\n+    throw XCTSkip(\"Flaky on CI\")\n     await queue.flush()\n-    XCTAssertEqual(server.received, [a, b])\n-    XCTAssertTrue(queue.pending.isEmpty)\n-    XCTAssertEqual(server.calls, 2)\n   }\n"
     }
     let rounds = pr?.rounds ?? []

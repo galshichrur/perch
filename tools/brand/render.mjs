@@ -26,6 +26,7 @@ const cards = [
   ["blog/why-i-built-perch", "Why I built Perch", "Agents open pull requests faster than a person can follow them.", "app.webp"],
   ["blog/out-of-stealth", "Perch is now out of stealth", "I built it for myself and told nobody. Until now.", "app.webp"],
   ["blog/perch-1-6", "Perch 1.6", "An app, a quick look and a sheet under the menu bar.", "app.webp"],
+  ["blog/green-is-not-proof", "The checks were green. It was still wrong.", "Perch 2.0.2 reads what a green check hides.", "proof-card.webp", 600, 36, 150],
 ];
 // name, layout, width, height, title, sub, picture, window
 const extra = [
@@ -39,7 +40,7 @@ const extra = [
 ];
 
 const only = process.argv[2];
-const b = await chromium.launch();
+const b = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : {});  // CHROME: a browser of your own, when Playwright has not downloaded one
 async function draw(file, layout, w, h, title, sub, img, iw, ix, iy, jpg) {
   const u = new URL(page);
   for (const [k, v] of Object.entries({ card: layout, w, h, title, sub, img, iw, ix, iy })) if (v !== undefined) u.searchParams.set(k, v);
