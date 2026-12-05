@@ -181,7 +181,7 @@ struct RepoMenu: View {
   @ObservedObject var nav: Nav
 
   var body: some View {
-    let all = nav.side == .team ? store.team : nav.side == .review ? store.asks : store.prs
+    let all = nav.side == .finish ? FinishLine.everything(store) : nav.side == .team ? store.team : nav.side == .review ? store.asks : store.prs
     Menu {
       item(nil, "All repositories", all.count, 0)
       Divider()

@@ -333,7 +333,7 @@ struct Desk: View {
             }
           }
         case .finish:
-          column { ListTitle(title: "Finish line") { EmptyView() }; FinishLine(store: prs, nav: nav) }
+          column { ListTitle(title: "Finish line") { if Repos.many { RepoMenu(store: prs, nav: nav) } }; FinishLine(store: prs, nav: nav) }
         case .build:
           column {
             ListTitle(title: "Build setup") { BuildCount() }

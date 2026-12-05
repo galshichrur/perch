@@ -248,20 +248,30 @@ struct FinishLine: View {
   @ObservedObject private var runs = AgentRuns.shared
   /// Waiting needs nothing from you, so it stays folded until you open it.
   @StateObject private var showWaiting = Box(false)
+  /// One pile alone, picked on the bar at the top, or nil for all of them.
+  @StateObject private var only = Box<Pile?>(nil)
+
+  /// Everything the Finish line can show, before a repository or a pile is picked.
+  static func everything(_ store: PRStore) -> [PR] {
+    (store.prs + store.asks.filter { $0.ask != nil }).filter { !store.merged.contains($0.id) }
+  }
 
   var body: some View {
-    let all = (store.prs + store.asks.filter { $0.ask?.yours == true || $0.ask != nil }).filter { !store.merged.contains($0.id) }
+    // One repository at a time, when you picked one: the rest is not shown at all.
+    let all = Self.everything(store).filter { nav.focus == nil || $0.repo == nav.focus }
+    let works = local.items.filter { nav.focus == nil || $0.repo.lowercased() == nav.focus?.lowercased() }
     let sorted = all.map { ($0, store.pile($0)) }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: z(18)) {
         BuildStrip { Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.side = .build } }
-        if !local.items.isEmpty { localSection }
-        if !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), local.items.allSatisfy({ $0.kind == .working }) {
+        if !all.isEmpty || !works.isEmpty { bar(sorted.map(\.1.0), works.count) }
+        if !works.isEmpty, only.v == nil { localSection(works) }
+        if only.v == nil, !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), works.allSatisfy({ $0.kind == .working }) {
           Text("Nothing needs you right now.").font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).padding(.leading, z(4))
         }
         ForEach(Pile.allCases) { p in
           let rows = sorted.filter { $0.1.0 == p }
-          if !rows.isEmpty {
+          if !rows.isEmpty, only.v == nil || only.v == p {
             VStack(alignment: .leading, spacing: z(6)) {
               if p == .waiting {
                 Button { withAnimation(.snappy(duration: 0.2)) { showWaiting.v.toggle() } } label: {
@@ -274,14 +284,14 @@ struct FinishLine: View {
               } else {
                 head(p.title, p.hint, rows.count, p.color)
               }
-              if p != .waiting || showWaiting.v {
+              if p != .waiting || showWaiting.v || only.v == .waiting {
                 ForEach(rows, id: \.0.id) { pr, why in FinishRow(store: store, nav: nav, pr: pr, pile: p, why: why.1, writer: writers.byPR[pr.id]) }
               }
             }
           }
         }
-        if all.isEmpty && local.items.isEmpty {
-          Text("Nothing on its way to main. When an agent finishes a change, it shows here with the one thing it needs from you.")
+        if all.isEmpty && works.isEmpty {
+          Text(nav.focus.map { "Nothing on its way to main in \(Repos.short($0))." } ?? "Nothing on its way to main. When an agent finishes a change, it shows here with the one thing it needs from you.")
             .font(.system(size: Zoom.s * 14)).foregroundStyle(.secondary).padding(.top, z(30)).frame(maxWidth: .infinity)
         }
       }
@@ -300,11 +310,43 @@ struct FinishLine: View {
     .padding(.leading, z(4))
   }
 
-  @ViewBuilder private var localSection: some View {
+  private func localSection(_ works: [LocalWork]) -> some View {
     VStack(alignment: .leading, spacing: z(6)) {
-      head("On this Mac", "Work with no pull request yet", local.items.count, .primary)
-      ForEach(local.items) { w in LocalRow(store: store, local: local, work: w) }
+      head("On this Mac", "Work with no pull request yet", works.count, .primary)
+      ForEach(works) { w in LocalRow(store: store, local: local, work: w) }
     }
+  }
+
+  /// Where everything stands, in one line: how many in each pile. A press shows that pile alone, a second
+  /// press shows all again.
+  private func bar(_ piles: [Pile], _ works: Int) -> some View {
+    HStack(spacing: z(6)) {
+      chip(nil, "All", piles.count + works, .secondary)
+      ForEach(Pile.allCases) { p in
+        let n = piles.filter { $0 == p }.count
+        if n > 0 { chip(p, p.title, n, p.color) }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+
+  private func chip(_ p: Pile?, _ title: String, _ n: Int, _ c: Color) -> some View {
+    let on = only.v == p
+    return Button { Feel.play(.step); withAnimation(.snappy(duration: 0.2)) { only.v = on ? nil : p } } label: {
+      HStack(spacing: z(6)) {
+        if p != nil { Circle().fill(c).frame(width: z(7), height: z(7)) }
+        Text(title).font(.system(size: Zoom.s * 12.5, weight: on ? .semibold : .medium))
+        Text("\(n)").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
+      }
+      .foregroundStyle(on ? Color.primary : Color.primary.opacity(0.75))
+      .padding(.horizontal, z(10)).frame(height: z(28))
+      .background(Capsule().fill(Color.primary.opacity(on ? 0.13 : 0.045)))
+      .contentShape(Capsule())
+    }
+    .buttonStyle(Press())
+    .help(p.map { "\($0.title): \($0.hint)" } ?? "Everything on its way to main")
+    .accessibilityLabel("\(title), \(n)")
+    .accessibilityAddTraits(on ? .isSelected : [])
   }
 }
 
@@ -333,6 +375,7 @@ private struct FinishRow: View {
         .font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary)
       }
       Spacer(minLength: z(8))
+      facts
       action
     }
     .padding(.horizontal, z(12)).padding(.vertical, z(9))
@@ -340,6 +383,20 @@ private struct FinishRow: View {
     .contentShape(Rectangle())
     .onHover { hover.v = $0 }
     .onTapGesture { store.open(pr.id, tab: pile == .look ? .files : .talk) }
+  }
+
+  /// The numbers of a change, quiet at the right: whose it is when it is not yours, how big, how long since it moved.
+  private var facts: some View {
+    HStack(spacing: z(10)) {
+      if pr.ask != nil, !pr.author.isEmpty { Text(pr.author).lineLimit(1).help("Opened by \(pr.author)") }
+      if pr.plus + pr.minus > 0 {
+        (Text("+\(pr.plus)").foregroundStyle(Status.approved.color.opacity(0.85)) + Text(" −\(pr.minus)").foregroundStyle(Status.blocked.color.opacity(0.85)))
+          .help("\(pr.plus) lines added, \(pr.minus) removed")
+      }
+      if let t = pr.touched { Text(ago(t)).frame(minWidth: z(26), alignment: .trailing).help("Last change " + agoWords(t)) }
+    }
+    .font(.system(size: Zoom.s * 11.5, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
+    .fixedSize().layoutPriority(-1)
   }
 
   @ViewBuilder private var who: some View {
