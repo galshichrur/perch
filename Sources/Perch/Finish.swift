@@ -378,6 +378,7 @@ private struct FinishRow: View {
       }
       Spacer(minLength: z(8))
       facts
+      OpenButton(store: store, id: pr.id)
       action
     }
     .padding(.horizontal, z(12)).padding(.vertical, z(9))

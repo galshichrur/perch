@@ -643,6 +643,7 @@ final class PRStore: ObservableObject {
     lastList = s.prs
     prs = layout(lastList)
     loadChats()
+    Checkouts.shared.update(lastList)
     for p in lastList { loadThumb(p); settle(p.id, p.status, round: p.rounds.last?.key ?? "", quiet: true) }
     warmAll()
   }
@@ -906,6 +907,7 @@ final class PRStore: ObservableObject {
     fresh.formIntersection((list + askList).map(\.id))
     updated = Date()
     loadChats()
+    Checkouts.shared.update(list + askList)
     if !demo { Writers.shared.scan(list); retryRelays(list) }
     warmAll()
     nameGroups(list)

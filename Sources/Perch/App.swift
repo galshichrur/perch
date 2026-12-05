@@ -1118,6 +1118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       // Command-[ goes back, as in every browser. Command-/ shows every shortcut.
       if mods == .command, e.charactersIgnoringModifiers == "[", !(e.window?.firstResponder is NSTextView) { return self.prs.back() ? nil : e }
       if mods == .command, e.charactersIgnoringModifiers == "/" { self.openShortcuts(); return nil }
+      // Command-O opens the pull request on the screen where its work lives, in the app picked under Connections.
+      if mods == .command, e.charactersIgnoringModifiers == "o", let id = self.prs.opened?.id {
+        let t = self.prs.target(id)
+        if let a = t.best(OpenPrefs.shared) { Opener.open(t, in: a); return nil }
+      }
       guard e.keyCode == 53, !(e.window?.firstResponder is NSTextView) else { return e }
       // Esc sends the panel away. In the app it goes back from an open pull request.
       if e.window === self.window, !CommandLine.arguments.contains("--app"), self.prs.nav.clash == nil, self.prs.opened == nil {

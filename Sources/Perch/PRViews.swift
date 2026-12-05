@@ -118,11 +118,12 @@ struct PRRow: View, Equatable {
         }
         .fixedSize()
       }
+      // Where the work lives, one press away: always shown, never only under the pointer.
+      if !merged { OpenButton(store: store, id: pr.id, chats: chats, size: roomy ? 26 : 22) }
     }
   }
 
   @ViewBuilder private var actions: some View {
-    if !chats.isEmpty { ChatButton(chats: chats) }
     if pr.canMerge || (merging != nil && !pr.inStack) {
       let look = MergeLook.of(merging, oneWay: oneWay)
       quiet(look.short, help: look.help) { store.merge(pr) }
@@ -262,7 +263,7 @@ struct PRRow: View, Equatable {
       }
       Spacer(minLength: z(6))
 
-      if !chats.isEmpty { ChatButton(chats: chats) }
+      OpenButton(store: store, id: pr.id, chats: chats)
       if pr.ask != nil, !narrow {
         Text("+\(pr.plus) −\(pr.minus)").font(.system(size: Zoom.s * 10.5, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary).fixedSize()
           .help("Lines added and removed")
@@ -549,7 +550,8 @@ struct PRList: View {
   /// One row, built on its own so the list above stays quick to compile. What a row is given here is all it is
   /// drawn again for: a thing it reads from the store by itself, and not from here, would show late or never.
   private func row(_ p: PR, first: Bool, last: Bool, of: Int, shared: [Chat], narrow: Bool) -> some View {
-    let chats: [Chat] = (store.chats[p.id] ?? []).filter { c in !shared.contains { $0.id == c.id } }
+    // Every pull request opens its own work, in a stack too: a stack can be made in several chats.
+    let chats: [Chat] = store.chats[p.id] ?? []
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
     let open: Bool = nav.opened?.id == p.id
     // Your own pull requests carry the proof's warning. On the review side the review itself is the look.
@@ -589,7 +591,7 @@ struct PRList: View {
               }
               Spacer()
               // The chat that made the whole stack or group. It shows here once, not again on every row.
-              if !shared.isEmpty { ChatButton(chats: shared) }
+              if !shared.isEmpty { OpenButton(store: store, id: g[0].id, chats: shared) }
               // A stack goes in as one, when all of it is approved: all or none, in one click.
               let part = store.readyPart(of: g)
               let step = part.first.flatMap { store.merging[$0.id] }

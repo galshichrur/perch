@@ -27,7 +27,8 @@ enum Keys {
         Item(keys: "⌘/", title: "These shortcuts"),
         Item(keys: "⌘+  ⌘-  ⌘0", title: "Bigger, smaller, actual size"),
       ]),
-      Group(title: "On a pull request", note: "Single keys, while no text box has the keys", items: [
+      Group(title: "On a pull request", note: "The letters work while no text box has the keys", items: [
+        Item(keys: "⌘O", title: "Open in your app"),
         Item(keys: "C", title: "Conversation"),
         Item(keys: "F", title: "Files changed"),
         Item(keys: "R", title: "Review it"),

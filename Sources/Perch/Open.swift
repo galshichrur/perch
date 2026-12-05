@@ -1,0 +1,302 @@
+// Open a pull request where its work lives: the chat that wrote it in T3 Code, the agent's own session resumed in
+// cmux or a terminal, or its folder in an editor. One button on every pull request does it, in the app you pick
+// under Settings, Connections. A right-click lists the other apps that can open it.
+import AppKit
+import SwiftUI
+
+/// An app on this Mac that can open a pull request's work.
+enum OpenApp: String, CaseIterable, Identifiable {
+  case t3, cmux, terminal, ghostty, orca, cursor, vscode, zed, windsurf
+  var id: String { rawValue }
+
+  /// What the app opens.
+  enum Kind { case chat, agent, folder }
+  var kind: Kind {
+    switch self {
+    case .t3: return .chat
+    case .cmux, .terminal, .ghostty: return .agent
+    case .orca, .cursor, .vscode, .zed, .windsurf: return .folder
+    }
+  }
+
+  var name: String {
+    switch self {
+    case .t3: return "T3 Code"
+    case .cmux: return "cmux"
+    case .terminal: return "Terminal"
+    case .ghostty: return "Ghostty"
+    case .orca: return "Orca"
+    case .cursor: return "Cursor"
+    case .vscode: return "VS Code"
+    case .zed: return "Zed"
+    case .windsurf: return "Windsurf"
+    }
+  }
+
+  /// What a press does, in a few words.
+  var does: String {
+    switch kind {
+    case .chat: return "Opens the chat that wrote it"
+    case .agent: return "Resumes the agent's session in its folder"
+    case .folder: return "Opens its folder"
+    }
+  }
+
+  private var bundle: String {
+    switch self {
+    case .t3: return ""
+    case .cmux: return "com.cmuxterm.app"
+    case .terminal: return "com.apple.Terminal"
+    case .ghostty: return "com.mitchellh.ghostty"
+    case .orca: return "com.stablyai.orca"
+    case .cursor: return "com.todesktop.230313mzl4w4u92"
+    case .vscode: return "com.microsoft.VSCode"
+    case .zed: return "dev.zed.Zed"
+    case .windsurf: return "com.exafunction.windsurf"
+    }
+  }
+
+  var appURL: URL? {
+    self == .t3 ? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "t3code://threads")!) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+  }
+
+  /// The apps on this Mac, looked up once.
+  static let installed: [OpenApp] = allCases.filter { $0.appURL != nil }
+
+  /// The app's own icon, in its own colors.
+  var icon: NSImage? { Self.icons[self] }
+  private static let icons: [OpenApp: NSImage] = {
+    var out: [OpenApp: NSImage] = [:]
+    for a in installed { if let u = a.appURL { out[a] = NSWorkspace.shared.icon(forFile: u.path) } }
+    return out
+  }()
+}
+
+/// Which app the button opens in. A choice of yours wins; with none, the first app on this Mac in the order above.
+@MainActor
+final class OpenPrefs: ObservableObject {
+  static let shared = OpenPrefs()
+  @Published private(set) var chosen: OpenApp? = UserDefaults.standard.string(forKey: "openIn").flatMap(OpenApp.init).flatMap { OpenApp.installed.contains($0) ? $0 : nil }
+  var app: OpenApp? { chosen ?? OpenApp.installed.first }
+  func choose(_ a: OpenApp) {
+    chosen = a
+    UserDefaults.standard.set(a.rawValue, forKey: "openIn")
+    Feel.play(.step)
+  }
+}
+
+/// The folder each pull request's branch is checked out in on this Mac, read in the background after each refresh.
+@MainActor
+final class Checkouts: ObservableObject {
+  static let shared = Checkouts()
+  @Published private(set) var byPR: [Int: String] = [:]
+
+  func update(_ prs: [PR]) {
+    if demo {
+      byPR = Dictionary(prs.map { ($0.id, "/demo/" + $0.head) }, uniquingKeysWith: { a, _ in a })
+      return
+    }
+    let items = prs.filter { !$0.head.isEmpty && !$0.repo.isEmpty }.map { ($0.id, $0.repo, $0.head) }
+    Task.detached(priority: .utility) {
+      var out: [Int: String] = [:]
+      var mains: [String: String] = [:]
+      for (id, repo, head) in items {
+        let main = mains[repo] ?? Config.localRepo(repo)
+        mains[repo] = main
+        guard !main.isEmpty else { continue }
+        if let f = ([main] + Scan.worktrees(of: main)).first(where: { Scan.branch(of: $0) == head }) { out[id] = f }
+      }
+      let found = out
+      await MainActor.run { if self.byPR != found { self.byPR = found } }
+    }
+  }
+}
+
+/// Everything Perch knows about where one pull request's work lives.
+struct OpenTarget: Equatable {
+  var title = ""
+  var chats: [Chat] = []
+  var session: AgentSession?
+  var folder: String?
+
+  var working: Bool { chats.contains(where: \.working) || session?.live == true }
+  /// Where an agent or an editor starts: the session's own folder while it is there, else the checkout.
+  var place: String? {
+    if let c = session?.cwd, FileManager.default.fileExists(atPath: c) || demo { return c }
+    return folder
+  }
+  var isEmpty: Bool { chats.isEmpty && place == nil }
+
+  func can(_ a: OpenApp) -> Bool { a.kind == .chat ? !chats.isEmpty : place != nil }
+  /// The app the button uses: your pick when it can open this, else the first that can.
+  @MainActor func best(_ prefs: OpenPrefs) -> OpenApp? {
+    if let a = prefs.app, can(a) { return a }
+    return OpenApp.installed.first(where: can)
+  }
+}
+
+extension PRStore {
+  func target(_ id: Int, chats: [Chat]? = nil) -> OpenTarget {
+    OpenTarget(title: find(id)?.title ?? "", chats: chats ?? self.chats[id] ?? [], session: Writers.shared.byPR[id], folder: Checkouts.shared.byPR[id])
+  }
+}
+
+extension AgentKind {
+  /// The command that opens a session again, by its id, or the newest one in the folder when there is none.
+  func resume(_ id: String?) -> [String] {
+    let me = Tools.has(Tools.find(tool)) ? Tools.find(tool) : tool
+    switch self {
+    case .claude: return id.map { [me, "--resume", $0] } ?? [me, "--continue"]
+    case .codex: return id.map { [me, "resume", $0] } ?? [me, "resume", "--last"]
+    // Gemini picks a session by "latest" or a number, not by id: the newest one of the folder is the writer's.
+    case .gemini: return [me, "--resume", "latest"]
+    case .copilot: return id.map { [me, "--resume", $0] } ?? [me, "--continue"]
+    case .opencode: return id.map { [me, "--session", $0] } ?? [me, "--continue"]
+    }
+  }
+}
+
+enum Opener {
+  /// Opens the pull request's work in one app. A chat picks which of its chats; nil takes the first.
+  @MainActor static func open(_ t: OpenTarget, in app: OpenApp, chat: Chat? = nil) {
+    Feel.play(.tap)
+    if app.kind == .chat {
+      if let c = chat ?? t.chats.first { T3.open(c) }
+      return
+    }
+    guard let place = t.place, let appURL = app.appURL else { return }
+    if app.kind == .folder {
+      NSWorkspace.shared.open([URL(fileURLWithPath: place)], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+      return
+    }
+    // The writer's agent, or the one you use most when no session was found.
+    let kind = t.session?.kind ?? AgentKind.onMac.first ?? .claude
+    let command = kind.resume(t.session?.id).map(quote).joined(separator: " ")
+    if selfTestLog != nil { selfTestLog!.append("open \(app.rawValue) \(command)"); return }
+    switch app {
+    case .ghostty:
+      let c = NSWorkspace.OpenConfiguration()
+      c.createsNewApplicationInstance = true
+      c.arguments = ["--working-directory=\(place)", "-e", "/bin/zsh", "-lc", command]
+      NSWorkspace.shared.openApplication(at: appURL, configuration: c)
+    default:
+      // Terminal and cmux run a .command file they are handed, with no permission to ask for. cmux takes commands
+      // on its socket only from programs started inside it, so the file is the way in from outside.
+      let file = FileManager.default.temporaryDirectory.appendingPathComponent("perch-open-\(UUID().uuidString.prefix(8)).command")
+      let script = "#!/bin/zsh -l\ncd \(quote(place)) || exit 1\nrm -f \(quote(file.path))\nexec \(command)\n"
+      guard (try? script.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
+      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+      NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+    }
+  }
+
+  private static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+}
+
+/// The one button: the icon of the app it opens in. A press opens the work there; a right-click lists the other
+/// apps that can. It shows only when there is something to open, and a blue dot says an agent is at work in it.
+struct OpenButton: View {
+  @ObservedObject var store: PRStore
+  let id: Int
+  /// The chats to offer. Nil: the pull request's own. A stack passes the chats its pull requests share.
+  var chats: [Chat]? = nil
+  var size: CGFloat = 24
+  var glass = false
+  @ObservedObject private var prefs = OpenPrefs.shared
+  @ObservedObject private var writers = Writers.shared
+  @ObservedObject private var checkouts = Checkouts.shared
+  @StateObject private var picking = Box(false)
+  @StateObject private var h = Box(false)
+
+  var body: some View {
+    let t = store.target(id, chats: chats)
+    if !t.isEmpty, let app = t.best(prefs) {
+      Button { if app == .t3 && t.chats.count > 1 { picking.v.toggle() } else { Opener.open(t, in: app) } } label: {
+        Group {
+          if let img = app.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() }
+          else { Image(systemName: "arrow.up.forward.app").resizable().scaledToFit().foregroundStyle(.secondary) }
+        }
+        .frame(width: z(size) * 0.78, height: z(size) * 0.78)
+        .frame(width: z(size), height: z(size))
+        .background(Circle().fill(Color.primary.opacity(glass ? 0 : (h.v ? 0.12 : 0))))
+        .glass(Circle(), plain: Color.primary.opacity(0.08), on: glass)
+        .overlay(alignment: .topTrailing) {
+          if t.working { Circle().fill(Color.accentColor).frame(width: z(7), height: z(7)).overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)) }
+        }
+        .contentShape(Circle())
+      }
+      .buttonStyle(Press())
+      .onHover { Hover.set(h, $0) }
+      .help(help(t, app))
+      .contextMenu { menu(t) }
+      .popover(isPresented: $picking.v, arrowEdge: .bottom) { chatList(t) }
+    }
+  }
+
+  private func help(_ t: OpenTarget, _ app: OpenApp) -> String {
+    var s = "Open in \(app.name)"
+    if app.kind == .chat, t.chats.count == 1 { s += ": " + t.chats[0].title }
+    else if app.kind == .agent, let w = t.session { s += ": resumes \(w.kind.title)" + (w.title.isEmpty ? "" : ", \"\(w.title)\"") }
+    if t.working { s += " (working now)" }
+    return s + ". Right-click for other apps"
+  }
+
+  @ViewBuilder private func menu(_ t: OpenTarget) -> some View {
+    ForEach(OpenApp.installed.filter { t.can($0) }) { a in
+      if a == .t3 && t.chats.count > 1 {
+        Menu("Open in T3 Code") { ForEach(t.chats.prefix(8)) { c in Button(c.title) { Opener.open(t, in: .t3, chat: c) } } }
+      } else {
+        Button("Open in \(a.name)") { Opener.open(t, in: a) }
+      }
+    }
+    Divider()
+    Button("Choose the Default App…") { SetupView.open(.connections) }
+  }
+
+  private func chatList(_ t: OpenTarget) -> some View {
+    VStack(alignment: .leading, spacing: z(2)) {
+      ForEach(t.chats.prefix(8)) { c in
+        TapRow(action: { picking.v = false; Opener.open(t, in: .t3, chat: c) }) {
+          Circle().fill(c.working ? Color.accentColor : Color.secondary.opacity(0.4)).frame(width: z(7), height: z(7)).frame(width: z(14))
+          Text(c.title).font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1)
+          Spacer(minLength: z(16))
+          Text(c.working ? "Working" : (c.archived ? "Put away" : agoWords(c.updated))).font(.system(size: Zoom.s * 11)).foregroundStyle(.secondary).fixedSize()
+        }
+      }
+    }
+    .padding(z(8)).frame(minWidth: z(320))
+  }
+}
+
+/// Settings, Connections: the apps that open a pull request, with the default marked. One press picks it.
+struct OpenInRows: View {
+  @ObservedObject private var prefs = OpenPrefs.shared
+  var body: some View {
+    VStack(spacing: 0) {
+      if OpenApp.installed.isEmpty {
+        Text("No app that opens a pull request's work is on this Mac.").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary)
+          .padding(.horizontal, z(14)).frame(minHeight: z(48), alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      ForEach(Array(OpenApp.installed.enumerated()), id: \.element) { i, a in
+        if i > 0 { Rectangle().fill(Color.primary.opacity(0.06)).frame(height: 1).padding(.leading, z(56)) }
+        let on = prefs.app == a
+        Button { prefs.choose(a) } label: {
+          HStack(spacing: z(12)) {
+            Group { if let img = a.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() } }
+              .frame(width: z(30), height: z(30))
+            VStack(alignment: .leading, spacing: z(1)) {
+              Text(a.name).font(.system(size: Zoom.s * 13.5, weight: .semibold))
+              Text(a.does).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: z(8))
+            if on { Text("Default").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(Status.approved.color) }
+            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: Zoom.s * 16))
+              .foregroundStyle(on ? Status.approved.color : Color.secondary.opacity(0.5))
+          }
+          .padding(.horizontal, z(14)).frame(minHeight: z(52)).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+      }
+    }
+  }
+}

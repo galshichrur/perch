@@ -136,7 +136,7 @@ struct DetailBar: View {
       if store.detailBusy.contains(opened.id) { ProgressView().controlSize(.small).scaleEffect(0.7) }
       Spacer()
       if let w = writers.byPR[opened.id] { WriterPill(store: store, id: opened.id, session: w) }
-      else if let chats = store.chats[opened.id], !chats.isEmpty { ChatButton(chats: chats, size: 26, glass: true) }
+      OpenButton(store: store, id: opened.id, size: 26, glass: true).keyHint("⌘O")
       if let pr {
         bar("paperplane.fill", "Send the link to Slack") { store.sendToSlack(pr) }
         if pr.ask == nil { bar("xmark", "Close the pull request") { store.close(pr) } }

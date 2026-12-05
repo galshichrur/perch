@@ -548,19 +548,6 @@ struct ConnTile: View {
   }
 }
 
-/// The apps you can build in, as one row of small marks.
-struct AppMarks: View {
-  var size: CGFloat = 20
-  static let all: [Mark] = [.t3, .orca, .cursor, .vscode, .zed, .warp, .terminal]
-  var body: some View {
-    HStack(spacing: size * 0.2) {
-      ForEach(Self.all, id: \.self) { m in ConnTile(mark: m, size: size).help(m.name) }
-    }
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(ListFormatter.localizedString(byJoining: Self.all.map(\.name)))
-  }
-}
-
 /// The Connections page. Every row is built the same way: a mark, a name, one line that says who or what is
 /// connected, and one switch. Green and on means connected. A row with more to it opens in place.
 struct ConnectionsBody: View {
@@ -585,8 +572,9 @@ struct ConnectionsBody: View {
         line(lead: ConnTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
              who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off,
              isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() }))
-      } foot: {
-        HStack(spacing: z(8)) { Text("Works in"); AppMarks(size: z(20)); Text("and any app that runs these agents.") }
+      }
+      group("Open in", "Where a press on a pull request's icon takes you. Right-click it for the others.") {
+        OpenInRows()
       }
       group("AI", "Perch's own helper. It runs the tool you already pay for, signed in as you.") {
         access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
