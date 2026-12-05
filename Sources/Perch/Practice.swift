@@ -100,13 +100,16 @@ struct BuildLoop: View {
   @ObservedObject var way: BuildWay
   var big = true
 
-  private struct Stop: Identifiable { let id: Int; let icon: String; let title: String; let words: String; let tint: Color; let lit: Bool }
+  private struct Stop: Identifiable { let id: Int; let icon: String; let title: String; let words: String; let lit: Bool }
 
+  /// One color says it all: a stop is grey until its part is set up, then green. The two stops with nothing to
+  /// set up turn green with the rest, so a green loop means all of it works.
+  private let tint = Status.approved.color
   private var stops: [Stop] {
-    [Stop(id: 0, icon: "hammer.fill", title: "You build", words: "", tint: .accentColor, lit: true),
-     Stop(id: 1, icon: "checkmark.shield.fill", title: "It checks itself", words: "Before it says done", tint: Status.approved.color, lit: way.agentsDone),
-     Stop(id: 2, icon: "flag.checkered", title: "You decide", words: "On the Finish line", tint: Ask.new.color, lit: true),
-     Stop(id: 3, icon: "arrow.uturn.backward", title: "A fix goes back", words: "Up to 3 rounds", tint: Color(red: 0.94, green: 0.73, blue: 0.24), lit: way.back)]
+    [Stop(id: 0, icon: "hammer.fill", title: "You build", words: "", lit: way.complete),
+     Stop(id: 1, icon: "checkmark.shield.fill", title: "It checks itself", words: "Before it says done", lit: way.agentsDone),
+     Stop(id: 2, icon: "flag.checkered", title: "You decide", words: "On the Finish line", lit: way.complete),
+     Stop(id: 3, icon: "arrow.uturn.backward", title: "A fix goes back", words: "Up to 3 rounds", lit: way.back)]
   }
 
   var body: some View {
@@ -120,7 +123,7 @@ struct BuildLoop: View {
 
   /// The way back under the stops: from the last stop to the first, so the four read as a loop.
   private var ret: some View {
-    let lit = way.back, tint = stops[3].tint, gap = z(40)
+    let lit = way.back, gap = z(40)
     return GeometryReader { g in
       let sw = (g.size.width - 3 * gap) / 4, x1 = sw / 2, x4 = g.size.width - sw / 2, y = g.size.height - 2, r = z(8)
       Path { p in
@@ -134,7 +137,7 @@ struct BuildLoop: View {
         p.addLine(to: CGPoint(x: x1, y: z(4)))
         p.addLine(to: CGPoint(x: x1 + z(4), y: z(9)))
       }
-      .stroke(lit ? tint.opacity(0.65) : Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round, dash: lit ? [] : [3, 4]))
+      .stroke(lit ? tint.opacity(0.6) : Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
     }
     .frame(height: z(22))
   }
@@ -155,22 +158,16 @@ struct BuildLoop: View {
       ForEach(stops) { s in
         VStack(spacing: z(8)) {
           ZStack {
-            Circle().fill(s.lit ? s.tint.opacity(0.16) : Color.primary.opacity(0.05))
-            Circle().strokeBorder(s.lit ? s.tint.opacity(0.7) : Color.primary.opacity(0.14), style: StrokeStyle(lineWidth: big ? 1.5 : 1, dash: s.lit ? [] : [3, 3]))
-            Image(systemName: s.icon).font(.system(size: d * 0.38, weight: .semibold)).foregroundStyle(s.lit ? s.tint : Color.secondary)
+            Circle().fill(s.lit ? tint.opacity(0.16) : Color.primary.opacity(0.06))
+            Circle().strokeBorder(s.lit ? tint.opacity(0.7) : Color.primary.opacity(0.14), lineWidth: big ? 1.5 : 1)
+            Image(systemName: s.icon).font(.system(size: d * 0.38, weight: .semibold)).foregroundStyle(s.lit ? tint : Color.secondary)
           }
           .frame(width: d, height: d)
-          .overlay(alignment: .bottomTrailing) {
-            if big, s.lit, s.id == 1 || s.id == 3 {
-              Image(systemName: "checkmark.circle.fill").font(.system(size: z(15))).foregroundStyle(Status.approved.color)
-                .background(Circle().fill(deskColor).padding(z(1))).offset(x: z(3), y: z(3))
-            }
-          }
           if big {
             VStack(spacing: z(4)) {
-              Text(s.title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(s.lit ? Color.primary : Color.secondary)
+              Text(s.title).font(.system(size: Zoom.s * 13, weight: .semibold))
               if s.id == 0 { apps } else {
-                Text(s.lit ? s.words : "Not set up").font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary).frame(height: z(16))
+                Text(s.words).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary).frame(height: z(16))
               }
             }
           }
@@ -178,7 +175,7 @@ struct BuildLoop: View {
         .frame(maxWidth: big ? .infinity : nil)
         if s.id < 3 {
           let next = stops[s.id + 1]
-          Capsule().fill(s.lit && next.lit ? Status.approved.color.opacity(0.55) : Color.primary.opacity(0.12))
+          Capsule().fill(s.lit && next.lit ? tint.opacity(0.55) : Color.primary.opacity(0.12))
             .frame(width: big ? z(40) : z(10), height: big ? 2 : 1.5)
             .padding(.top, d / 2 - 1)
         }
@@ -187,45 +184,32 @@ struct BuildLoop: View {
   }
 }
 
-/// On the Finish line until you close it: the loop in small, how far along you are and the one step left. Once
-/// all is set it says so, and Done takes it away for good.
+/// On the Finish line while something is left to set up: the loop in small and the one step left. Once all is
+/// set, or once you close it, it is gone.
 struct BuildStrip: View {
   @ObservedObject var way = BuildWay.shared
   var open: () -> Void = {}
 
   var body: some View {
-    if way.known, !way.stripClosed {
+    if way.known, !way.complete, !way.stripClosed {
       HStack(spacing: z(14)) {
         Button(action: open) {
           HStack(spacing: z(14)) {
-            if way.complete {
-              Image(systemName: "checkmark.circle.fill").font(.system(size: z(26))).foregroundStyle(Status.approved.color)
-            } else {
-              BuildLoop(way: way, big: false)
-            }
+            BuildLoop(way: way, big: false)
             VStack(alignment: .leading, spacing: z(2)) {
-              Text(way.complete ? "Build setup is done" : "Build setup: \(way.done) of 2").font(.system(size: Zoom.s * 13, weight: .semibold))
-              Text(way.next ?? "Agents check their work, and fixes go back to them").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
+              Text("Build setup: \(way.done) of 2").font(.system(size: Zoom.s * 13, weight: .semibold))
+              Text(way.next ?? "").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: z(8))
-            if !way.complete {
-              Text("Set up").font(.system(size: Zoom.s * 12.5, weight: .semibold)).foregroundStyle(Color.accentColor)
-                .padding(.horizontal, z(12)).frame(height: z(28))
-                .background(Capsule().fill(Color.accentColor.opacity(0.14)))
-            }
+            Text("Set up").font(.system(size: Zoom.s * 12.5, weight: .semibold)).foregroundStyle(Color.accentColor)
+              .padding(.horizontal, z(12)).frame(height: z(28))
+              .background(Capsule().fill(Color.accentColor.opacity(0.14)))
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(Press())
-        if way.complete {
-          Button("Done") { withAnimation(.easeOut(duration: 0.2)) { way.closeStrip() } }
-            .font(.system(size: Zoom.s * 12.5, weight: .semibold)).buttonStyle(.plain).foregroundStyle(Status.approved.color)
-            .padding(.horizontal, z(12)).frame(height: z(28))
-            .background(Capsule().fill(Status.approved.color.opacity(0.14)))
-        } else {
-          IconButton(icon: "xmark", help: "Close. Build setup stays in the sidebar") {
-            withAnimation(.easeOut(duration: 0.2)) { way.closeStrip() }
-          }
+        IconButton(icon: "xmark", help: "Close. Build setup stays in the sidebar") {
+          withAnimation(.easeOut(duration: 0.2)) { way.closeStrip() }
         }
       }
       .padding(.horizontal, z(14)).padding(.vertical, z(12))
