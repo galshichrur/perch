@@ -971,22 +971,22 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
 #line .e.lift{animation:lift .7s cubic-bezier(.23,1,.32,1)}
 @keyframes lift{35%{transform:translateY(-.25em) rotate(-12deg) scale(1.08)}100%{transform:none}}
 .tag{font-size:1.1875rem;color:var(--soft);margin-top:1.1rem}
-.acp{color:var(--dim);font-size:.9375rem;margin:clamp(2.5rem,4.5vw,3.5rem) auto 1.1rem}
-.agents{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;max-width:52rem;margin:0 auto}
+.acp{color:var(--dim);font-size:.8125rem;margin:1.5rem auto 0}
+.agents{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;max-width:52rem;margin:clamp(2.25rem,4vw,3rem) auto 0}
 .agents li{position:relative;overflow:hidden;cursor:pointer;border-radius:calc(var(--r) - 6px);padding:1.1rem .5rem .95rem;display:flex;flex-direction:column;align-items:center;gap:.55rem;
   background:radial-gradient(9rem 9rem at var(--mx,50%) var(--my,35%),color-mix(in srgb,var(--c1) var(--glow,7%),transparent),transparent 70%),#ffffff06;transition:transform .35s cubic-bezier(.23,1,.32,1)}
 .agents li::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--c1) var(--edge,0%),transparent);transition:box-shadow .3s ease;pointer-events:none}
 .px{display:block;width:4.5rem;height:4.5rem;touch-action:manipulation}
-.px.sm{width:2.75rem;height:2.75rem}
   -webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat;filter:drop-shadow(0 0 .4rem color-mix(in srgb,var(--c) 45%,transparent));transition:transform .3s cubic-bezier(.23,1,.32,1)}
 .agents span,.apps span{font-size:.8125rem;font-weight:500;color:var(--soft)}
 .apps{display:flex;flex-wrap:wrap;justify-content:center;gap:1rem .4rem;max-width:52rem;margin:1.75rem auto 0}
-.apps li{width:4.6rem;display:flex;flex-direction:column;align-items:center;gap:.3rem;cursor:pointer}
+.apps li{width:4.6rem;display:flex;flex-direction:column;align-items:center;gap:.5rem}
+.mk2{width:1.375rem;height:1.375rem;display:block;background:#9a9aa3;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat;transition:background-color .2s ease,transform .3s cubic-bezier(.23,1,.32,1)}
 .apps span{color:var(--dim);font-size:.75rem;white-space:nowrap}
-@media (hover:hover) and (pointer:fine){.agents li:hover{--glow:22%;--edge:35%;transform:translateY(-2px)}.apps li:hover span{color:var(--ink)}}
+@media (hover:hover) and (pointer:fine){.agents li:hover{--glow:22%;--edge:35%;transform:translateY(-2px)}.apps li:hover span{color:var(--ink)}.apps li:hover .mk2{background:var(--hc);transform:translateY(-2px)}}
 .agents li:active{transform:scale(.97)}
 @media (max-width:48rem){.agents{grid-template-columns:repeat(3,1fr)}}
-@media (max-width:30rem){.agents li{padding:.8rem .3rem .7rem}.px{width:3.5rem;height:3.5rem}.px.sm{width:2.5rem;height:2.5rem}.apps li{width:4.2rem}}
+@media (max-width:30rem){.agents li{padding:.8rem .3rem .7rem}.px{width:3.5rem;height:3.5rem}.apps li{width:4.2rem}}
 @media (prefers-reduced-motion:reduce){.lap{animation:none}#line .wd i{transition:opacity .2s ease!important;transform:none!important;filter:none!important}#line .e.lift{animation:none}}
 /* the Finish line in the window */
 .prow.fx em{font-style:normal;font-size:.86em;color:#ffffff6b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
@@ -1037,9 +1037,9 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
   <div class="lap"><div class="pn agentsbox">
     <h2><button type="button" id="line" aria-live="polite"><span class="t">Set your PRs on the bench press.</span><span class="e">💪</span></button></h2>
     <p class="tag">You chase your personal records. Perch handles your pull requests.</p>
-    <p class="acp">Works with the agent you already use, through the open Agent Client Protocol.</p>
     <ul class="agents"><li><canvas class="px" data-src="#l-claude" data-c="#ffb088,#e2643a" aria-hidden="true"></canvas><span>Claude Code</span></li><li><canvas class="px" data-src="#l-openai" data-c="#7ef0ff,#4f7dff" aria-hidden="true"></canvas><span>Codex</span></li><li><canvas class="px" data-src="#l-gemini" data-c="#7aa2f7,#d08bff" aria-hidden="true"></canvas><span>Gemini CLI</span></li><li><canvas class="px" data-src="#l-copilot" data-c="#d08bff,#ff6fb5" aria-hidden="true"></canvas><span>Copilot</span></li><li><canvas class="px" data-src="#l-opencode" data-c="#ffe45e,#ff8f3d" aria-hidden="true"></canvas><span>OpenCode</span></li></ul>
-    <ul class="apps" aria-label="Apps it works with"><li><canvas class="px sm" data-src="img/apps/t3-mark.png" data-c="#ff7ac0,#ffb36b" data-rest="1" aria-hidden="true"></canvas><span>T3 Code</span></li><li><canvas class="px sm" data-src="img/apps/orca-mark.png" data-c="#5ad1ff,#7a8cff" data-rest="1" aria-hidden="true"></canvas><span>Orca</span></li><li><canvas class="px sm" data-src="img/apps/conductor-mark.png" data-c="#b6f25a,#3fd18b" data-rest="1" aria-hidden="true"></canvas><span>Conductor</span></li><li><canvas class="px sm" data-src="#l-zed" data-c="#7fb2ff,#5ad1ff" data-rest="1" aria-hidden="true"></canvas><span>Zed</span></li><li><canvas class="px sm" data-src="#l-vscode" data-c="#4fb3ff,#2e7cf6" data-rest="1" aria-hidden="true"></canvas><span>VS Code</span></li><li><canvas class="px sm" data-src="#l-cursor" data-c="#ffe45e,#ffb04a" data-rest="1" aria-hidden="true"></canvas><span>Cursor</span></li><li><canvas class="px sm" data-src="#l-warp" data-c="#ff7ac0,#b98bff" data-rest="1" aria-hidden="true"></canvas><span>Warp</span></li><li><canvas class="px sm" data-src="#i-term" data-c="#b6f25a,#5fd38d" data-rest="1" aria-hidden="true"></canvas><span>Terminal</span></li><li><canvas class="px sm" data-src="img/apps/devin-mark.png" data-c="#4fe0c8,#4fa8ff" data-rest="1" aria-hidden="true"></canvas><span>Devin</span></li><li><canvas class="px sm" data-src="#i-github" data-c="#9be37a,#5fbf77" data-rest="1" aria-hidden="true"></canvas><span>Cloud agents</span></li></ul>
+    <ul class="apps" aria-label="Apps it works with"><li style="--hc:#ff7ac0"><i class="mk2" data-src="img/apps/t3-mark.png" aria-hidden="true"></i><span>T3 Code</span></li><li style="--hc:#5ad1ff"><i class="mk2" data-src="img/apps/orca-mark.png" aria-hidden="true"></i><span>Orca</span></li><li style="--hc:#b6f25a"><i class="mk2" data-src="img/apps/conductor-mark.png" aria-hidden="true"></i><span>Conductor</span></li><li style="--hc:#7fb2ff"><i class="mk2" data-src="#l-zed" aria-hidden="true"></i><span>Zed</span></li><li style="--hc:#4fb3ff"><i class="mk2" data-src="#l-vscode" aria-hidden="true"></i><span>VS Code</span></li><li style="--hc:#ffe45e"><i class="mk2" data-src="#l-cursor" aria-hidden="true"></i><span>Cursor</span></li><li style="--hc:#ff9ad5"><i class="mk2" data-src="#l-warp" aria-hidden="true"></i><span>Warp</span></li><li style="--hc:#9be37a"><i class="mk2" data-src="#i-term" aria-hidden="true"></i><span>Terminal</span></li><li style="--hc:#4fe0c8"><i class="mk2" data-src="img/apps/devin-mark.png" aria-hidden="true"></i><span>Devin</span></li><li style="--hc:#ededed"><i class="mk2" data-src="#i-github" aria-hidden="true"></i><span>Cloud agents</span></li></ul>
+    <p class="acp">Any app that runs them, through the open Agent Client Protocol.</p>
   </div></div>
 </section>
 
@@ -1467,7 +1467,11 @@ if(wr&&!still)(async function(){var t=gate(wr),cs=wr.children,i=0;for(;;){await 
   if(still||!lap)return;
   var vis=false;lap.addEventListener("animationiteration",function(){if(vis&&!document.hidden&&!b.matches(":hover"))go()});
   if("IntersectionObserver"in window)new IntersectionObserver(function(x){vis=x[0].isIntersecting;lap.style.animationPlayState=vis?"running":"paused"},{threshold:.3}).observe(lap)})();
-/* the agents' and apps' marks, drawn in dots that scatter from your pointer, light up, and settle back */
+/* the apps' marks: small, flat, one color */
+document.querySelectorAll(".mk2[data-src]").forEach(function(el){var v=el.dataset.src,u=v;if(v[0]==="#"){var sym=document.querySelector(v);if(!sym)return;
+  u="data:image/svg+xml,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+sym.getAttribute("viewBox")+'" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'+sym.innerHTML.replace(/currentColor/g,"#000")+'</svg>')}
+  el.style.setProperty("--m",'url("'+u+'")')});
+/* the agents' marks, drawn in dots that scatter from your pointer, light up, and settle back */
 (function(){var els=[].slice.call(document.querySelectorAll("canvas.px"));if(!els.length)return;var dpr=Math.min(2,window.devicePixelRatio||1);
   function src(el){var v=el.dataset.src;if(v[0]!=="#")return Promise.resolve(v);var sym=document.querySelector(v);if(!sym)return Promise.resolve(null);
     var x='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+sym.getAttribute("viewBox")+'" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+sym.innerHTML.replace(/currentColor/g,"#fff")+'</svg>';
