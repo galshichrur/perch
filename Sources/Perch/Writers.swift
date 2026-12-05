@@ -32,6 +32,9 @@ final class Writers: ObservableObject {
     if let d = try? Data(contentsOf: seenURL), let o = try? JSONDecoder().decode([String: AgentSession].self, from: d) { seen = o }
   }
 
+  /// Forgets the writers of an agent that was turned off, so nothing is sent to it.
+  func drop(_ kind: AgentKind) { byPR = byPR.filter { $0.value.kind != kind } }
+
   /// Remembers a session Perch started for a branch, so its pull request finds it later.
   func started(_ s: AgentSession, repo: String, branch: String) {
     own["\(repo.lowercased())|\(branch)"] = s
@@ -67,7 +70,7 @@ final class Writers: ObservableObject {
         for p in open { if let s = hits[p.id] { found[p.id] = s; learned["\(p.repo.lowercased())|\(p.head)"] = s } }
       }
       for p in places where found[p.id] == nil { found[p.id] = before["\(p.repo.lowercased())|\(p.head)"] }
-      let all = found, more = learned
+      let all = found.filter { $0.value.kind.enabled }, more = learned
       await MainActor.run {
         if self.byPR != all { self.byPR = all }
         if !more.isEmpty {
@@ -265,9 +268,11 @@ final class AgentRuns: ObservableObject {
     return r
   }
 
-  /// Starts a turn and waits until the agent took the prompt. False when it could not start.
+  /// Starts a turn and waits until the agent took the prompt. False when it could not start, or when the agent
+  /// is turned off in Perch.
   func reach(kind: AgentKind, title: String, prID: Int?, cwd: String, session: String?, prompt: String) async -> Bool {
-    await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+    guard kind.enabled else { return false }
+    return await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
       start(kind: kind, title: title, prID: prID, cwd: cwd, session: session, prompt: prompt) { k.resume(returning: $0 != nil) }
     }
   }

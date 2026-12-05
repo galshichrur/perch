@@ -14,7 +14,7 @@ final class BuildWay: ObservableObject {
 
   @Published private(set) var agents: [AgentKind: Link] = [:]
   @Published private(set) var back = Settings.relayReviews
-  /// The agents on this Mac, and those Perch can add its check to. Read while refreshing, never while drawing:
+  /// The agents on this Mac, turned on in Perch or not, and those Perch can add its check to. Read while refreshing, never while drawing:
   /// the first look for a tool reads the shell's environment.
   @Published private(set) var kinds: [AgentKind] = []
   @Published private(set) var supported: [AgentKind] = []
@@ -26,7 +26,15 @@ final class BuildWay: ObservableObject {
 
   /// One connected agent is enough: you connect the ones you use. With only agents Perch cannot add its check to,
   /// the sessions Perch starts carry it, so that counts too.
-  var agentsDone: Bool { supported.isEmpty ? !kinds.isEmpty : supported.contains { agents[$0] == .on } }
+  var agentsDone: Bool { supported.isEmpty ? kinds.contains(where: \.enabled) : supported.contains { agents[$0] == .on } }
+
+  /// Turns Perch's use of an agent on or off. Off, Perch never looks for its sessions or sends it anything.
+  func setEnabled(_ k: AgentKind, _ on: Bool) {
+    k.setEnabled(on)
+    if !on { Writers.shared.drop(k) }
+    objectWillChange.send()
+    Feel.play(.step)
+  }
   /// Connects every agent Perch can add its check to, and turns on sending reviews back. One press does it all.
   func setUp() async {
     for k in supported where agents[k] != .on { await connect(k) }
@@ -55,13 +63,13 @@ final class BuildWay: ObservableObject {
       // The pictures of the app show it set up, the way it looks after the first day.
       // `--undone` shows a Mac where no agent is connected yet.
       let undone = CommandLine.arguments.contains("--undone")
-      kinds = [.claude, .codex, .gemini]; supported = kinds
+      kinds = [.claude, .codex, .gemini, .copilot]; supported = [.claude, .codex, .gemini]
       agents = [.claude: undone ? .off : .on, .codex: undone ? .off : .on, .gemini: .off]
       back = !undone
       known = true
       return
     }
-    kinds = AgentKind.onMac
+    kinds = AgentKind.allCases.filter(\.installed)
     supported = PerchToolsInstall.supported
     for k in supported where agents[k] != .busy {
       switch await PerchToolsInstall.has(k) { case true?: agents[k] = .on; case false?: agents[k] = .off; case nil: agents[k] = .failed }

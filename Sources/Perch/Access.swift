@@ -657,7 +657,8 @@ struct ConnectionsBody: View {
     }
   }
 
-  /// The coding agents on this Mac. On means Perch's check is among the agent's own tools.
+  /// The coding agents on this Mac. For an agent Perch can add its check to, on means the check is among its
+  /// tools. For the others, on means Perch uses it at all: finds its sessions and sends it reviews.
   @ViewBuilder private var agents: some View {
     if way.known, way.kinds.isEmpty {
       Text("No coding agent on this Mac yet.").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary)
@@ -666,19 +667,19 @@ struct ConnectionsBody: View {
     ForEach(Array(way.kinds.enumerated()), id: \.element) { i, k in
       let link = way.agents[k], can = way.supported.contains(k)
       line(lead: ConnTile(mark: k.mark, tint: k == .codex || k == .opencode ? .primary : k.color, size: z(30)), name: k.title,
-           who: !can ? "On" : link == .on ? "On" : link == .failed ? "That did not work" : link == .off ? "Off" : "Checking",
-           how: !can ? "has the check in sessions Perch starts" : link == .on ? "Perch's check is in its tools" : link == .off ? "add Perch's check to its tools" : "",
+           who: !can ? (k.enabled ? "On" : "Off") : link == .on ? "On" : link == .failed ? "That did not work" : link == .off ? "Off" : "Checking",
+           how: !can ? (k.enabled ? "Perch sends it reviews and conflicts" : "Perch does not use it") : link == .on ? "Perch's check is in its tools" : link == .off ? "add Perch's check to its tools" : "",
            since: link == .on ? Since.words("agent." + k.rawValue) : nil,
-           state: !can || link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking,
-           isOn: Binding(get: { !can || link == .on }, set: { on in Task { if on { await way.connect(k) } else { await way.disconnect(k) } } }),
-           locked: !can)
+           state: !can ? (k.enabled ? .on : .off) : link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking,
+           isOn: Binding(get: { can ? link == .on : k.enabled },
+                         set: { on in if can { Task { if on { await way.connect(k) } else { await way.disconnect(k) } } } else { way.setEnabled(k, on); changed() } }))
       if i < way.kinds.count - 1 { rule }
     }
   }
 
   /// One row. `isOn` nil means no switch. `open` nil means nothing opens; true or false turns the arrow.
   private func line<L: View>(lead: L, name: String, who: String, how: String, since: String?, state: Connections.State,
-                             isOn: Binding<Bool>?, open: Bool? = nil, locked: Bool = false, tap: (() -> Void)? = nil) -> some View {
+                             isOn: Binding<Bool>?, open: Bool? = nil, tap: (() -> Void)? = nil) -> some View {
     let rest = [how, since ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     return HStack(spacing: z(14)) {
       lead
@@ -693,7 +694,7 @@ struct ConnectionsBody: View {
       Spacer(minLength: z(12))
       if let isOn {
         if state == .checking { ProgressView().controlSize(.small).frame(width: z(40)) }
-        else { Toggle("", isOn: isOn).labelsHidden().disabled(locked).help(locked ? "Always on for this agent" : "") }
+        else { Toggle("", isOn: isOn).labelsHidden() }
       }
       // The same narrow column on every row, so the switches stand in one line.
       Image(systemName: isOn == nil ? "chevron.right" : "chevron.down").font(.system(size: Zoom.s * 11, weight: .bold)).foregroundStyle(.tertiary)

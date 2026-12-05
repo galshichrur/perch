@@ -41,8 +41,12 @@ enum AgentKind: String, Codable, CaseIterable, Identifiable {
   }
 
   var installed: Bool { Tools.has(Tools.find(tool)) }
-  /// The agents this Mac has, in the order above.
-  static var onMac: [AgentKind] { allCases.filter(\.installed) }
+  /// Whether Perch talks to this agent at all: looks for its sessions, sends it reviews and conflicts. Copilot is
+  /// off until you turn it on under Settings, Connections. The others are on.
+  var enabled: Bool { UserDefaults.standard.object(forKey: "agentOn." + rawValue) as? Bool ?? (self != .copilot) }
+  func setEnabled(_ on: Bool) { UserDefaults.standard.set(on, forKey: "agentOn." + rawValue) }
+  /// The agents this Mac has and Perch may use, in the order above.
+  static var onMac: [AgentKind] { allCases.filter { $0.installed && $0.enabled } }
 
   /// Reads an agent's name back from a commit trailer, a bot login or an app's provider name.
   static func named(_ s: String) -> AgentKind? {
