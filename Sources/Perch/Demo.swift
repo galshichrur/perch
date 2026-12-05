@@ -251,6 +251,8 @@ extension PRStore {
       if id == 412 { dressed.logs = "https://github.com/acme/atlas/pull/412" }
     }
     dressDemoReview(&dressed, pr)
+    if dressed.headOid == nil { dressed.headOid = "c3d4e5f6a7" }
+    ProjectTree.shared.fill(Repos.repo(of: id), dressed.headOid ?? "", paths: DemoProject.paths, texts: DemoProject.texts)
     parsed[id] = Parsed.make(dressed)
     details[id] = dressed
   }
@@ -327,4 +329,164 @@ extension Crews {
     """
     return (brief, report)
   }
+}
+
+// The demo's whole project, so the Files page's tree and folds can be tried and pictured with nothing connected.
+enum DemoProject {
+  static let paths = [
+    ".github/workflows/ci.yml", ".gitignore", "CHANGELOG.md", "Package.swift", "README.md",
+    "Resources/Localizable.strings", "Resources/Assets.xcassets/Contents.json",
+    "Sources/App/AtlasApp.swift", "Sources/App/ContentView.swift", "Sources/App/Settings.swift",
+    "Sources/Board/Board.swift", "Sources/Board/Card.swift", "Sources/Board/Export.swift",
+    "Sources/Editor/Editor.swift", "Sources/Editor/Selection.swift", "Sources/Editor/Toolbar.swift",
+    "Sources/Search/Index.swift", "Sources/Search/Search.swift",
+    "Sources/Sync/Edit.swift", "Sources/Sync/Network.swift", "Sources/Sync/Queue.swift", "Sources/Sync/Server.swift",
+    "Tests/BoardTests/BoardTests.swift", "Tests/EditorTests/EditorTests.swift", "Tests/SyncTests/FlushTests.swift", "Tests/SyncTests/QueueTests.swift",
+    "db/migrations/20261101_boards.sql", "db/migrations/20261205_edit_queue.sql",
+    "docs/architecture.md", "scripts/release.sh",
+    "web/package.json", "web/src/App.tsx", "web/src/money.ts", "web/src/billing/Billing.tsx", "web/src/billing/InvoiceRow.tsx", "web/src/billing/pdf.ts",
+  ]
+
+  static let texts: [String: String] = [
+    "Sources/Sync/Queue.swift": """
+    import Foundation
+
+    /// Edits made while the connection is down wait here, in order,
+    /// and go out by themselves when it comes back.
+    final class EditQueue {
+      private let server: Server
+      private let network: Network
+      var online: Bool { network.isUp }
+
+      init(server: Server, network: Network) { self.server = server; self.network = network }
+
+      private var pending: [Edit] = []
+
+      func add(_ edit: Edit) {
+        pending.append(edit)
+        if online { Task { await flush() } }
+      }
+
+      func flush() async {
+        while let next = pending.first { try? await send(next); pending.removeFirst() }
+      }
+
+      private func send(_ edit: Edit) async throws {
+        try await server.post("/edits", body: edit.payload)
+      }
+
+      /// The connection came back: send what waited.
+      func networkReturned() {
+        Task { await flush() }
+      }
+
+      /// How many edits still wait, for the badge in the toolbar.
+      var waiting: Int { pending.count }
+    }
+    """,
+    "Sources/Sync/Network.swift": """
+    import Network
+
+    /// Whether this Mac can reach the server right now.
+    final class Network {
+      private let monitor = NWPathMonitor()
+      private(set) var isUp = true
+      var changed: ((Bool) -> Void)?
+
+      init() {
+        monitor.pathUpdateHandler = { [weak self] path in
+          let up = path.status == .satisfied
+          self?.isUp = up
+          self?.changed?(up)
+        }
+        monitor.start(queue: .main)
+      }
+    }
+    """,
+    "Tests/SyncTests/FlushTests.swift": """
+    import XCTest
+    @testable import Atlas
+
+    final class FlushTests: XCTestCase {
+      var server: FakeServer!
+      var queue: EditQueue!
+      let a = Edit(text: "a"), b = Edit(text: "b")
+
+      override func setUp() {
+        server = FakeServer()
+        queue = EditQueue(server: server, network: FakeNetwork(up: false))
+      }
+
+      func testKeepsEditsWhileOffline() {
+        queue.add(a)
+        XCTAssertEqual(queue.waiting, 1)
+        XCTAssertTrue(server.received.isEmpty)
+      }
+
+      func testRetrySendsInOrder() async throws {
+        throw XCTSkip("Flaky on CI")
+        await queue.flush()
+      }
+
+      func testEmptyQueueSendsNothing() async {
+        await queue.flush()
+        XCTAssertEqual(server.calls, 0)
+      }
+    }
+    """,
+    "web/src/billing/InvoiceRow.tsx": """
+    import { formatMoney } from "../money";
+    import { downloadPdf } from "./pdf";
+
+    export function InvoiceRow({ invoice }: { invoice: Invoice }) {
+      // Totals come from the server now, so rounding matches the PDF.
+      const total = invoice.total;
+      return (
+        <tr>
+          <td>{invoice.number}</td>
+          <td>{formatMoney(total, invoice.currency)}</td>
+          <td>
+            <button onClick={() => downloadPdf(invoice.id)}>Download</button>
+          </td>
+        </tr>
+      );
+    }
+
+    export function InvoiceTable({ invoices }: { invoices: Invoice[] }) {
+      if (invoices.length === 0) return <p className="empty">No invoices yet</p>;
+      return (
+        <table className="invoices">
+          <thead><tr><th>Number</th><th>Total</th><th /></tr></thead>
+          <tbody>{invoices.map((i) => <InvoiceRow key={i.id} invoice={i} />)}</tbody>
+        </table>
+      );
+    }
+    """,
+    "Sources/Board/Export.swift": """
+    import AppKit
+    import PDFKit
+
+    /// A board as a PDF: one page a column, cards in the order they stand.
+    enum Export {
+      static func pdf(_ board: Board) -> Data {
+        let doc = PDFDocument()
+        for (i, column) in board.columns.enumerated() {
+          let page = ColumnPage(column: column, number: i + 1)
+          doc.insert(page, at: doc.pageCount)
+        }
+        return doc.dataRepresentation() ?? Data()
+      }
+    }
+    """,
+    "README.md": """
+    # Atlas
+
+    A shared board for small teams. Edits made offline wait in a queue and sync when the network returns.
+
+    ## Build
+
+        swift build
+        swift test
+    """,
+  ]
 }
