@@ -169,16 +169,18 @@ final class AgentRun: ObservableObject, Identifiable {
       guard state != .stopped else { opened?.close(); report(nil); return }
       guard let c = opened else { state = .failed("\(kind.title) did not start"); report(nil); return }
       conn = c
-      c.onUpdate = { [weak self] u in Task { @MainActor in self?.update(u) } }
-      c.onAsk = { [weak self] params in
+      // The connection holds these, and the run holds the connection, so they keep only a weak hold on the run.
+      weak let me = self
+      c.onUpdate = { u in Task { @MainActor in me?.update(u) } }
+      c.onAsk = { params in
         await withCheckedContinuation { (k: CheckedContinuation<String?, Never>) in
           Task { @MainActor in
-            guard let self else { k.resume(returning: nil); return }
-            self.asked(params) { k.resume(returning: $0) }
+            guard let me else { k.resume(returning: nil); return }
+            me.asked(params) { k.resume(returning: $0) }
           }
         }
       }
-      c.onExit = { [weak self] in Task { @MainActor in if self?.busy == true { self?.state = .failed("\(self?.kind.title ?? "The agent") quit") } } }
+      c.onExit = { Task { @MainActor in if let me, me.busy { me.state = .failed("\(me.kind.title) quit") } } }
       let sid: String
       if let have = sessionId {
         guard await c.reopen(AgentSession(kind: kind, id: have, cwd: cwd, title: title, updated: Date()), mcp: PerchTools.servers) else {
