@@ -954,9 +954,12 @@ body{max-width:var(--cap);margin-inline:auto}
 
 /* PRs, the other kind, and the agents: one card, and a light that runs laps around it */
 @property --lapa{syntax:"<angle>";inherits:false;initial-value:0deg}
+@property --lo{syntax:"<number>";inherits:false;initial-value:1}
 main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align:center}
 .lap{position:relative;border-radius:calc(var(--r) + 1px);padding:1px;margin:0 var(--gap,6px);
-  background:conic-gradient(from var(--lapa),transparent 0 78%,color-mix(in srgb,var(--lc,#5fbf77) 70%,transparent) 94%,transparent 100%),#ffffff0a;animation:lap 7s linear infinite}
+  background:conic-gradient(from var(--lapa),transparent 0 78%,color-mix(in srgb,var(--lc,#5fbf77) calc(var(--lo)*70%),transparent) 94%,transparent 100%),#ffffff0a;animation:lap 7s linear infinite;transition:--lo 2.4s cubic-bezier(.23,1,.32,1) .5s,opacity .7s var(--ease),translate .9s var(--out)}
+/* the light is off while the card arrives, then fades up once */
+.js .lap.rv{--lo:0}.js .lap.rv.in{--lo:1}
 .lap::before{content:"";position:absolute;inset:-1px;border-radius:inherit;z-index:-1;background:inherit;filter:blur(22px);opacity:.22;pointer-events:none}
 @keyframes lap{to{--lapa:360deg}}
 .agentsbox{border-radius:var(--r);padding:clamp(3.5rem,6.5vw,6rem) clamp(1.25rem,4vw,4rem) clamp(2.75rem,5vw,4.5rem)}
@@ -1515,7 +1518,7 @@ document.querySelectorAll(".mk2[data-src]").forEach(function(el){var v=el.datase
 /* each part arrives once */
 (function(){if(still||!("IntersectionObserver"in window))return;var root=document.documentElement;root.classList.add("js");
   var io=new IntersectionObserver(function(l){var n=0;l.forEach(function(e){if(!e.isIntersecting)return;e.target.style.transitionDelay=Math.min(n++,4)*60+"ms";e.target.classList.add("in");io.unobserve(e.target)})},{rootMargin:"0px 0px -6% 0px",threshold:.05});
-  document.querySelectorAll("main .head,main .pn,main section>.card,.last").forEach(function(p){p.classList.add("rv");io.observe(p)})})();
+  document.querySelectorAll("main .head,main .pn:not(.agentsbox),main .lap,main section>.card,.last").forEach(function(p){p.classList.add("rv");io.observe(p)})})();
 
 /* copy the install command. On a phone the command is no use, so the button sends the page to the Mac. */
 var toast=document.querySelector(".toast"),tt;
