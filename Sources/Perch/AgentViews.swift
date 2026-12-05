@@ -184,7 +184,7 @@ struct AgentsRows: View {
 
   private func refresh() async {
     var out: [AgentKind: Bool] = [:]
-    for k in PerchToolsInstall.supported { out[k] = await PerchToolsInstall.has(k) }
+    for k in PerchToolsInstall.supported { out[k] = await PerchToolsInstall.has(k) == true }
     hasTools.v = out
   }
 }

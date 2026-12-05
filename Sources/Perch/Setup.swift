@@ -574,6 +574,7 @@ struct SetupView: View {
                                   allow: "Send reviews")
         d.set(ok, forKey: "relayReviews")
       } else { d.set(relayOn, forKey: "relayReviews") }
+      await BuildWay.shared.refresh()
     }
     done()
   }

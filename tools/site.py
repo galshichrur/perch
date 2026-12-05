@@ -934,7 +934,7 @@ def main():
     write(INDEXNOW + ".txt", INDEXNOW + "\n")   # proves to Bing and the other IndexNow engines that the site is ours
     write("llms.txt", f"""# Perch
 
-> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), sends a review that asks for changes back to the coding agent session that wrote the pull request, opens and lands pull requests for finished local work, hands tasks to the AI agent on your Mac and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: free.
+> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), sends a review that asks for changes back to the coding agent session that wrote the pull request, opens and lands pull requests for finished local work and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: free.
 
 Install: `{INSTALL}`
 

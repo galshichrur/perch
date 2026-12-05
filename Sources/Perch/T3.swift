@@ -50,15 +50,12 @@ enum T3 {
   }
 
   /// Starts a new chat in a project and hands it its first message. Returns the chat's id, or nil when T3 Code did not take it.
-  static func start(project: String, provider: String, model: String, options: [String], title: String, _ message: String,
-                    worktree: String? = nil, branch: String? = nil) async -> String? {
+  static func start(project: String, provider: String, model: String, options: [String], title: String, _ message: String) async -> String? {
     guard !project.isEmpty, !provider.isEmpty, !model.isEmpty, let cli else { return nil }
-    if selfTestLog != nil { selfTestLog!.append("t3 start \(title)" + (worktree.map { " in a worktree from \($0)" } ?? "")); return "test" }
-    // A task gets a folder and a branch of its own, so two agents never write in the same place.
-    let own = (worktree.map { ["--worktree", $0] } ?? []) + (branch.map { ["--branch", $0] } ?? [])
+    if selfTestLog != nil { selfTestLog!.append("t3 start \(title)"); return "test" }
     // An option the model does not know makes the whole start fail, so a second try goes without them.
     for opts in options.isEmpty ? [[]] : [options, []] {
-      let args = ["thread", "start", project, "-", "--title", title, "--provider", provider, "--model", model, "--json"] + own + opts.flatMap { ["--option", $0] }
+      let args = ["thread", "start", project, "-", "--title", title, "--provider", provider, "--model", model, "--json"] + opts.flatMap { ["--option", $0] }
       let r = await run(cli, args, stdin: message, timeout: 45, mergeErr: true, env: ["T3CODE_HOME": home.path])
       if r.ok, let from = r.out.firstIndex(of: "{"), let o = try? JSONSerialization.jsonObject(with: Data(r.out[from...].utf8)) as? [String: Any],
          let id = o["threadId"] as? String, !id.isEmpty { return id }

@@ -335,12 +335,17 @@ enum PerchToolsInstall {
   }
   static var supported: [AgentKind] { AgentKind.onMac.filter { [.claude, .codex, .gemini].contains($0) } }
 
-  /// True when the agent already lists a server named perch.
-  static func has(_ k: AgentKind) async -> Bool {
+  /// Whether the agent lists a server named exactly perch, or nil when its list could not be read.
+  static func has(_ k: AgentKind) async -> Bool? {
     let t = Tools.find(k.tool)
     guard Tools.has(t) else { return false }
     let r = await run(t, ["mcp", "list"], timeout: 30, mergeErr: true)
-    return r.out.split(separator: "\n").contains { $0.lowercased().hasPrefix("perch") || $0.lowercased().contains(" perch") || $0.lowercased().contains("perch:") }
+    guard r.ok else { return nil }
+    // Each agent prints a server as its name first: "perch: ...", "perch   /path", or "○ perch: ...".
+    return r.out.split(separator: "\n").contains { line in
+      let first = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).first { !["○", "●", "✓", "✗", "-"].contains(String($0)) }
+      return first.map { $0.hasSuffix(":") ? String($0.dropLast()) : String($0) } == "perch"
+    }
   }
 
   /// Adds it to every agent that does not have it yet. Returns the names it was added to.
@@ -348,7 +353,7 @@ enum PerchToolsInstall {
     guard let me = Bundle.main.executablePath else { return [] }
     var done: [String] = []
     for k in supported {
-      if await has(k) { done.append(k.title); continue }
+      if await has(k) == true { done.append(k.title); continue }
       guard let (path, args) = command(k, me: me) else { continue }
       if await run(path, args, timeout: 60, mergeErr: true).ok { done.append(k.title) }
     }

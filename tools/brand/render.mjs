@@ -18,10 +18,10 @@ const cards = [
   ["code-review", "Review pull requests without the browser", "The comments, the diff and your verdict in one window.", "pr.webp", 1180, -196, 40],
   ["stacked-pull-requests", "Merge a whole stack in one click", "Stacked pull requests, in the order they land.", "app.webp", 1300, 44, 56],
   ["dev-servers", "Every dev server on your Mac, in one place", "Project, branch and port. Start or stop in one click.", "app.webp", 1900, 60, -760],
-  ["ai", "Bring your own AI. It never asks for a key.", "Works with Claude Code, Codex and Gemini.", "tasks.webp"],
+  ["ai", "Bring your own AI. It never asks for a key.", "Works with Claude Code, Codex and Gemini.", "app.webp"],
   ["install", "Install Perch with one command", "Free and open source. macOS 14 or later.", "app.webp"],
   ["alternatives", "Mac menu bar apps for GitHub, compared", "Perch, Gitify, Trailer and PullBar. An honest look.", "reviewer.webp"],
-  ["changelog", "What is new in Perch", "Every release, newest first.", "tasks.webp"],
+  ["changelog", "What is new in Perch", "Every release, newest first.", "app.webp"],
   ["blog", "Notes on building Perch", "Pull requests, coding agents and one small Mac app.", "reviewer.webp"],
   ["blog/why-i-built-perch", "Why I built Perch", "Agents open pull requests faster than a person can follow them.", "app.webp"],
   ["blog/out-of-stealth", "Perch is now out of stealth", "I built it for myself and told nobody. Until now.", "app.webp"],
@@ -35,7 +35,6 @@ const extra = [
   ["github-social-preview", "wide", 1280, 640, "Every pull request is one dot.", "GitHub pull requests in your Mac menu bar.", "app.webp"],
   ["square-home", "square", 1080, 1080, "Every pull request is one dot.", "GitHub pull requests in your Mac menu bar. Free and open source.", "app.webp", 1000, 44, 44],
   ["square-review", "square", 1080, 1080, "Review pull requests without the browser", "The comments, the diff and your verdict in one window.", "pr.webp", 1000, -164, 36],
-  ["square-tasks", "square", 1080, 1080, "Write one line. Get a pull request.", "Perch plans it and hands it to an agent on your Mac.", "tasks.webp", 1000, 44, 44],
   ["square-stack", "square", 1080, 1080, "Merge a whole stack in one click", "Stacked pull requests, in the order they land.", "app.webp", 1250, 44, 44],
 ];
 
