@@ -1057,6 +1057,22 @@ Install: `{INSTALL}`
     new, n = re.subn(r"<title>[\s\S]*?(?=<link rel=\"icon\" href=\"/favicon.ico\")", lambda m: home_head(), s, count=1)
     assert n == 1, "home page head not found"
     f.write_text(new)
+    check_scripts()
     print("built", len(slugs), "pages for", BASE, "version", VERSION)
+
+def check_scripts():
+    """Every inline script of every page must parse: one stray line stops a whole script, and the page then loads with
+    no animations and no icons, in every browser. Needs Node; without it the check is skipped and says so."""
+    import shutil, tempfile
+    if not shutil.which("node"): print("note: node not found, page scripts not checked"); return
+    bad = []
+    for f in sorted(DOCS.rglob("*.html")):
+        if "video" in f.parts[len(DOCS.parts)]: continue
+        for i, js in enumerate(re.findall(r"<script>(.*?)</script>", f.read_text(), re.S)):
+            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as t: t.write(js)
+            r = subprocess.run(["node", "--check", t.name], capture_output=True, text=True)
+            pathlib.Path(t.name).unlink()
+            if r.returncode: bad.append(f"{f.relative_to(DOCS)} script {i + 1}: " + next((l for l in r.stderr.splitlines() if "Error" in l), r.stderr.strip()[:200]))
+    if bad: sys.exit("A page script does not parse:\n  " + "\n  ".join(bad))
 
 main()
