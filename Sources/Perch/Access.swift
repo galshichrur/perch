@@ -282,12 +282,14 @@ struct GitHubAccount: Equatable, Identifiable {
 
 @MainActor
 final class Connections: ObservableObject {
-  /// Where one connection stands: who or what is connected, how, and since when. `action` is its one button.
-  struct Row { var who: String; var how = ""; var since: String? = nil; var state: State; var action: String? = nil }
+  /// Where one connection stands: who or what is connected, how, and since when. `on` is its switch.
+  struct Row { var who: String; var how = ""; var since: String? = nil; var state: State; var on = false }
   enum State { case on, off, warn, checking }
 
   @Published var rows: [Access: Row] = [:]
   @Published var accounts: [GitHubAccount] = []
+  /// The row whose details are open under it. One at a time.
+  @Published var open: Access?
   let onboard = Onboard()
   /// Told after a change here, so the rest of Settings shows it too and its Save does not undo it.
   var changed: () -> Void = {}
@@ -297,7 +299,7 @@ final class Connections: ObservableObject {
     if demo { loadDemo(); return }
     for a in Access.allCases where rows[a] == nil { rows[a] = Row(who: "Checking", state: .checking) }
     rows[.ai] = ai(); rows[.links] = links(); rows[.folders] = folders()
-    rows[.updates] = Row(who: "Version \(Updater.current)", how: "installs new versions on its own", state: .on, action: "Options")
+    rows[.updates] = Row(who: "Version \(Updater.current)", how: "new versions install on their own", state: .on, on: true)
     Task { await loadGitHub() }
     Task { rows[.slack] = await slack() }
     Task { rows[.login] = await login() }
@@ -306,77 +308,77 @@ final class Connections: ObservableObject {
 
   private func loadDemo() {
     accounts = [GitHubAccount(name: "you", active: true, keychain: true), GitHubAccount(name: "you-at-work", active: false, keychain: true)]
-    rows = [.github: Row(who: "you", how: "GitHub tool, Keychain", since: "since 3 Dec", state: .on),
-            .slack: Row(who: "Not connected", state: .off, action: "Connect"),
-            .ai: Row(who: "Claude", how: "your own sign-in", state: .on, action: "Turn off"),
-            .links: Row(who: "Off", how: "links open in your browser", state: .off, action: "Turn on"),
-            .folders: Row(who: "2 folders", state: .on, action: "Manage"),
-            .login: Row(who: "On", state: .on, action: "Turn off"),
-            .updates: Row(who: "Version \(Updater.current)", how: "installs new versions on its own", state: .on, action: "Options")]
+    rows = [.github: Row(who: "you", how: "GitHub tool, Keychain", since: "since 3 Dec", state: .on, on: true),
+            .slack: Row(who: "Off", how: "sends a pull request to your review channel", state: .off),
+            .ai: Row(who: "Claude Code on Claude Haiku", how: "your own sign-in", state: .on, on: true),
+            .links: Row(who: "Off", how: "links open in your browser", state: .off),
+            .folders: Row(who: "2 folders", how: "for local runs", state: .on, on: true),
+            .login: Row(who: "On", state: .on, on: true),
+            .updates: Row(who: "Version \(Updater.current)", how: "new versions install on their own", state: .on, on: true)]
+    if let o = CommandLine.arguments.firstIndex(of: "--open"), CommandLine.arguments.count > o + 1 { open = Access(rawValue: CommandLine.arguments[o + 1]) }
   }
 
   private func loadGitHub() async {
     guard Tools.has(Config.gh) else {
       accounts = []
-      rows[.github] = Row(who: "Needs the GitHub tool", how: "a small free tool from GitHub", state: .warn, action: "Install")
+      rows[.github] = Row(who: "Off", how: "reads your pull requests", state: .off)
       return
     }
     accounts = await GitHubAccount.all()
     guard let a = accounts.first(where: \.active) else {
-      rows[.github] = Row(who: "Not connected", state: .off, action: "Connect")
+      rows[.github] = Row(who: "Off", how: "reads your pull requests", state: .off)
       return
     }
-    rows[.github] = Row(who: a.name, how: a.keychain ? "GitHub tool, Keychain" : "GitHub tool", since: Since.words("github." + a.name), state: .on)
+    rows[.github] = Row(who: a.name, how: a.keychain ? "GitHub tool, Keychain" : "GitHub tool", since: Since.words("github." + a.name), state: .on, on: true)
   }
 
   private func ai() -> Row {
-    guard let a = Assistant.current else { return Row(who: "Off", how: "Perch uses GitHub's own review state", state: .off, action: "Choose") }
-    return Row(who: "\(a.name) on \(a.model)", how: "your own sign-in", state: .on, action: "Turn off")
+    guard let a = Assistant.current else { return Row(who: "Off", how: "reads reviews and names pull requests", state: .off) }
+    return Row(who: "\(a.name) on \(a.model)", how: "your own sign-in", state: .on, on: true)
   }
 
   private func slack() async -> Row {
     let token = Secret.get("slack-token") ?? ""
-    guard !token.isEmpty, Slack.channel != nil else { return Row(who: "Not connected", state: .off, action: "Connect") }
+    guard !token.isEmpty, Slack.channel != nil else { return Row(who: "Off", how: "sends a pull request to your review channel", state: .off) }
     var req = URLRequest(url: URL(string: "https://slack.com/api/auth.test")!, timeoutInterval: 15)
     req.httpMethod = "POST"
     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     guard let (data, _) = try? await URLSession.shared.data(for: req),
           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return Row(who: "Slack did not answer", how: "Perch tries again when you send", state: .warn, action: "Disconnect")
+      return Row(who: "Slack did not answer", how: "Perch tries again when you send", state: .warn, on: true)
     }
     if j["ok"] as? Bool == true {
       return Row(who: "\(j["user"] as? String ?? "you") in \(j["team"] as? String ?? "your workspace")", how: "your own token",
-                 since: Since.words("slack"), state: .on, action: "Disconnect")
+                 since: Since.words("slack"), state: .on, on: true)
     }
-    return Row(who: "The token stopped working", state: .warn, action: "Fix")
+    return Row(who: "The token stopped working", how: "paste a new one", state: .warn, on: true)
   }
 
   private func links() -> Row {
     let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
-    if Links.wanted && Links.active { return Row(who: "On", how: "other links go to \(browser)", state: .on, action: "Turn off") }
-    return Row(who: "Off", how: "links open in \(browser)", state: .off, action: "Turn on")
+    if Links.wanted && Links.active { return Row(who: "On", how: "other links go to \(browser)", state: .on, on: true) }
+    return Row(who: "Off", how: "links open in \(browser)", state: .off)
   }
 
   private func folders() -> Row {
     let all = Projects.load().map(\.folder)
-    guard !all.isEmpty else { return Row(who: "None yet", state: .off, action: "Add") }
+    guard !all.isEmpty else { return Row(who: "None yet", how: "for local runs", state: .off) }
     let guarded = all.filter { Guarded.area(of: $0) != nil }
     let areas = Array(Set(guarded.compactMap(Guarded.area))).sorted()
     // A folder macOS guards is only looked into once you said yes, so this page never sets off its question.
     if !guarded.isEmpty, !Asking.allowed("folders." + areas.joined(separator: ",")) {
-      return Row(who: "Needs your OK", how: "\(guarded.count == 1 ? "one folder is" : "\(guarded.count) folders are") in \(areas.joined(separator: ", "))", state: .warn, action: "Allow")
+      return Row(who: "Needs your OK", how: "\(guarded.count == 1 ? "one folder is" : "\(guarded.count) folders are") in \(areas.joined(separator: ", "))", state: .warn)
     }
     let missing = all.filter { !FileManager.default.fileExists(atPath: $0) }
-    if !missing.isEmpty { return Row(who: missing.count == 1 ? "A folder is gone" : "\(missing.count) folders are gone", how: "moved or deleted", state: .warn, action: "Fix") }
-    return Row(who: all.count == 1 ? "1 folder" : "\(all.count) folders", state: .on, action: "Manage")
+    if !missing.isEmpty { return Row(who: missing.count == 1 ? "A folder is gone" : "\(missing.count) folders are gone", how: "moved or deleted", state: .warn) }
+    return Row(who: all.count == 1 ? "1 folder" : "\(all.count) folders", how: "for local runs", state: .on, on: true)
   }
 
   private func login() async -> Row {
-    guard LoginItem.isOn else { return Row(who: "Off", state: .off, action: "Turn on") }
+    guard LoginItem.isOn else { return Row(who: "Off", state: .off) }
     // The file can be there while Login Items in System Settings has it switched off.
     let r = await run("/bin/launchctl", ["print", "gui/\(getuid())/\(LoginItem.label)"], timeout: 5)
-    return r.ok ? Row(who: "On", state: .on, action: "Turn off")
-                : Row(who: "Switched off in System Settings", state: .warn, action: "Open")
+    return r.ok ? Row(who: "On", state: .on, on: true) : Row(who: "Switched off in System Settings", state: .warn)
   }
 
   // MARK: GitHub
@@ -388,7 +390,7 @@ final class Connections: ObservableObject {
       if !Tools.has(Config.gh) {
         rows[.github] = Row(who: "Getting the GitHub tool", state: .checking)
         guard await Onboard.fetchCLI() else {
-          rows[.github] = Row(who: "The download did not work", how: "check the connection", state: .warn, action: "Install")
+          rows[.github] = Row(who: "The download did not work", how: "check the connection", state: .warn)
           return
         }
         Config.gh = Tools.find("gh")
@@ -409,7 +411,7 @@ final class Connections: ObservableObject {
   func switchTo(_ name: String) {
     guard name != active else { return }
     for i in accounts.indices { accounts[i].active = accounts[i].name == name }
-    rows[.github] = Row(who: name, how: "GitHub tool", since: Since.words("github." + name), state: .on)
+    rows[.github] = Row(who: name, how: "GitHub tool", since: Since.words("github." + name), state: .on, on: true)
     Feel.play(.step)
     Task {
       _ = await run(Config.gh, ["auth", "switch", "--hostname", "github.com", "--user", name], timeout: 20)
@@ -417,8 +419,7 @@ final class Connections: ObservableObject {
     }
   }
 
-  func signOut() {
-    let name = active
+  func signOut(_ name: String) {
     guard !name.isEmpty else { return }
     Task {
       let rest = accounts.filter { $0.name != name }.map(\.name)
@@ -427,8 +428,8 @@ final class Connections: ObservableObject {
                                  action: "Sign out") else { return }
       // The page answers at once. The tool catches up behind it.
       accounts.removeAll { $0.name == name }
-      if let i = accounts.indices.first { accounts[i].active = true }
-      rows[.github] = rest.isEmpty ? Row(who: "Not connected", state: .off, action: "Connect") : Row(who: rest[0], how: "GitHub tool", state: .on)
+      if !accounts.contains(where: \.active), let i = accounts.indices.first { accounts[i].active = true }
+      rows[.github] = accounts.isEmpty ? Row(who: "Off", how: "reads your pull requests", state: .off) : Row(who: active, how: "GitHub tool", state: .on, on: true)
       Feel.play(.step)
       _ = await run(Config.gh, ["auth", "logout", "--hostname", "github.com", "--user", name], timeout: 20)
       Since.clear("github." + name)
@@ -438,131 +439,187 @@ final class Connections: ObservableObject {
 
   private func announce() { changed(); NotificationCenter.default.post(name: .accountChanged, object: nil) }
 
-  // MARK: The one button of every other row
+  // MARK: Slack
 
-  func act(_ a: Access, go: @escaping (SetupView.Tab) -> Void) {
-    let verb = rows[a]?.action ?? ""
+  /// Saves the token and the channel at once. False when the channel link is not one.
+  func connectSlack(token: String, channel: String) -> Bool {
+    let t = token.trimmingCharacters(in: .whitespacesAndNewlines), c = channel.trimmingCharacters(in: .whitespacesAndNewlines)
+    let have = Secret.get("slack-token") ?? ""
+    guard !(t.isEmpty && have.isEmpty), c.range(of: #"[CDG][A-Z0-9]{8,}"#, options: .regularExpression) != nil else { return false }
+    if !t.isEmpty, t != have { Secret.save("slack-token", t); Since.mark("slack") }
+    UserDefaults.standard.set(c, forKey: "slackChannel")
+    rows[.slack] = Row(who: "Checking", state: .checking)
+    Feel.play(.sent); changed()
+    Task { rows[.slack] = await slack() }
+    return true
+  }
+
+  // MARK: The switch of every row
+
+  func set(_ a: Access, _ on: Bool) {
     // Turning something off is one click, done at once. Only what deletes or signs out asks first.
-    func off(_ work: () -> Void) { work(); Feel.play(.step); changed(); load() }
-    switch (a, verb) {
-    case (.github, _): connectGitHub()
-    case (.ai, "Turn off"): off { Assistant.choose(nil) }
-    case (.ai, _): go(.ai)
-    case (.slack, "Disconnect"):
+    func now(_ work: () -> Void) { work(); Feel.play(.step); changed(); load() }
+    switch (a, on) {
+    case (.github, true): connectGitHub()
+    case (.github, false): signOut(active)
+    case (.slack, true): open = .slack
+    case (.slack, false):
       Task {
         guard await Asking.confirm(AccessTile(access: .slack, size: 40), title: "Disconnect Slack?",
                                    body: "Perch deletes its Slack token from this Mac and stops posting. You can paste a new one any time.",
                                    action: "Disconnect") else { return }
-        off {
+        now {
           Secret.save("slack-token", "")
           Since.clear("slack")
           UserDefaults.standard.removeObject(forKey: "slackChannel")
           for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("allowed.slack.") { UserDefaults.standard.removeObject(forKey: k) }
         }
       }
-    case (.slack, _): go(.slack)
-    case (.links, "Turn off"): off { Links.wanted = false; Links.giveBack() }
-    case (.links, _):
+    case (.ai, true): now { Assistant.choose(Assistant.allCases.first(where: \.installed)) }; open = .ai
+    case (.ai, false): now { Assistant.choose(nil) }
+    case (.links, false): now { Links.wanted = false; Links.giveBack() }
+    case (.links, true):
       let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
       Task {
         guard await Asking.ask(.links, title: "Open pull request links in Perch?",
                                body: "Perch keeps GitHub pull request links. Every other link goes straight to \(browser). macOS asks you to confirm.",
                                allow: "Continue", once: false) else { return }
-        off { Links.wanted = true; Links.take() }
+        now { Links.wanted = true; Links.take() }
       }
-    case (.folders, "Allow"): Task { await Guarded.ask(for: Projects.load().map(\.folder)); load() }
-    case (.folders, _): go(.runs)
-    case (.login, "Turn off"): off { LoginItem.set(false) }
-    case (.login, "Open"): NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!)
-    case (.login, _):
-      Task {
-        guard await Asking.ask(.login, title: "Open Perch when you log in?",
-                               body: "It waits in the menu bar from the moment your Mac starts.", allow: "Turn on", once: false) else { return }
-        off { LoginItem.set(true) }
-      }
-    case (.updates, _): go(.general)
+    case (.login, false): now { LoginItem.set(false) }
+    case (.login, true):
+      if LoginItem.isOn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!) }
+      else { now { LoginItem.set(true) } }
+    case (.folders, _), (.updates, _): break
     }
   }
 }
 
 extension Notification.Name { static let accountChanged = Notification.Name("perch.accountChanged") }
 
-/// The Connections page. Three groups, one kind of row: what it is, who or what is connected and since when,
-/// and one button. Green means connected, a ring means not, amber means it needs you.
+/// The same quiet square for every row: a product's own mark, or a symbol, in one color.
+struct ConnTile: View {
+  var mark: Mark? = nil
+  var icon = ""
+  var size: CGFloat = 30
+  var body: some View {
+    Group {
+      if let mark { MarkView(mark: mark, size: size * 0.56) }
+      else { Image(systemName: icon).font(.system(size: size * 0.46, weight: .semibold)) }
+    }
+    .foregroundStyle(Color.primary.opacity(0.85))
+    .frame(width: size, height: size)
+    .background(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).fill(Color.primary.opacity(0.08)))
+  }
+}
+
+/// The apps you can build in, as one row of small marks.
+struct AppMarks: View {
+  var size: CGFloat = 20
+  static let all: [Mark] = [.t3, .orca, .cursor, .vscode, .zed, .warp, .terminal]
+  var body: some View {
+    HStack(spacing: size * 0.2) {
+      ForEach(Self.all, id: \.self) { m in ConnTile(mark: m, size: size).help(m.name) }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(ListFormatter.localizedString(byJoining: Self.all.map(\.name)))
+  }
+}
+
+/// The Connections page. Every row is built the same way: a mark, a name, one line that says who or what is
+/// connected, and one switch. Green and on means connected. A row with more to it opens in place.
 struct ConnectionsBody: View {
   @StateObject private var model = Connections()
   @ObservedObject private var way = BuildWay.shared
+  @StateObject private var token = Box("")
+  @StateObject private var channel = Box(UserDefaults.standard.string(forKey: "slackChannel") ?? "")
+  @StateObject private var slackBad = Box(false)
   let go: (SetupView.Tab) -> Void
   var changed: () -> Void = {}
 
   var body: some View {
-    VStack(alignment: .leading, spacing: z(22)) {
-      group("Accounts") { access(.github); rule; access(.slack) }
-      group("Agents") {
+    VStack(alignment: .leading, spacing: z(24)) {
+      group("Accounts", "Where pull requests come from, and where you send them.") {
+        access(.github, mark: .github, more: true) { githubPanel }
+        rule
+        access(.slack, mark: .slack, more: true) { slackPanel }
+      }
+      group("Agents", "The check goes into the agent's own tools. Nothing else on this Mac changes.") {
         agents
         rule
-        line(lead: AccessTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
-             who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off) {
-          Toggle("", isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() })).labelsHidden().toggleStyle(.switch)
-        }
-        rule
-        access(.ai)
+        line(lead: ConnTile(icon: "arrow.uturn.backward", size: z(30)), name: "Send reviews back",
+             who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off,
+             isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() }))
       } foot: {
-        HStack(spacing: z(7)) {
-          Text("Works in")
-          ForEach([Mark.t3, .orca, .terminal], id: \.self) { m in MarkView(mark: m, size: z(15)).foregroundStyle(Color.primary.opacity(0.75)).help(m.name) }
-          Text("and any app that runs these agents. No app to connect.")
-        }
+        HStack(spacing: z(8)) { Text("Works in"); AppMarks(size: z(20)); Text("and any app that runs these agents.") }
       }
-      group("This Mac") { access(.links); rule; access(.folders); rule; access(.login); rule; access(.updates) }
+      group("AI", "Perch's own helper. It runs the tool you already pay for, signed in as you.") {
+        access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
+      }
+      group("This Mac", "") {
+        access(.links, icon: "link")
+        rule
+        access(.login, icon: "power")
+        rule
+        nav(.folders, icon: "folder.fill", to: .runs)
+        rule
+        nav(.updates, icon: "arrow.down.circle.fill", to: .general)
+      }
     }
+    .toggleStyle(.switch).tint(Status.approved.color)
     .onAppear { model.changed = changed; model.load() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.load() }
   }
 
   private var rule: some View { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.leading, z(58)) }
 
-  private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
-    group(title, content, foot: { EmptyView() })
+  private func group<C: View>(_ title: String, _ words: String, @ViewBuilder _ content: () -> C) -> some View {
+    group(title, words, content, foot: { EmptyView() })
   }
 
-  private func group<C: View, F: View>(_ title: String, @ViewBuilder _ content: () -> C, @ViewBuilder foot: () -> F) -> some View {
+  private func group<C: View, F: View>(_ title: String, _ words: String, @ViewBuilder _ content: () -> C, @ViewBuilder foot: () -> F) -> some View {
     VStack(alignment: .leading, spacing: z(8)) {
-      Text(title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, z(4))
+      HStack(alignment: .firstTextBaseline, spacing: z(8)) {
+        Text(title).font(.system(size: Zoom.s * 14, weight: .semibold))
+        Text(words).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(1)
+      }
+      .padding(.horizontal, z(4))
       VStack(spacing: 0, content: content)
         .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
         .overlay(RoundedRectangle(cornerRadius: z(12), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
-      foot().font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).padding(.horizontal, z(4))
+      foot().font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).padding(.horizontal, z(4))
     }
   }
 
-  @ViewBuilder private func lead(_ a: Access) -> some View {
-    switch a {
-    case .github: MarkView(mark: .github, size: z(30), tile: .primary)
-    case .slack: MarkView(mark: .slack, size: z(30), tile: a.tint)
-    default: AccessTile(access: a, size: z(30))
-    }
+  // MARK: Rows
+
+  private func access(_ a: Access, mark: Mark? = nil, icon: String = "", name: String? = nil) -> some View {
+    access(a, mark: mark, icon: icon, name: name, more: false) { EmptyView() }
   }
 
-  private func access(_ a: Access) -> some View {
+  /// A row with a switch. With `more`, a press on the row opens its details under it.
+  private func access<P: View>(_ a: Access, mark: Mark? = nil, icon: String = "", name: String? = nil, more: Bool, @ViewBuilder panel: () -> P) -> some View {
     let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
-    return line(lead: lead(a), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state) {
-      if a == .github, r.state == .on {
-        Menu("Account") {
-          ForEach(model.accounts.filter { !$0.active }) { o in Button("Switch to \(o.name)") { model.switchTo(o.name) } }
-          Button("Add another account") { model.connectGitHub() }
-          Divider()
-          Button("Sign out \(model.active)", role: .destructive) { model.signOut() }
-        }
-        .fixedSize()
-      } else if let act = r.action {
-        if act == "Connect" || act == "Install" { Button(act) { model.act(a, go: go) }.buttonStyle(.borderedProminent).fixedSize() }
-        else { Button(act) { model.act(a, go: go) }.fixedSize() }
+    let open = model.open == a
+    return VStack(spacing: 0) {
+      line(lead: ConnTile(mark: mark, icon: icon, size: z(30)), name: name ?? a.name, who: r.who, how: r.how, since: r.since, state: r.state,
+           isOn: Binding(get: { r.on }, set: { model.set(a, $0) }), open: more ? open : nil) {
+        if more { model.open = open ? nil : a }
+      }
+      if more, open {
+        VStack(alignment: .leading, spacing: z(10), content: panel)
+          .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14)).frame(maxWidth: .infinity, alignment: .leading)
       }
     }
   }
 
-  /// The coding agents on this Mac. Connected means Perch's check is among the agent's own tools.
+  /// A row with no switch: it leads to the page where the thing is managed.
+  private func nav(_ a: Access, icon: String, to tab: SetupView.Tab) -> some View {
+    let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
+    return line(lead: ConnTile(icon: icon, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) { go(tab) }
+  }
+
+  /// The coding agents on this Mac. On means Perch's check is among the agent's own tools.
   @ViewBuilder private var agents: some View {
     if way.known, way.kinds.isEmpty {
       Text("No coding agent on this Mac yet.").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary)
@@ -570,25 +627,20 @@ struct ConnectionsBody: View {
     }
     ForEach(Array(way.kinds.enumerated()), id: \.element) { i, k in
       let link = way.agents[k], can = way.supported.contains(k)
-      line(lead: AgentGlyph(kind: k, size: z(30)), name: k.title,
-           who: !can ? "Ready" : link == .on ? "Connected" : link == .failed ? "That did not work" : link == .off ? "Not connected" : "Checking",
-           how: !can ? "gets the check in sessions Perch starts" : link == .on ? "Perch's check is in its tools" : "",
+      line(lead: ConnTile(mark: k.mark, size: z(30)), name: k.title,
+           who: !can ? "On" : link == .on ? "On" : link == .failed ? "That did not work" : link == .off ? "Off" : "Checking",
+           how: !can ? "has the check in sessions Perch starts" : link == .on ? "Perch's check is in its tools" : link == .off ? "add Perch's check to its tools" : "",
            since: link == .on ? Since.words("agent." + k.rawValue) : nil,
-           state: !can || link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking) {
-        if can {
-          switch link {
-          case .on: Button("Disconnect") { Task { await way.disconnect(k) } }.fixedSize()
-          case .off, .failed: Button(link == .failed ? "Try again" : "Connect") { Task { await way.connect(k) } }.buttonStyle(.borderedProminent).fixedSize()
-          default: EmptyView()
-          }
-        }
-      }
+           state: !can || link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking,
+           isOn: Binding(get: { !can || link == .on }, set: { on in Task { if on { await way.connect(k) } else { await way.disconnect(k) } } }),
+           locked: !can)
       if i < way.kinds.count - 1 { rule }
     }
   }
 
-  private func line<L: View, T: View>(lead: L, name: String, who: String, how: String, since: String?, state: Connections.State,
-                                      @ViewBuilder trailing: () -> T) -> some View {
+  /// One row. `isOn` nil means no switch. `open` nil means nothing opens; true or false turns the arrow.
+  private func line<L: View>(lead: L, name: String, who: String, how: String, since: String?, state: Connections.State,
+                             isOn: Binding<Bool>?, open: Bool? = nil, locked: Bool = false, tap: (() -> Void)? = nil) -> some View {
     let rest = [how, since ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     return HStack(spacing: z(14)) {
       lead
@@ -601,19 +653,70 @@ struct ConnectionsBody: View {
         }
       }
       Spacer(minLength: z(12))
-      trailing().controlSize(.regular)
+      if let isOn {
+        if state == .checking { ProgressView().controlSize(.small).frame(width: z(40)) }
+        else { Toggle("", isOn: isOn).labelsHidden().disabled(locked).help(locked ? "Always on for this agent" : "") }
+      }
+      // The same narrow column on every row, so the switches stand in one line.
+      Image(systemName: isOn == nil ? "chevron.right" : "chevron.down").font(.system(size: Zoom.s * 11, weight: .bold)).foregroundStyle(.tertiary)
+        .rotationEffect(.degrees(open == true ? 180 : 0)).opacity(open == nil ? 0 : 1).frame(width: z(14))
     }
     .padding(.horizontal, z(14)).frame(minHeight: z(58))
+    .contentShape(Rectangle())
+    .onTapGesture { tap?() }
     .accessibilityElement(children: .contain)
   }
 
   @ViewBuilder private func dot(_ s: Connections.State) -> some View {
     switch s {
-    case .checking: ProgressView().controlSize(.mini).frame(width: z(8), height: z(8))
+    case .checking: Circle().fill(Color.primary.opacity(0.2)).frame(width: z(8), height: z(8))
     case .on: Circle().fill(Status.approved.color).frame(width: z(8), height: z(8))
     case .warn: Circle().fill(Status.waiting.color).frame(width: z(8), height: z(8))
     case .off: Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1.5).frame(width: z(8), height: z(8))
     }
+  }
+
+  // MARK: What opens under a row
+
+  /// Every GitHub account on this Mac. A press makes one the active one. No sign-out in between.
+  @ViewBuilder private var githubPanel: some View {
+    ForEach(model.accounts) { a in
+      HStack(spacing: z(10)) {
+        Image(systemName: a.active ? "checkmark.circle.fill" : "circle").font(.system(size: Zoom.s * 15))
+          .foregroundStyle(a.active ? Status.approved.color : Color.secondary)
+        Text(a.name).font(.system(size: Zoom.s * 13, weight: a.active ? .semibold : .medium))
+        if a.active { Text("In use").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary) }
+        Spacer(minLength: z(8))
+        Button("Sign out") { model.signOut(a.name) }.buttonStyle(.plain).font(.system(size: Zoom.s * 12.5, weight: .medium)).foregroundStyle(.secondary)
+      }
+      .frame(height: z(28)).contentShape(Rectangle())
+      .onTapGesture { model.switchTo(a.name) }
+    }
+    Button(model.accounts.isEmpty ? "Connect GitHub" : "Add an account") { model.connectGitHub() }
+  }
+
+  @ViewBuilder private var slackPanel: some View {
+    let has = (Secret.get("slack-token") ?? "") != ""
+    HStack(spacing: z(10)) {
+      SecureField("", text: $token.v, prompt: Text(has ? "Token saved. Paste a new one to replace it" : "User token, xoxp-")).textFieldStyle(.roundedBorder)
+      Button("Get a token") { openLink(Slack.tokenPage) }
+    }
+    TextField("", text: $channel.v, prompt: Text("Channel link: right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
+    HStack(spacing: z(10)) {
+      Button(has ? "Save" : "Connect") {
+        slackBad.v = !model.connectSlack(token: token.v, channel: channel.v)
+        if !slackBad.v { token.v = "" }
+      }
+      .buttonStyle(.borderedProminent).tint(.accentColor)
+      if slackBad.v { Text("Needs a token and a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
+    }
+    Text(Slack.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+  }
+
+  @ViewBuilder private var aiPanel: some View {
+    AssistantPicker(choice: Binding(get: { Assistant.current }, set: { Assistant.choose($0); Feel.play(.step); changed(); model.load() }))
+    Text("It reads each review to tell amber from red, and gives pull requests short names. With it off, Perch uses GitHub's own review state.")
+      .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
 }
 

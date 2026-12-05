@@ -76,7 +76,7 @@ struct SetupView: View {
 
   /// The parts of Settings as a page in the app shows them, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, connections, repos, runs, slack, ai, sounds
+    case general, connections, repos, runs, sounds
     var id: String { rawValue }
     var name: String {
       switch self {
@@ -84,8 +84,6 @@ struct SetupView: View {
       case .connections: return "Connections"
       case .repos: return "Repositories"
       case .runs: return "Local runs"
-      case .slack: return "Slack"
-      case .ai: return "AI"
       case .sounds: return "Sounds and taps"
       }
     }
@@ -95,8 +93,6 @@ struct SetupView: View {
       case .connections: return "link"
       case .repos: return "shippingbox"
       case .runs: return "play"
-      case .slack: return "paperplane"
-      case .ai: return "sparkle"
       case .sounds: return "speaker.wave.2"
       }
     }
@@ -346,8 +342,6 @@ struct SetupView: View {
             case .connections: ConnectionsBody(go: { tab.v = $0 }, changed: pickUp)
             case .repos: s2; s3
             case .runs: s4
-            case .slack: s5
-            case .ai: s6
             case .sounds: s9
             }
           }
@@ -523,6 +517,7 @@ struct SetupView: View {
     assistant.v = Assistant.current
     links.v = Links.wanted
     token.v = Secret.get("slack-token") ?? ""
+    channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
     channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
   }
 

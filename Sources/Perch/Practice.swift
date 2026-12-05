@@ -144,12 +144,7 @@ struct BuildLoop: View {
 
   /// Where you build, as the apps' own marks: the loop is the same in each.
   private var apps: some View {
-    HStack(spacing: z(7)) {
-      ForEach([Mark.t3, .orca, .terminal], id: \.self) { m in
-        MarkView(mark: m, size: z(15)).foregroundStyle(Color.primary.opacity(0.7)).help(m.name)
-      }
-    }
-    .frame(height: z(16))
+    AppMarks(size: z(18)).frame(height: z(18))
   }
 
   private var stations: some View {
@@ -167,7 +162,7 @@ struct BuildLoop: View {
             VStack(spacing: z(4)) {
               Text(s.title).font(.system(size: Zoom.s * 13, weight: .semibold))
               if s.id == 0 { apps } else {
-                Text(s.words).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary).frame(height: z(16))
+                Text(s.words).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary).frame(height: z(18))
               }
             }
           }
