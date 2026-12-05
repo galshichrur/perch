@@ -263,7 +263,7 @@ struct FinishLine: View {
     let sorted = all.map { ($0, store.pile($0)) }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: z(18)) {
-        BuildStrip { Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.side = .build } }
+        BuildStrip { Feel.play(.step); nav.side = .build }
         if !all.isEmpty || !works.isEmpty { bar(sorted.map(\.1.0), works.count) }
         if !works.isEmpty, only.v == nil { localSection(works) }
         if only.v == nil, !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), works.allSatisfy({ $0.kind == .working }) {
@@ -332,7 +332,7 @@ struct FinishLine: View {
 
   private func chip(_ p: Pile?, _ title: String, _ n: Int, _ c: Color) -> some View {
     let on = only.v == p
-    return Button { Feel.play(.step); withAnimation(.snappy(duration: 0.2)) { only.v = on ? nil : p } } label: {
+    return Button { Feel.play(.step); only.v = on ? nil : p } label: {
       HStack(spacing: z(6)) {
         if p != nil { Circle().fill(c).frame(width: z(7), height: z(7)) }
         Text(title).font(.system(size: Zoom.s * 12.5, weight: on ? .semibold : .medium))

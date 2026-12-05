@@ -19,10 +19,8 @@ struct DeskRoot: View {
       if nav.settings {
         SetupView(first: false, done: { nav.settings = false; runs.settingsChanged(); prs.settingsChanged(); Task { await BuildWay.shared.refresh(force: true) } },
                   page: true, cancel: { nav.settings = false })
-          .transition(.opacity)
       }
     }
-    .animation(.easeOut(duration: 0.12), value: nav.settings)
     .frame(minWidth: minDesk.width, maxWidth: .infinity, minHeight: minDesk.height, maxHeight: .infinity, alignment: .top)
     // Solid: the app fills much of the screen, and a see-through sheet that large is slow to draw and busy to read.
     .background(deskColor)
@@ -114,7 +112,7 @@ struct PeekBar: View {
     let on = review.v == side
     return Button {
       if !on { Feel.play(.step) }
-      withAnimation(.snappy(duration: 0.16)) { review.v = side }
+      review.v = side
     } label: {
       HStack(spacing: z(6)) {
         Text(title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(on ? Color.primary : Color.secondary)

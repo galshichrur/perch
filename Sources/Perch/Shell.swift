@@ -239,7 +239,8 @@ struct Sidebar: View {
   private func go(_ side: Side) {
     if nav.side != side { Feel.play(.step) }
     if side == .team { store.openTeam() }
-    withAnimation(.snappy(duration: 0.22)) { nav.opened = nil; nav.clash = nil; nav.side = side }
+    // Moving between pages is done many times a day, so it is instant: no fade, no slide.
+    nav.opened = nil; nav.clash = nil; nav.side = side
   }
 
   private func row(_ side: Side, _ icon: String, _ title: String, _ count: Int, _ mark: Color?) -> some View {
@@ -291,7 +292,7 @@ struct Desk: View {
   @ObservedObject var nav: Nav
   @ObservedObject var crews: Crews
 
-  /// What is open over the list, if anything. Its name moves the page in and out.
+  /// What is open over the list, if anything. It takes the list's place at once.
   private var page: String? {
     if let c = nav.clash { return "clash\(c)" }
     if let o = nav.opened { return "pr\(o.id)" }
@@ -305,10 +306,9 @@ struct Desk: View {
       ZStack(alignment: .top) {
         // The list stays alive under an open page, so the way back is instant and lands where you were.
         home.opacity(page == nil ? 1 : 0).allowsHitTesting(page == nil)
-        if page != nil { opened.transition(.opacity.combined(with: .offset(x: z(14)))) }
+        if page != nil { opened }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .animation(.snappy(duration: 0.2), value: page)
     }
   }
 
