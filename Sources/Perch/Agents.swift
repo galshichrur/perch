@@ -568,7 +568,7 @@ private struct PRStory: View {
       let word = switch r.status { case .approved: "Approved"; case .waiting: "Reviewed: only the reviewer's yes is missing"; case .blocked: "Reviewed: not ready"; default: "Reviewed" }
       // Older reviews keep no note. The newest one's note is on the pull request itself.
       out.append(Step(id: "r" + r.key, at: r.at, color: r.status.color, icon: r.status == .approved ? "checkmark" : "eye.fill", text: word, note: r.note.isEmpty && r.key == pr.rounds.last?.key ? pr.note : r.note))
-      if let t = store.relayed["\(pr.id)|\(r.key)"] { out.append(Step(id: "s" + r.key, at: t, color: quiet, icon: "bubble.left.fill", text: "Review sent to the chat")) }
+      if let t = store.relayed["\(pr.id)|\(r.key)"] { out.append(Step(id: "s" + r.key, at: t, color: quiet, icon: "bubble.left.fill", text: "Review sent back")) }
     }
     if let t = pr.sentAt { out.append(Step(id: "slack", at: t, color: quiet, icon: "paperplane.fill", text: "Sent to Slack for review")) }
     return out.sorted { $0.at < $1.at }

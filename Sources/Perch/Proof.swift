@@ -114,7 +114,7 @@ struct Proof: Equatable {
     else if let any = said.first { add("review", .info, "text.bubble", "Reviewed by \(any.key), not approved yet", .talk) }
     else if let asked = d.reviewers?.first(where: { $0.state == "REQUESTED" }) { add("review", .info, "person", "Waiting for \(asked.login) to review") }
     else { add("review", .info, "person", "No review yet") }
-    if sentBack > 0 { add("rounds", sentBack >= Proof.rounds ? .warn : .info, "arrow.triangle.2.circlepath", sentBack == 1 ? "Sent back to its chat once" : "Sent back to its chat \(sentBack) times") }
+    if sentBack > 0 { add("rounds", sentBack >= Proof.rounds ? .warn : .info, "arrow.triangle.2.circlepath", sentBack == 1 ? "Sent back to its agent once" : "Sent back to its agent \(sentBack) times") }
 
     // Evidence the agent left: its session, its chat, pictures of the change working.
     if let l = d.logs { add("logs", .info, "terminal", "The agent's session log", .link(l)) }

@@ -261,7 +261,7 @@ final class Connections: ObservableObject {
   private func t3() -> Row {
     guard T3.installed else { return Row(line: "Not on this Mac", state: .off, action: "Get T3 Code") }
     guard T3.cli != nil else { return Row(line: "Found, but its t3 command is missing, so reviews cannot be sent to a chat", state: .warn, action: "Open T3 Code") }
-    return Settings.relayReviews ? Row(line: "Reviews go back to the chat that wrote the pull request", state: .on, action: "Turn off")
+    return Settings.relayReviews ? Row(line: "Reviews go back to the agent that wrote the pull request", state: .on, action: "Turn off")
                                  : Row(line: "Shows which chat wrote each pull request. Reviews can go back to that chat", state: .on, action: "Turn on")
   }
 

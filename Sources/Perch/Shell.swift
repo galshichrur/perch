@@ -180,10 +180,11 @@ struct Sidebar: View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
     VStack(alignment: .leading, spacing: z(2)) {
       Color.clear.frame(height: titleBarHeight + z(6)).background(WindowDragArea())
+      row(.finish, "flag.checkered", "Finish line", finishCount, finishCount > 0 ? Status.approved.color : nil)
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil)
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil)
       // For those who hand work to agents. It is there, and it stays out of the way.
-      if T3.installed || demo { row(.tasks, "checklist", "Tasks", board.waiting, Phase.needs.color) }
+      if board.canRun || !board.all.isEmpty || demo { row(.tasks, "checklist", "Tasks", board.waiting, Phase.needs.color) }
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
@@ -196,6 +197,11 @@ struct Sidebar: View {
       .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(12))
     }
     .padding(.horizontal, z(10))
+  }
+
+  /// Changes that need a decision from you now: land, look, send back or close.
+  private var finishCount: Int {
+    (store.prs + store.asks).filter { !store.merged.contains($0.id) && store.pile($0).0 != .waiting }.count + LocalWorks.shared.items.filter { $0.kind == .ready }.count
   }
 
   private func go(_ side: Side) {
@@ -287,6 +293,8 @@ struct Desk: View {
           }
         case .tasks:
           column { ListTitle(title: "Tasks") { EmptyView() }; TaskList(board: board, nav: nav, store: prs) }
+        case .finish:
+          column { ListTitle(title: "Finish line") { EmptyView() }; FinishLine(store: prs, nav: nav) }
         default:
           column {
             ListTitle(title: nav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }

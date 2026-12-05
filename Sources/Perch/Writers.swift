@@ -18,6 +18,13 @@ final class Writers: ObservableObject {
   private let ownURL = Config.supportDir.appendingPathComponent("writers-v1.json")
 
   private init() {
+    if demo {
+      let now = Date()
+      for (id, k, t) in [(412, AgentKind.claude, "Offline mode"), (415, .codex, "Retry the upload"), (423, .claude, "Search as you type"), (398, .gemini, "Passkeys")] {
+        byPR[id] = AgentSession(kind: k, id: "demo-\(id)", cwd: "/demo/atlas-wt/\(id)", title: t, updated: now.addingTimeInterval(-3600))
+      }
+      return
+    }
     if let d = try? Data(contentsOf: ownURL), let o = try? JSONDecoder().decode([String: AgentSession].self, from: d) { own = o }
   }
 

@@ -73,7 +73,7 @@ struct PRRow: View, Equatable {
       }
       Divider()
       if pr.ask == nil { Button(pr.sentAt != nil || sent ? "Send to Slack again" : "Send to Slack for review") { store.sendToSlack(pr) } }
-      if pr.ask == nil, pr.status == .blocked, !chats.isEmpty { Button("Send the review to the chat") { store.relay(pr) } }
+      if pr.ask == nil, pr.status == .blocked { Button("Send the review back to the agent") { store.relay(pr) } }
       if let a = pr.ask, a != .approved { Button("Approve") { Task { _ = await store.review(pr.id, "APPROVE", "") } } }
       if pr.ciFailed { Button("See the failed checks") { store.open(pr.id, tab: .checks) } }
       if pr.canMerge { Button("Squash and merge") { store.merge(pr) } }

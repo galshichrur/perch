@@ -335,7 +335,7 @@ final class Nav: ObservableObject {
     didSet { UserDefaults.standard.set(folded, forKey: "folded") }
   }
   /// Your own pull requests, or the ones that wait for your review.
-  @Published var side: Side = CommandLine.arguments.contains("--tasks") ? .tasks : CommandLine.arguments.contains("--review") ? .review : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .mine {
+  @Published var side: Side = CommandLine.arguments.contains("--tasks") ? .tasks : CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
     didSet { UserDefaults.standard.set(side.rawValue, forKey: "side") }
   }
 }

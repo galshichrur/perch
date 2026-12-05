@@ -58,7 +58,7 @@ struct CloseCard: View {
       if let chat {
         Toggle(isOn: $form.tell) {
           VStack(alignment: .leading, spacing: 1) {
-            Text("Tell the chat why").font(.system(size: 13, weight: .medium))
+            Text("Tell its agent why").font(.system(size: 13, weight: .medium))
             Text(chat.title).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
           }
         }

@@ -815,7 +815,7 @@ struct DetailHead: View {
     if pr.conflicting { return "Conflicts with \(pr.base)" }
     if pr.ciFailed { return "Checks failed" }
     if pr.status == .blocked, store.sentBack(pr.id) >= Proof.rounds, store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] == nil {
-      return "Went back to its chat \(Proof.rounds) times. Your call"
+      return "Went back to its agent \(Proof.rounds) times. Your call"
     }
     if !pr.note.isEmpty, pr.status == .waiting || pr.status == .blocked { return pr.note }
     if pr.canMerge { return "Approved. Ready to merge" }
@@ -851,7 +851,6 @@ struct DetailHead: View {
 
   /// The one next step, big. Everything else there is to do with a pull request is in the bar above and the tabs below.
   @ViewBuilder private func next(_ pr: PR) -> some View {
-    let chats = store.chats[pr.id] ?? []
     if store.merged.contains(pr.id) {
       MergedPill()
     } else if pr.canMerge || (store.merging[pr.id] != nil && !pr.inStack) {
@@ -863,16 +862,16 @@ struct DetailHead: View {
       BigButton(title: "Review the files", icon: "eye.fill", color: a.color) { store.open(pr.id, tab: .files) }
     } else if pr.ciFailed {
       BigButton(title: "See the checks", icon: "xmark.octagon.fill", color: Status.blocked.color) { store.open(pr.id, tab: .checks) }
-    } else if pr.ask == nil, pr.status == .blocked, !chats.isEmpty {
+    } else if pr.ask == nil, pr.status == .blocked {
       if let at = store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] {
-        Label("Sent to the chat \(agoWords(at))", systemImage: "checkmark.bubble.fill").font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
-          .help("Perch handed this review to the chat that opened the pull request. The agent takes it from there.")
+        Label("Sent back \(agoWords(at))", systemImage: "checkmark.bubble.fill").font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
+          .help("Perch handed this review to the agent that wrote the pull request. It takes it from there.")
       } else if store.sentBack(pr.id) >= Proof.rounds, !store.relaying.contains(pr.id) {
         // The loop stopped by itself. The two ways on: one more try, or close it.
         BigButton(title: "Send once more", icon: "bubble.left.and.text.bubble.right.fill", color: nil) { store.relay(pr) }
         BigButton(title: "Close", icon: "xmark", color: nil) { store.close(pr) }
       } else {
-        BigButton(title: store.relaying.contains(pr.id) ? "Sending" : "Send to the chat", icon: "bubble.left.and.text.bubble.right.fill", busy: store.relaying.contains(pr.id)) { store.relay(pr) }
+        BigButton(title: store.relaying.contains(pr.id) ? "Sending" : "Send back to the agent", icon: "bubble.left.and.text.bubble.right.fill", busy: store.relaying.contains(pr.id)) { store.relay(pr) }
       }
     } else if pr.ask == nil, pr.pendingSince != nil, pr.sentAt == nil {
       BigButton(title: "Send for review", icon: "paperplane.fill", color: nil) { store.sendToSlack(pr) }
