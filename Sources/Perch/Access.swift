@@ -497,19 +497,22 @@ final class Connections: ObservableObject {
 
 extension Notification.Name { static let accountChanged = Notification.Name("perch.accountChanged") }
 
-/// The same quiet square for every row: a product's own mark, or a symbol, in one color.
+/// The same soft square for every row: a product's own mark, or a symbol, in its own color on a wash of it.
+/// The shape never changes, so the color is what tells the rows apart.
 struct ConnTile: View {
   var mark: Mark? = nil
   var icon = ""
+  var tint: Color = .primary
   var size: CGFloat = 30
   var body: some View {
+    let plain = tint == .primary || mark?.colored == true
     Group {
       if let mark { MarkView(mark: mark, size: size * 0.56) }
       else { Image(systemName: icon).font(.system(size: size * 0.46, weight: .semibold)) }
     }
-    .foregroundStyle(Color.primary.opacity(0.85))
+    .foregroundStyle(plain ? Color.primary.opacity(0.85) : tint)
     .frame(width: size, height: size)
-    .background(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).fill(Color.primary.opacity(0.08)))
+    .background(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).fill(plain ? Color.primary.opacity(0.08) : tint.opacity(0.16)))
   }
 }
 
@@ -547,7 +550,7 @@ struct ConnectionsBody: View {
       group("Agents", "The check goes into the agent's own tools. Nothing else on this Mac changes.") {
         agents
         rule
-        line(lead: ConnTile(icon: "arrow.uturn.backward", size: z(30)), name: "Send reviews back",
+        line(lead: ConnTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
              who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off,
              isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() }))
       } foot: {
@@ -602,7 +605,7 @@ struct ConnectionsBody: View {
     let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
     let open = model.open == a
     return VStack(spacing: 0) {
-      line(lead: ConnTile(mark: mark, icon: icon, size: z(30)), name: name ?? a.name, who: r.who, how: r.how, since: r.since, state: r.state,
+      line(lead: ConnTile(mark: mark, icon: icon, tint: a == .github ? .primary : a.tint, size: z(30)), name: name ?? a.name, who: r.who, how: r.how, since: r.since, state: r.state,
            isOn: Binding(get: { r.on }, set: { model.set(a, $0) }), open: more ? open : nil) {
         if more { model.open = open ? nil : a }
       }
@@ -616,7 +619,7 @@ struct ConnectionsBody: View {
   /// A row with no switch: it leads to the page where the thing is managed.
   private func nav(_ a: Access, icon: String, to tab: SetupView.Tab) -> some View {
     let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
-    return line(lead: ConnTile(icon: icon, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) { go(tab) }
+    return line(lead: ConnTile(icon: icon, tint: a.tint, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) { go(tab) }
   }
 
   /// The coding agents on this Mac. On means Perch's check is among the agent's own tools.
@@ -627,7 +630,7 @@ struct ConnectionsBody: View {
     }
     ForEach(Array(way.kinds.enumerated()), id: \.element) { i, k in
       let link = way.agents[k], can = way.supported.contains(k)
-      line(lead: ConnTile(mark: k.mark, size: z(30)), name: k.title,
+      line(lead: ConnTile(mark: k.mark, tint: k == .codex || k == .opencode ? .primary : k.color, size: z(30)), name: k.title,
            who: !can ? "On" : link == .on ? "On" : link == .failed ? "That did not work" : link == .off ? "Off" : "Checking",
            how: !can ? "has the check in sessions Perch starts" : link == .on ? "Perch's check is in its tools" : link == .off ? "add Perch's check to its tools" : "",
            since: link == .on ? Since.words("agent." + k.rawValue) : nil,

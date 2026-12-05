@@ -177,7 +177,8 @@ private struct SetupRow: View {
   let on: Bool
   let go: () -> Void
   var body: some View {
-    if way.known {
+    // Gone once all is set up. It stays while you are on its page, so the page never loses its own row.
+    if way.known, !way.complete || on {
       Button(action: go) {
         HStack(spacing: z(10)) {
           ZStack {
