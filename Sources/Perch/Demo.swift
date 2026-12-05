@@ -42,6 +42,7 @@ extension PRStore {
       one(453, "Search results load as you type", [(.unreviewed, "", []), (.blocked, "Debounce the request, keep the old results", [(1 * m, .blocked)]), (.approved, "", [(12 * m, .blocked), (4 * m, .approved)])])
       one(454, "Export a board to PDF", [(.unreviewed, "", []), (.unreviewed, "", []), (.waiting, "Reviewer signs off on the size", [(5 * m, .waiting)])])
       one(455, "Dark theme for the settings page", [(.unreviewed, "", []), (.unreviewed, "", []), (.blocked, "Reviewer wants the old colors back", [(3 * m, .blocked)])])
+      for i in list.indices { Self.dressFacts(&list[i]) }
       colorGroups(&list)
       prs = list
       let chat = Chat(id: "f1", title: "Editor overhaul", updated: now, working: step == 2, archived: false)
@@ -86,6 +87,7 @@ extension PRStore {
       more("acme/site", 31, "New pricing page", "Adds the team plan and a yearly switch", .unreviewed, group: 7, kind: .other, name: "On their own", pending: 5, sent: 4)
       more("acme/site", 30, "Fix the footer links on phones", "Stops the links from wrapping", .waiting, group: 7, kind: .other, name: "On their own", rounds: [(26, .waiting)])
     }
+    for i in list.indices { Self.dressFacts(&list[i]) }
     colorGroups(&list)
     prs = list
     let offline = Chat(id: "c1", title: "Offline sync for the editor", updated: now.addingTimeInterval(-600), working: true, archived: false)
@@ -234,7 +236,7 @@ extension PRStore {
     events.sort { $0.at < $1.at }
     let d = PRDetail(number: id, nodeId: "", title: title, url: "https://github.com/acme/atlas/pull/\(id)",
                      state: closed.first { $0.id == id }.map { $0.merged ? "MERGED" : "CLOSED" } ?? "OPEN", isDraft: false, body: body, author: "you",
-                     createdAt: now.addingTimeInterval(-90000), stamp: "", additions: 13, deletions: 1, changedFiles: 2, head: flow ? ["offline-mode", "passkeys", "live-search", "pdf-export", "dark-settings"][id - 451] : "offline-sync", base: "main",
+                     createdAt: pr?.createdAt ?? now.addingTimeInterval(-90000), stamp: "", additions: pr.map { $0.plus > 0 ? $0.plus : 13 } ?? 13, deletions: pr.map { $0.plus > 0 ? $0.minus : 1 } ?? 1, changedFiles: 2, head: flow ? ["offline-mode", "passkeys", "live-search", "pdf-export", "dark-settings"][id - 451] : "offline-sync", base: "main",
                      commitCount: 3, commits: [
                       .init(id: "a1b2c3d4e5", message: "Keep edits in a queue while offline", author: "you", at: now.addingTimeInterval(-90000), state: "SUCCESS"),
                       .init(id: "b2c3d4e5f6", message: "Send the queue in order", author: "you", at: now.addingTimeInterval(-40000), state: "SUCCESS"),

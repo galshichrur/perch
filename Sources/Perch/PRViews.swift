@@ -21,13 +21,14 @@ struct PRRow: View, Equatable {
   var quick = false  // the quick look: the name and what it waits for, nothing more
   var roomy = false  // the app's list: a mark, the title and a time, with air around them
   var waiting = 0    // your comments on it that wait for the review to be sent
+  var of = 0         // how many pull requests its stack has, for the "2/3" on the row
   let minute: Int  // changes once a minute, so "5m ago" stays true
   let store: PRStore
   @StateObject private var pressBox = Box(false)
 
   static func == (a: PRRow, b: PRRow) -> Bool {
     a.pr == b.pr && a.first == b.first && a.last == b.last && a.thumb === b.thumb && a.merging == b.merging && a.merged == b.merged
-      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute
+      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.of == b.of && a.minute == b.minute
   }
   @StateObject private var hoverBox = Box(false)
   private var hover: Bool { hoverBox.v }
@@ -101,32 +102,90 @@ struct PRRow: View, Equatable {
       Spacer(minLength: z(8))
       if merged {
         Text("Merged").font(.system(size: Zoom.s * 11, weight: .semibold)).foregroundStyle(Status.approved.color)
+      } else if roomy {
+        // The app's row keeps its facts in place; the one action comes in beside them under the pointer.
+        if hover || merging != nil { actions }
+        facts
       } else if hover || merging != nil {
-        if !chats.isEmpty { ChatButton(chats: chats) }
-        if pr.canMerge || (merging != nil && !pr.inStack) {
-          let look = MergeLook.of(merging, oneWay: oneWay)
-          quiet(look.short, help: look.help) { store.merge(pr) }
-        } else if pr.conflicting, pr.ask == nil {
-          quiet("Resolve", help: "See the conflicts and pick what to keep") { store.openClash(pr) }
-        } else if let a = pr.ask, a.yours {
-          quiet("Review", help: a == .new ? "Open its files and review" : "The author changed it since your review") { store.open(pr.id, tab: .files) }
+        actions
+      } else if let at = when {
+        HStack(spacing: z(7)) {
+          // The quick look stays minimal: only the size, tiny and dim, beside the time.
+          if pr.plus + pr.minus > 0 {
+            Text("+\(pr.plus) −\(pr.minus)").font(.system(size: Zoom.s * 9.5, design: .rounded).monospacedDigit()).foregroundStyle(.quaternary)
+          }
+          Text(ago(at)).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
         }
-      } else if let at = pr.sentAt ?? pr.pendingSince ?? pr.rounds.last?.at {
-        Text(ago(at)).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
+        .fixedSize()
       }
     }
   }
 
+  @ViewBuilder private var actions: some View {
+    if !chats.isEmpty { ChatButton(chats: chats) }
+    if pr.canMerge || (merging != nil && !pr.inStack) {
+      let look = MergeLook.of(merging, oneWay: oneWay)
+      quiet(look.short, help: look.help) { store.merge(pr) }
+    } else if pr.conflicting, pr.ask == nil {
+      quiet("Resolve", help: "See the conflicts and pick what to keep") { store.openClash(pr) }
+    } else if let a = pr.ask, a.yours {
+      quiet("Review", help: a == .new ? "Open its files and review" : "The author changed it since your review") { store.open(pr.id, tab: .files) }
+    }
+  }
+
+  /// The moment the row's time counts from: sent, changed, last reviewed, or else last touched on GitHub.
+  private var when: Date? { pr.sentAt ?? pr.pendingSince ?? pr.rounds.last?.at ?? pr.touched ?? pr.createdAt }
+
+  /// The app's row, at the right: who wrote it, its place in the stack, the talk, the size and the time.
+  /// Small and grey, digits in one width, and never wrapped: the title gives way first.
+  private var facts: some View {
+    let small = Font.system(size: Zoom.s * 11, weight: .medium, design: .rounded).monospacedDigit()
+    return HStack(spacing: z(12)) {
+      if pr.ask != nil {
+        Face(login: pr.author, url: pr.avatar, size: 16).help(pr.author)
+      }
+      if pr.kind == .stack, of > 1 {
+        HStack(spacing: z(3)) {
+          Image(systemName: "square.stack.3d.up").font(.system(size: Zoom.s * 9.5, weight: .semibold))
+          Text("\(pr.order)/\(of)")
+        }
+        .foregroundStyle(.secondary).help("Number \(pr.order) of \(of) in its stack")
+      }
+      // The talk, the size and the time keep their places on every row, so they read as columns.
+      HStack(spacing: z(3)) {
+        if pr.comments > 0 {
+          Image(systemName: pr.unresolved > 0 ? "bubble.left.fill" : "bubble.left").font(.system(size: Zoom.s * 9.5, weight: .semibold))
+            .foregroundStyle(pr.unresolved > 0 ? Ask.back.color : Color.secondary)
+          Text("\(pr.comments)").foregroundStyle(.secondary)
+        }
+      }
+      .frame(minWidth: z(30), alignment: .trailing)
+      .help(pr.comments == 0 ? "" : pr.unresolved > 0 ? "\(pr.comments) comments, \(pr.unresolved) not resolved" : "\(pr.comments) comments")
+      HStack(spacing: z(4)) {
+        if pr.plus + pr.minus > 0 {
+          Text("+\(pr.plus)").foregroundStyle(Status.approved.color.opacity(0.9))
+          Text("−\(pr.minus)").foregroundStyle(Status.blocked.color.opacity(0.9))
+        }
+      }
+      .frame(minWidth: z(78), alignment: .trailing)
+      .help(pr.files > 0 ? "\(pr.plus) lines added, \(pr.minus) removed, in \(pr.files) files" : "Lines added and removed")
+      Text(when.map(ago) ?? "").foregroundStyle(.tertiary).frame(minWidth: z(26), alignment: .trailing)
+    }
+    .font(small).lineLimit(1).fixedSize()
+  }
+
   /// Where it stands, as one small mark: the color says how it is, the shape says why. The words are a pointer away.
   private var mark: some View {
-    let quiet = pr.ask == nil && (pr.status == .unreviewed || pr.status == .checking) && !pr.ciFailed && !pr.conflicting
+    // A teammate's pull request is marked by where its review stands, like your own.
+    let ask = pr.ask == .team ? nil : pr.ask
+    let quiet = ask == nil && (pr.status == .unreviewed || pr.status == .checking) && !pr.ciFailed && !pr.conflicting
     let color = pr.conflicting || pr.ciFailed ? Status.blocked.color : pr.dot
-    let icon = pr.conflicting ? "arrow.triangle.merge" : pr.ciFailed ? "xmark" : pr.ask?.icon ?? pr.status.icon
+    let icon = pr.conflicting ? "arrow.triangle.merge" : pr.ciFailed ? "xmark" : ask?.icon ?? pr.status.icon
     return ZStack {
       if quiet { Circle().strokeBorder(Color.secondary.opacity(0.6), lineWidth: z(1.5)).frame(width: z(13), height: z(13)) }
       else {
         Circle().fill(color).frame(width: z(18), height: z(18))
-        Image(systemName: icon).font(.system(size: Zoom.s * 8.5, weight: .heavy)).foregroundStyle(pr.status == .waiting && color == pr.dot && pr.ask == nil ? Color.black.opacity(0.75) : .white)
+        Image(systemName: icon).font(.system(size: Zoom.s * 8.5, weight: .heavy)).foregroundStyle(pr.status == .waiting && color == pr.dot && ask == nil ? Color.black.opacity(0.75) : .white)
       }
     }
     .help(meta)
@@ -446,14 +505,15 @@ struct PRList: View {
   @ObservedObject var store: PRStore
   @ObservedObject var nav: Nav
   var review = false  // the pull requests that wait for you, in the same cards
+  var team = false    // the team's other open pull requests
   var fits = false    // in the panel: the panel takes the list's height
   var calm = false    // the app's list: plain rows on the sheet, no boxes
   var mini = false    // under the menu bar: one dot a row, the last one
   var measured: ((CGFloat) -> Void)? = nil  // the sheet under the menu bar takes the height itself
   @ObservedObject private var rv = Reviewing.shared
   private var shown: [PR] {
-    var all = review ? store.asks : store.prs
-    if review, let who = nav.person, all.contains(where: { $0.author == who }) { all = all.filter { $0.author == who } }
+    var all = team ? store.team : review ? store.asks : store.prs
+    if review || team, let who = nav.person, all.contains(where: { $0.author == who }) { all = all.filter { $0.author == who } }
     guard Repos.many, let f = nav.focus else { return all }
     return all.filter { $0.repo == f }
   }
@@ -464,11 +524,11 @@ struct PRList: View {
     let all = order.map { RepoSection(id: $0, groups: by[$0] ?? []) }
     return all.filter { $0.needs > 0 } + all.filter { $0.needs == 0 }
   }
-  private func key(_ s: RepoSection) -> String { (review ? "r:" : "") + s.id }
+  private func key(_ s: RepoSection) -> String { (team ? "t:" : review ? "r:" : "") + s.id }
   /// Open unless folded by hand. Left alone, a section is open when something in it needs you.
   private func isOpen(_ s: RepoSection) -> Bool {
     if !Repos.many || nav.focus == s.id { return true }
-    return !(nav.folded[key(s)] ?? (s.needs == 0))
+    return !(nav.folded[key(s)] ?? (!team && s.needs == 0))
   }
 
   var groups: [[PR]] {
@@ -482,12 +542,13 @@ struct PRList: View {
   var body: some View {
     // The panel always shows the short form of a row, whatever its width and the zoom.
     GeometryReader { geo in list(narrow: fits || calm || geo.size.width < z(600), room: geo.size.height) }
+      .onAppear { if team { store.openTeam() } }
   }
 
   /// Narrow: each row drops its picture and keeps fewer reviews, so the title keeps room to read.
   /// One row, built on its own so the list above stays quick to compile. What a row is given here is all it is
   /// drawn again for: a thing it reads from the store by itself, and not from here, would show late or never.
-  private func row(_ p: PR, first: Bool, last: Bool, shared: [Chat], narrow: Bool) -> some View {
+  private func row(_ p: PR, first: Bool, last: Bool, of: Int, shared: [Chat], narrow: Bool) -> some View {
     let chats: [Chat] = (store.chats[p.id] ?? []).filter { c in !shared.contains { $0.id == c.id } }
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
     let open: Bool = nav.opened?.id == p.id
@@ -495,7 +556,7 @@ struct PRList: View {
     let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
     return PRRow(pr: p, first: first, last: last, thumb: store.thumbs[p.id], merging: store.merging[p.id], merged: store.merged.contains(p.id),
                  sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
-                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
+                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, of: of, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
   }
 
   private func list(narrow: Bool, room: CGFloat) -> some View {
@@ -503,7 +564,10 @@ struct PRList: View {
     return ScrollView(showsIndicators: true) {
       VStack(alignment: .leading, spacing: z(calm ? 18 : 8)) {
         // Who wrote what waits for you: a chip each, to take one person's pull requests at a time.
-        if review, !mini { PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? store.asks.filter { $0.repo == nav.focus } : store.asks, small: plain) }
+        if review || team, !mini {
+          let pool = team ? store.team : store.asks
+          PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
+        }
         ForEach(sections) { s in
           if Repos.many {
             RepoHead(section: s, open: isOpen(s), review: review, solo: nav.focus == s.id, small: plain) {
@@ -569,7 +633,7 @@ struct PRList: View {
             }
             .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
             ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
-              row(p, first: i == 0, last: i == g.count - 1, shared: shared, narrow: narrow)
+              row(p, first: i == 0, last: i == g.count - 1, of: g.count, shared: shared, narrow: narrow)
                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
             }
           }
@@ -577,18 +641,18 @@ struct PRList: View {
           }
         }
         if shown.isEmpty {
-          if store.error == nil, (review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if store.error == nil, let b = store.blocked {
+          if store.error == nil, (team ? store.teamUpdated : review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if store.error == nil, let b = store.blocked {
             VStack(spacing: z(10)) {
               Text(b.text).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
               Button("Fix on GitHub") { if let u = URL(string: b.link) { NSWorkspace.shared.open(u) } }.controlSize(.small)
             }.frame(maxWidth: .infinity).padding(.vertical, z(40))
           } else {
-            Text(store.error ?? (review ? "Nothing waits for your review" : "No open PRs"))
+            Text(store.error ?? (team ? "No other open PRs in these repositories" : review ? "Nothing waits for your review" : "No open PRs"))
               .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(40))
           }
         }
         // Not before the list was read once: a lone "Closed" card on an empty window says nothing.
-        if !review, !fits, store.updated != nil || !store.prs.isEmpty { ClosedCard(store: store) }
+        if !review, !team, !fits, store.updated != nil || !store.prs.isEmpty { ClosedCard(store: store) }
       }
       .padding(.horizontal, z(10)).padding(.bottom, z(4))
       .background(QuietScroller())

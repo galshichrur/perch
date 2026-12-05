@@ -183,6 +183,7 @@ struct Sidebar: View {
       row(.finish, "flag.checkered", "Finish line", finishCount, finishCount > 0 ? Status.approved.color : nil)
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil)
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil)
+      row(.team, "person.2", "Team", store.team.count, nil)
       // For those who hand work to agents. It is there, and it stays out of the way.
       if board.canRun || !board.all.isEmpty || demo { row(.tasks, "checklist", "Tasks", board.waiting, Phase.needs.color) }
       WrappedRow().padding(.top, z(14))
@@ -206,6 +207,7 @@ struct Sidebar: View {
 
   private func go(_ side: Side) {
     if nav.side != side { Feel.play(.step) }
+    if side == .team { store.openTeam() }
     withAnimation(.snappy(duration: 0.22)) { nav.opened = nil; nav.clash = nil; nav.task = nil; nav.memory = false; nav.side = side }
   }
 
@@ -297,8 +299,8 @@ struct Desk: View {
           column { ListTitle(title: "Finish line") { EmptyView() }; FinishLine(store: prs, nav: nav) }
         default:
           column {
-            ListTitle(title: nav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }
-            PRList(store: prs, nav: nav, review: nav.side == .review, calm: true)
+            ListTitle(title: nav.side == .team ? "Team" : nav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }
+            PRList(store: prs, nav: nav, review: nav.side == .review, team: nav.side == .team, calm: true)
           }
         }
       }

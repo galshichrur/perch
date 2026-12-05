@@ -183,6 +183,115 @@ struct PR: Identifiable, Equatable, Codable {
     return status == .approved || status == .blocked || (pendingSince != nil && sentAt == nil)
   }
   var ready: Bool { ask == nil && status == .approved && !isDraft && !ciFailed && !held }
+
+  /// What GitHub shows on its list and page: age, size, talk, labels, reviewers and checks. Kept in one
+  /// optional part, so a list saved by an older Perch, which has none of it, still reads.
+  var more: Facts?
+  private var facts: Facts { get { more ?? Facts() } set { more = newValue } }
+  var createdAt: Date? { get { facts.createdAt } set { facts.createdAt = newValue } }
+  var files: Int { get { facts.files } set { facts.files = newValue } }
+  var commitCount: Int { get { facts.commitCount } set { facts.commitCount = newValue } }
+  /// Comments on the pull request and on its code.
+  var comments: Int { get { facts.comments } set { facts.comments = newValue } }
+  /// Threads on the code that nobody marked resolved.
+  var unresolved: Int { get { facts.unresolved } set { facts.unresolved = newValue } }
+  var labels: [Tag] { get { facts.labels } set { facts.labels = newValue } }
+  var reviewers: [PRDetail.Reviewer] { get { facts.reviewers } set { facts.reviewers = newValue } }
+  var checksPassed: Int { get { facts.checksPassed } set { facts.checksPassed = newValue } }
+  var checksFailed: Int { get { facts.checksFailed } set { facts.checksFailed = newValue } }
+  var checksRunning: Int { get { facts.checksRunning } set { facts.checksRunning = newValue } }
+  var checksTotal: Int { checksPassed + checksFailed + checksRunning }
+  /// When GitHub last saw a change on it.
+  var touched: Date? { updatedAt.isEmpty ? nil : isoDate.date(from: updatedAt) }
+
+  /// A label as GitHub draws it: its name and its color, as six hex digits.
+  struct Tag: Codable, Equatable, Hashable {
+    var name: String
+    var color: String
+  }
+
+  struct Facts: Codable, Equatable {
+    var createdAt: Date?
+    var files = 0
+    var commitCount = 0
+    var comments = 0
+    var unresolved = 0
+    var labels: [Tag] = []
+    var reviewers: [PRDetail.Reviewer] = []
+    var checksPassed = 0
+    var checksFailed = 0
+    var checksRunning = 0
+
+    init() {}
+    /// Each part may be missing, so a field added later never makes an older save unreadable.
+    init(from d: Decoder) throws {
+      let c = try d.container(keyedBy: CodingKeys.self)
+      createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
+      files = try c.decodeIfPresent(Int.self, forKey: .files) ?? 0
+      commitCount = try c.decodeIfPresent(Int.self, forKey: .commitCount) ?? 0
+      comments = try c.decodeIfPresent(Int.self, forKey: .comments) ?? 0
+      unresolved = try c.decodeIfPresent(Int.self, forKey: .unresolved) ?? 0
+      labels = try c.decodeIfPresent([Tag].self, forKey: .labels) ?? []
+      reviewers = try c.decodeIfPresent([PRDetail.Reviewer].self, forKey: .reviewers) ?? []
+      checksPassed = try c.decodeIfPresent(Int.self, forKey: .checksPassed) ?? 0
+      checksFailed = try c.decodeIfPresent(Int.self, forKey: .checksFailed) ?? 0
+      checksRunning = try c.decodeIfPresent(Int.self, forKey: .checksRunning) ?? 0
+    }
+  }
+}
+
+/// The part of a pull request query that reads what the list rows and the page header show.
+/// Lean on purpose: counts and a few names, never the text of a comment. The checks come from `last`, see [[checkFields]].
+let factFields = """
+createdAt changedFiles author{login avatarUrl(size:64)} labels(first:8){nodes{name color}}
+allComments:comments{totalCount} allCommits:commits{totalCount}
+reviewThreads(first:50){nodes{isResolved comments{totalCount}}}
+latestReviews(first:10){nodes{author{login avatarUrl(size:64)} state}}
+reviewRequests(first:10){nodes{requestedReviewer{... on User{login avatarUrl(size:64)}}}}
+"""
+
+/// The checks of the newest commit, counted by [[PR.take(facts:)]]. Each query asks for them under the name `last`.
+let checkFields = "contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}"
+
+extension PR {
+  /// Fills what [[factFields]] read: the counts, labels, reviewers and checks.
+  mutating func take(facts o: [String: Any]) {
+    func nodes(_ o: [String: Any], _ k: String) -> [[String: Any]] { (o[k] as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
+    func total(_ k: String) -> Int { (o[k] as? [String: Any])?["totalCount"] as? Int ?? 0 }
+    let who = o["author"] as? [String: Any]
+    if author.isEmpty { author = who?["login"] as? String ?? "" }
+    if avatar.isEmpty { avatar = who?["avatarUrl"] as? String ?? "" }
+    var f = Facts()
+    f.createdAt = (o["createdAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+    f.files = o["changedFiles"] as? Int ?? 0
+    f.commitCount = total("allCommits")
+    let threads = nodes(o, "reviewThreads")
+    f.comments = total("allComments") + threads.reduce(0) { $0 + (($1["comments"] as? [String: Any])?["totalCount"] as? Int ?? 0) }
+    f.unresolved = threads.filter { $0["isResolved"] as? Bool == false }.count
+    f.labels = nodes(o, "labels").compactMap { l in (l["name"] as? String).map { Tag(name: $0, color: l["color"] as? String ?? "888888") } }
+    let me = author.lowercased()
+    for r in nodes(o, "latestReviews") {
+      let a = r["author"] as? [String: Any]
+      guard let l = a?["login"] as? String, l.lowercased() != me else { continue }
+      f.reviewers.append(.init(login: l, avatar: a?["avatarUrl"] as? String ?? "", state: r["state"] as? String ?? "COMMENTED"))
+    }
+    for r in nodes(o, "reviewRequests") {
+      guard let u = r["requestedReviewer"] as? [String: Any], let l = u["login"] as? String else { continue }
+      if let i = f.reviewers.firstIndex(where: { $0.login == l }) { f.reviewers[i].state = "REQUESTED" }
+      else { f.reviewers.append(.init(login: l, avatar: u["avatarUrl"] as? String ?? "", state: "REQUESTED")) }
+    }
+    let rollup = ((nodes(o, "last").first?["commit"] as? [String: Any])?["statusCheckRollup"] as? [String: Any]) ?? [:]
+    for c in nodes(rollup, "contexts") {
+      let v = (c["conclusion"] as? String) ?? (c["state"] as? String) ?? (c["status"] as? String) ?? ""
+      switch v {
+      case "SUCCESS": f.checksPassed += 1
+      case "FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE": f.checksFailed += 1
+      case "SKIPPED", "NEUTRAL", "STALE": break
+      default: f.checksRunning += 1
+      }
+    }
+    more = f
+  }
 }
 
 enum GroupKind: String, Codable { case stack, group, other }
@@ -228,6 +337,8 @@ struct Round: Equatable, Codable {
   var status: Status
   var note: String
 }
+
+nonisolated(unsafe) let isoDate = ISO8601DateFormatter()
 
 /// "now", "12m", "3h", "2d".
 func ago(_ d: Date) -> String {
@@ -335,7 +446,7 @@ final class Nav: ObservableObject {
     didSet { UserDefaults.standard.set(folded, forKey: "folded") }
   }
   /// Your own pull requests, or the ones that wait for your review.
-  @Published var side: Side = CommandLine.arguments.contains("--tasks") ? .tasks : CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
+  @Published var side: Side = CommandLine.arguments.contains("--tasks") ? .tasks : CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--team") ? .team : CommandLine.arguments.contains("--mine") ? .mine : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
     didSet { UserDefaults.standard.set(side.rawValue, forKey: "side") }
   }
 }
@@ -352,6 +463,12 @@ final class PRStore: ObservableObject {
   // The pull requests of other people that wait for you. See Review.swift.
   @Published var asks: [PR] = []
   var askList: [PR] = []
+  // Every open pull request of the team that is not yours and not waiting on you. Read only once the Team side was opened.
+  @Published var team: [PR] = []
+  var teamList: [PR] = []
+  var teamWanted = CommandLine.arguments.contains("--team") || UserDefaults.standard.bool(forKey: "teamOpened")
+  var teamBusy = false
+  var teamUpdated: Date?
   /// The names the AI gave, one set per repository and side: "owner/name" for your own, "r:owner/name" for the ones you review.
   var namings: [String: Naming] = [:]
   var namingBusy: Set<String> = []
@@ -383,8 +500,9 @@ final class PRStore: ObservableObject {
   private var chosenColors: Set<String> = demo ? [] : Set(UserDefaults.standard.stringArray(forKey: "chosenColors") ?? [])
 
   /// Gives every stack and group its color. A new one gets the color the others use least, and keeps it.
-  func colorGroups(_ list: inout [PR], review: Bool = false) {
-    let pre = review ? "r:" : ""  // the two sides keep their colors apart
+  func colorGroups(_ list: inout [PR], review: Bool = false, team: Bool = false) {
+    let pre = team ? "t:" : review ? "r:" : ""  // the sides keep their colors apart
+    func side(_ k: String) -> String { k.hasPrefix("r:") ? "r:" : k.hasPrefix("t:") ? "t:" : "" }
     var first: [Int: Int] = [:]
     for (i, p) in list.enumerated() where first[p.group] == nil { first[p.group] = i }
     for i in list.indices {
@@ -393,8 +511,8 @@ final class PRStore: ObservableObject {
     }
     let keys = Set(list.map(\.groupKey))
     if !list.isEmpty {
-      groupColors = groupColors.filter { $0.key.hasPrefix("r:") != review || keys.contains($0.key) }
-      chosenColors = chosenColors.filter { $0.hasPrefix("r:") != review || keys.contains($0) }
+      groupColors = groupColors.filter { side($0.key) != pre || keys.contains($0.key) }
+      chosenColors = chosenColors.filter { side($0) != pre || keys.contains($0) }
     }
     for i in first.values.sorted() where groupColors[list[i].groupKey] == nil {
       if list[i].kind == .other { groupColors[pre + "other"] = Palette.graphite; continue }
@@ -412,6 +530,7 @@ final class PRStore: ObservableObject {
   func setColor(_ key: String, _ index: Int?) {
     if let index { groupColors[key] = index; chosenColors.insert(key) } else { groupColors[key] = nil; chosenColors.remove(key) }
     if key.hasPrefix("r:") { var list = asks; colorGroups(&list, review: true); asks = list; return }
+    if key.hasPrefix("t:") { var list = team; colorGroups(&list, team: true); team = list; return }
     var list = prs
     colorGroups(&list)
     prs = list
@@ -538,7 +657,7 @@ final class PRStore: ObservableObject {
   func settingsChanged() {
     closed = []; closedTotal = 0; closedCursor = nil; details = [:]; parsed = [:]; opened = nil
     nav.focus = nil; nav.objectWillChange.send()
-    lastList = []; prs = []; askList = []; asks = []; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
+    lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
     Task { await refresh() }
   }
 
@@ -602,15 +721,17 @@ final class PRStore: ObservableObject {
     if loading { return }
     if closedOpen { Task { await loadClosed() } }
     if !demo, askUpdated.map({ Date().timeIntervalSince($0) > 45 }) ?? true { Task { await refreshAsks() } }
+    if !demo, teamWanted, teamUpdated.map({ Date().timeIntervalSince($0) > 45 }) ?? true { Task { await refreshTeam() } }
     if demo { loadDemo(); return }
     guard Settings.isSetUp else { prs = []; lastList = []; error = "Choose a repository in Settings"; return }
     loading = true
     defer { loading = false }
     // What the app shows of one pull request: no review text, no comment text.
     let fields = """
-    number state title url updatedAt headRefName baseRefName headRefOid baseRefOid reviewDecision isDraft mergeable mergeStateStatus body additions deletions changedFiles repository{nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed}
+    number state title url updatedAt headRefName baseRefName headRefOid baseRefOid reviewDecision isDraft mergeable mergeStateStatus body additions deletions repository{nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed}
+    \(factFields)
     commits(last:80){nodes{commit{committedDate authoredDate parents{totalCount}}}}
-    last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:60){nodes{__typename ... on CheckRun{name conclusion status} ... on StatusContext{context state}}}}}}}
+    last:commits(last:1){nodes{commit{statusCheckRollup{\(checkFields)}}}}
     reviews(last:50){nodes{author{login} state submittedAt}}
     comments(last:80){nodes{author{login} createdAt}}
     timelineItems(last:60,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{... on HeadRefForcePushedEvent{createdAt}}}
@@ -674,6 +795,9 @@ final class PRStore: ObservableObject {
                   reviewDecision: decision, failedChecks: failedNames.joined(separator: ", "), isDraft: o["isDraft"] as? Bool ?? false,
                   status: .unreviewed, note: "")
       pr.repo = repo
+      pr.take(facts: o)
+      pr.plus = o["additions"] as? Int ?? 0
+      pr.minus = o["deletions"] as? Int ?? 0
       pr.conflicting = (o["mergeable"] as? String) == "CONFLICTING"
       pr.mergeState = o["mergeStateStatus"] as? String ?? ""
       pr.runningChecks = nodes(rollup, "contexts").compactMap { c -> String? in
@@ -854,22 +978,22 @@ final class PRStore: ObservableObject {
   }
 
   /// Stacks first (biggest first), each in base-to-tip order, then the PRs that stand alone.
-  func layout(_ list: [PR], review: Bool = false) -> [PR] {
+  func layout(_ list: [PR], review: Bool = false, team: Bool = false) -> [PR] {
     var out: [PR] = []
     var g = 0
     for repo in Repos.all {
-      let (part, next) = layoutOne(list.filter { $0.repo == repo }, repo: repo, review: review, base: g)
+      let (part, next) = layoutOne(list.filter { $0.repo == repo }, repo: repo, review: review, team: team, base: g)
       out += part; g = next
     }
-    colorGroups(&out, review: review)
+    colorGroups(&out, review: review, team: team)
     return out
   }
 
   /// One repository's pull requests, laid out. Branch names say what is stacked on what, and they mean something
   /// only inside their own repository.
-  func layoutOne(_ list: [PR], repo: String, review: Bool, base: Int) -> ([PR], Int) {
+  func layoutOne(_ list: [PR], repo: String, review: Bool, team: Bool = false, base: Int) -> ([PR], Int) {
     if list.isEmpty { return ([], base) }
-    let naming = namings[(review ? "r:" : "") + repo] ?? Naming()
+    let naming = namings[(team ? "t:" : review ? "r:" : "") + repo] ?? Naming()
     let byHead = Dictionary(list.map { ($0.head, $0) }, uniquingKeysWith: { a, _ in a })
     var kids: [String: [PR]] = [:]
     for p in list where byHead[p.base] != nil { kids[p.base, default: []].append(p) }
@@ -942,7 +1066,7 @@ final class PRStore: ObservableObject {
 
   /// GitHub's stack numbers, asked for only when the set of open PRs changes.
   func loadStacks(_ list: [PR]) {
-    let sig = (lastList + askList).map { String($0.id) }.sorted().joined(separator: ",")
+    let sig = (lastList + askList + teamList).map { String($0.id) }.sorted().joined(separator: ",")
     if sig == stacksSig { return }
     stacksSig = sig
     Task {
@@ -958,6 +1082,7 @@ final class PRStore: ObservableObject {
       stackOf = map
       prs = layout(lastList)
       if !askList.isEmpty { asks = layout(askList, review: true) }
+      if !teamList.isEmpty { team = layout(teamList, team: true) }
     }
   }
 
@@ -972,18 +1097,18 @@ final class PRStore: ObservableObject {
   }
 
   /// Asks the AI for the names and the one-line descriptions once per set of open PRs, and keeps the answer on disk.
-  func nameGroups(_ list: [PR], review: Bool = false) {
-    for repo in Repos.all { nameOne(repo, list.filter { $0.repo == repo }, review: review) }
+  func nameGroups(_ list: [PR], review: Bool = false, team: Bool = false) {
+    for repo in Repos.all { nameOne(repo, list.filter { $0.repo == repo }, review: review, team: team) }
   }
 
   /// One repository at a time, so a group never mixes two of them. The AI sees the real numbers.
-  private func nameOne(_ repo: String, _ list: [PR], review: Bool) {
-    let key = (review ? "r:" : "") + repo
+  private func nameOne(_ repo: String, _ list: [PR], review: Bool, team: Bool) {
+    let key = (team ? "t:" : review ? "r:" : "") + repo
     let naming = namings[key] ?? Naming()
     let sig = "lines 2|" + list.sorted { $0.id < $1.id }.map { "\($0.number)>\($0.base)>\($0.title)" }.joined(separator: ",")
     if sig == naming.sig || namingBusy.contains(key) || list.isEmpty { return }
     namingBusy.insert(key)
-    let laid = layoutOne(list, repo: repo, review: review, base: 0).0
+    let laid = layoutOne(list, repo: repo, review: review, team: team, base: 0).0
     var stacks: [Int: [PR]] = [:]
     for p in laid where p.kind == .stack { stacks[p.group, default: []].append(p) }
     let stackText = stacks.values.sorted { $0[0].id < $1[0].id }.map { ps in
@@ -1028,7 +1153,7 @@ final class PRStore: ObservableObject {
       v.sig = sig
       namings[key] = v
       saveNamings()
-      if review { asks = layout(askList, review: true) } else { prs = layout(lastList) }
+      if team { self.team = layout(teamList, team: true) } else if review { asks = layout(askList, review: true) } else { prs = layout(lastList) }
     }
   }
 

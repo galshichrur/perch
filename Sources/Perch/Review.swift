@@ -12,6 +12,7 @@ enum Ask: String, Codable {
   case back      // reviewed, and the author changed it or asked again
   case waiting   // reviewed, the author has not moved
   case approved  // you said yes
+  case team      // a teammate's, nobody asked you: on the Team side only
 
   var label: String {
     switch self {
@@ -19,6 +20,7 @@ enum Ask: String, Codable {
     case .back: return "Back to you"
     case .waiting: return "Waiting on author"
     case .approved: return "Approved by you"
+    case .team: return "Open"
     }
   }
   var color: Color {
@@ -27,6 +29,7 @@ enum Ask: String, Codable {
     case .back: return Color(red: 0.97, green: 0.56, blue: 0.18)
     case .waiting: return Color.gray.opacity(0.7)
     case .approved: return Status.approved.color
+    case .team: return Color.gray.opacity(0.7)
     }
   }
   var icon: String {
@@ -35,17 +38,18 @@ enum Ask: String, Codable {
     case .back: return "arrow.uturn.backward"
     case .waiting: return "hourglass"
     case .approved: return "checkmark"
+    case .team: return "person.fill"
     }
   }
   /// True when the next move is yours.
   var yours: Bool { self == .new || self == .back }
 }
 
-enum Side: String { case finish, mine, review, agents, tasks }
+enum Side: String { case finish, mine, review, team, agents, tasks }
 
 extension PR {
   /// The color of the dot at the start of the row.
-  var dot: Color { ask?.color ?? status.color }
+  var dot: Color { ask == .team ? status.color : ask?.color ?? status.color }
 }
 
 extension PRStore {
@@ -53,7 +57,9 @@ extension PRStore {
   private struct SavedAsks: Codable { var repo: String; var prs: [PR] }
 
   /// A pull request by its number, yours or one you review.
-  func find(_ id: Int) -> PR? { prs.first { $0.id == id } ?? asks.first { $0.id == id } }
+  func find(_ id: Int) -> PR? { prs.first { $0.id == id } ?? asks.first { $0.id == id } ?? team.first { $0.id == id } }
+  /// The list a pull request sits in: yours, the ones you review, or the team's.
+  func list(of pr: PR) -> [PR] { pr.ask == .team ? team : pr.ask != nil ? asks : prs }
 
   /// The list as it was when the app last ran, so this side is there with the first frame too.
   func restoreAsks() {
@@ -77,7 +83,8 @@ extension PRStore {
     b:search(query:$b,type:ISSUE,first:60){nodes{...F}}}
     fragment F on PullRequest{repository{nameWithOwner} number state title url updatedAt createdAt headRefName baseRefName headRefOid isDraft body additions deletions
     author{login avatarUrl(size:64)}
-    last:commits(last:1){nodes{commit{authoredDate statusCheckRollup{state}}}}
+    last:commits(last:1){nodes{commit{authoredDate statusCheckRollup{state \(checkFields)}}}}
+    \(factFields)
     reviews(last:60){nodes{author{login} state submittedAt}}
     timelineItems(last:30,itemTypes:[REVIEW_REQUESTED_EVENT]){nodes{... on ReviewRequestedEvent{createdAt requestedReviewer{... on User{login}}}}}}
     """
@@ -113,6 +120,7 @@ extension PRStore {
       pr.avatar = (o["author"] as? [String: Any])?["avatarUrl"] as? String ?? ""
       pr.plus = o["additions"] as? Int ?? 0
       pr.minus = o["deletions"] as? Int ?? 0
+      pr.take(facts: o)
       let found = pictures(body)
       pr.images = found.map(\.1)
       pr.videos = films(body)
@@ -249,9 +257,117 @@ extension PRStore {
             rounds: m.3 == .new ? [] : [(Double(i + 4), .blocked), (Double(i) * 0.5 + 0.2, m.3 == .approved ? .approved : .waiting)])
       }
     }
+    for i in list.indices { Self.dressFacts(&list[i]) }
     colorGroups(&list, review: true)
     asks = list
     askUpdated = now
+    loadDemoTeam()
+  }
+
+  /// The Team side was opened: from now on its list is read with the others, and remembered.
+  func openTeam() {
+    if !teamWanted { teamWanted = true; UserDefaults.standard.set(true, forKey: "teamOpened") }
+    if !demo, teamUpdated.map({ Date().timeIntervalSince($0) > 45 }) ?? true { Task { await refreshTeam() } }
+  }
+
+  /// Every open pull request of the picked repositories by someone else, that does not already wait for you.
+  /// One light query for all of them, on the normal refresh, once the Team side was opened.
+  func refreshTeam() async {
+    if demo || teamBusy || !Settings.isSetUp { return }
+    let repos = Repos.all.filter { $0.split(separator: "/").count == 2 }
+    guard !repos.isEmpty else { return }
+    teamBusy = true
+    defer { teamBusy = false }
+    let fields = "number state title url updatedAt headRefName baseRefName headRefOid isDraft additions deletions reviewDecision repository{nameWithOwner} "
+      + "last:commits(last:1){nodes{commit{statusCheckRollup{\(checkFields)}}}} \(factFields)"
+    let parts = repos.enumerated().map { i, r -> String in
+      let n = r.split(separator: "/")
+      return "r\(i):repository(owner:\"\(n[0])\",name:\"\(n[1])\"){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...T}}}"
+    }
+    guard let data = await GitHub.graphql("query{viewer{login} \(parts.joined(separator: " "))} fragment T on PullRequest{\(fields)}", [:]) else { return }
+    let me = ((data["viewer"] as? [String: Any])?["login"] as? String ?? viewer).lowercased()
+    let taken = Set(askList.map(\.id)).union(lastList.map(\.id))
+    var list: [PR] = []
+    for (k, v) in data where k.hasPrefix("r") {
+      let found = ((v as? [String: Any])?["pullRequests"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []
+      for o in found {
+        guard let num = o["number"] as? Int, let repo = Repos.named((o["repository"] as? [String: Any])?["nameWithOwner"] as? String),
+              (o["state"] as? String ?? "OPEN") == "OPEN" else { continue }
+        let n = Repos.id(repo, num)
+        let login = ((o["author"] as? [String: Any])?["login"] as? String ?? "").lowercased()
+        guard !taken.contains(n), login != me, !login.isEmpty else { continue }
+        let decision = o["reviewDecision"] as? String ?? ""
+        var pr = PR(id: n, title: clean(o["title"] as? String ?? ""), url: o["url"] as? String ?? "",
+                    head: o["headRefName"] as? String ?? "", base: o["baseRefName"] as? String ?? "",
+                    updatedAt: o["updatedAt"] as? String ?? "", headOid: o["headRefOid"] as? String ?? "",
+                    reviewDecision: decision, failedChecks: "", isDraft: o["isDraft"] as? Bool ?? false, status: .unreviewed, note: "")
+        pr.repo = repo
+        pr.ask = .team
+        pr.plus = o["additions"] as? Int ?? 0
+        pr.minus = o["deletions"] as? Int ?? 0
+        pr.take(facts: o)
+        if pr.checksFailed > 0 { pr.failedChecks = "Checks failed" }
+        pr.status = decision == "APPROVED" ? .approved : decision == "CHANGES_REQUESTED" ? .blocked : (pr.reviewers.contains { $0.state != "REQUESTED" } ? .waiting : .unreviewed)
+        list.append(pr)
+      }
+    }
+    teamList = list
+    teamUpdated = Date()
+    let laid = layout(list, team: true)
+    if laid != team { team = laid }
+    nameGroups(list, team: true)
+    loadStacks(list)
+  }
+
+  /// The Team side with made-up work: six pull requests from three people, one of them a stack.
+  func loadDemoTeam() {
+    var list: [PR] = []
+    func add(_ id: Int, _ title: String, _ line: String, by: String, _ status: Status, size: (Int, Int), group: Int, kind: GroupKind, name: String,
+             order: Int = 0, of count: Int = 0, stack: Int? = nil, failed: Bool = false, draft: Bool = false) {
+      var p = PR(id: id, title: title, url: "https://github.com/acme/atlas/pull/\(id)", head: "t\(id)", base: kind == .stack && order > 1 ? "t\(id - 1)" : "main",
+                 updatedAt: "", headOid: "", reviewDecision: "", failedChecks: failed ? "Checks failed" : "", isDraft: draft, status: status, note: "")
+      p.repo = "acme/atlas"; p.short = line; p.author = by; p.ask = .team; p.plus = size.0; p.minus = size.1
+      p.group = group; p.kind = kind; p.groupName = name; p.order = order; p.stackNumber = stack
+      p.hasParent = kind == .stack && order > 1; p.hasChild = kind == .stack && order < count
+      Self.dressFacts(&p)
+      list.append(p)
+    }
+    add(471, "Search across every board", "One box finds cards in all your boards", by: "noa", .approved, size: (418, 96), group: 1, kind: .stack, name: "Global search", order: 1, of: 2, stack: 470)
+    add(472, "Filter search by label", "Narrows results with the label chips", by: "noa", .waiting, size: (164, 22), group: 1, kind: .stack, name: "Global search", order: 2, of: 2, stack: 470)
+    add(466, "Invite people with a link", "Sends a link that expires after a week", by: "omar", .blocked, size: (233, 71), group: 2, kind: .group, name: "Sharing")
+    add(468, "Share a board as read only", "Lets guests look without editing", by: "omar", .unreviewed, size: (97, 14), group: 2, kind: .group, name: "Sharing", failed: true)
+    add(474, "Fix a jump when cards reorder", "Keeps the scroll still on drop", by: "jonas", .approved, size: (31, 12), group: 3, kind: .other, name: "On their own")
+    add(475, "Weekly digest email", "Sends a Monday summary of open cards", by: "jonas", .unreviewed, size: (288, 40), group: 3, kind: .other, name: "On their own", draft: true)
+    colorGroups(&list, team: true)
+    teamList = list
+    team = list
+    teamUpdated = Date()
+  }
+
+  /// Believable counts for a demo row: its age, files, commits, talk, labels, reviewers and checks.
+  static func dressFacts(_ p: inout PR) {
+    let k = p.id % 97
+    if p.plus == 0, p.minus == 0 { p.plus = 24 + (k * 37) % 610; p.minus = (k * 23) % 190 }
+    p.createdAt = Date().addingTimeInterval(-Double(5 + (k * 7) % 150) * 3600)
+    p.files = max(1, (p.plus + p.minus) / 48)
+    p.commitCount = 1 + k % 6
+    let back = p.status == .blocked || p.ask == .back
+    p.unresolved = back ? 1 + k % 3 : (p.status == .waiting ? k % 2 : 0)
+    p.comments = p.unresolved * 2 + k % 4 + p.rounds.count
+    let tags: [PR.Tag] = [.init(name: "feature", color: "1f883d"), .init(name: "bug", color: "d73a4a"), .init(name: "ui", color: "a371f7"),
+                          .init(name: "api", color: "0969da"), .init(name: "needs tests", color: "e3b341"), .init(name: "docs", color: "0075ca")]
+    p.labels = k % 3 == 2 ? [] : [tags[k % tags.count]] + (k % 4 == 0 ? [tags[(k + 2) % tags.count]] : [])
+    let verdict = p.status == .approved ? "APPROVED" : p.status == .blocked ? "CHANGES_REQUESTED" : p.status == .waiting ? "COMMENTED" : "REQUESTED"
+    switch p.ask {
+    case nil: p.reviewers = [.init(login: "sam", avatar: "", state: verdict)] + (k % 2 == 0 ? [.init(login: "review-agent", avatar: "", state: "COMMENTED")] : [])
+    case .team?: p.reviewers = [.init(login: "sam", avatar: "", state: verdict), .init(login: "you", avatar: "", state: "REQUESTED")]
+    case let a?: p.reviewers = [.init(login: "you", avatar: "", state: a == .approved ? "APPROVED" : a == .back || a == .waiting ? "CHANGES_REQUESTED" : "REQUESTED"),
+                                .init(login: "sam", avatar: "", state: "APPROVED")]
+    }
+    let total = 4 + k % 3
+    p.checksFailed = p.ciFailed ? 1 : 0
+    p.checksRunning = p.status == .checking || (p.pendingSince != nil && k % 3 == 0) ? 1 : 0
+    p.checksPassed = total - p.checksFailed - p.checksRunning
   }
 }
 

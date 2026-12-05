@@ -391,7 +391,7 @@ extension PRStore {
     for p in prs { warm(p.id, stamp: p.stamp) }
     // The ones that wait for you first, and not a whole busy repository at once.
     for p in asks.filter({ $0.ask?.yours == true }).prefix(15) { warm(p.id, stamp: p.stamp) }
-    let keep = Set(prs.map(\.id)).union(asks.map(\.id)).union(closed.map(\.id)).union(opened.map { [$0.id] } ?? [])
+    let keep = Set(prs.map(\.id)).union(asks.map(\.id)).union(team.map(\.id)).union(closed.map(\.id)).union(opened.map { [$0.id] } ?? [])
     for id in details.keys where !keep.contains(id) { details[id] = nil; parsed[id] = nil }
   }
 

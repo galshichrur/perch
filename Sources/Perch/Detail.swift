@@ -807,7 +807,7 @@ struct DetailHead: View {
     if d?.state == "CLOSED" { return ("Closed", .gray, "xmark") }
     guard let pr else { return ("Open", .gray, "circle") }
     if pr.isDraft { return ("Draft", .gray, "pencil") }
-    if let a = pr.ask { return (a.label, a.color, a.icon) }
+    if let a = pr.ask, a != .team { return (a.label, a.color, a.icon) }
     let label = [Status.approved: "Approved", .waiting: "Needs only the yes", .blocked: "Not ready", .unreviewed: "No review yet", .checking: "Checking"][pr.status] ?? ""
     return (label, pr.status.color, pr.status.icon)
   }
@@ -832,6 +832,7 @@ struct DetailHead: View {
     VStack(alignment: .leading, spacing: z(14)) {
       Text(title).font(.system(size: Zoom.s * 26, weight: .bold, design: .rounded)).lineSpacing(1)
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+      if d != nil || pr != nil { HeadMeta(pr: pr, d: d).padding(.top, z(-6)) }
       // One line: where it stands. The color is the state's own.
       HStack(spacing: z(8)) {
         Circle().fill(pr?.conflicting == true || pr?.ciFailed == true ? Status.blocked.color : state.color).frame(width: z(9), height: z(9))
@@ -844,12 +845,41 @@ struct DetailHead: View {
         }
         .padding(.top, z(2))
         if pr.kind == .stack { StackStrip(store: store, pr: pr) }
-        if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof).padding(.top, z(4)) }
+        // What there is to know before a merge, on the left; who reviews it and its labels beside it.
+        ViewThatFits(in: .horizontal) {
+          HStack(alignment: .top, spacing: z(32)) { board(pr); SideFacts(pr: pr, d: d).frame(width: z(230), alignment: .leading) }
+          VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
+        }
+        .padding(.top, z(4))
       }
       more
     }
     .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(10))
     .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func board(_ pr: PR) -> some View {
+    VStack(alignment: .leading, spacing: z(10)) {
+      if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
+      MergeBoard(pr: pr, d: d).frame(maxWidth: z(520))
+      if let since = sinceWords {
+        Label(since, systemImage: "clock.arrow.circlepath").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
+          .padding(.leading, z(4))
+      }
+    }
+  }
+
+  /// What came after your last review: new commits and new words from others. Only when Perch knows when that was.
+  private var sinceWords: String? {
+    guard let d, let at = d.myLastAt else { return nil }
+    let me = store.viewer.lowercased()
+    let commits = d.commits.filter { $0.at > at }.count
+    let words = d.events.filter { $0.at > at && $0.author.lowercased() != me && !$0.body.isEmpty }.count
+      + d.events.flatMap(\.threads).flatMap(\.notes).filter { $0.at > at && $0.author.lowercased() != me }.count
+    var parts: [String] = []
+    if commits > 0 { parts.append(commits == 1 ? "1 new commit" : "\(commits) new commits") }
+    if words > 0 { parts.append(words == 1 ? "1 comment" : "\(words) comments") }
+    return parts.isEmpty ? nil : "Since your review: " + parts.joined(separator: ", ")
   }
 
   /// The one next step, big. Everything else there is to do with a pull request is in the bar above and the tabs below.
@@ -894,18 +924,12 @@ struct DetailHead: View {
         .buttonStyle(.plain)
         if open.v {
           VStack(alignment: .leading, spacing: z(10)) {
-            if let d {
-              HStack(spacing: z(8)) {
-                Text(d.head).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "arrow.right").font(.system(size: Zoom.s * 8, weight: .bold))
-                Text(d.base).lineLimit(1).truncationMode(.middle)
-                Text("+\(d.additions)").foregroundStyle(Status.approved.color)
-                Text("−\(d.deletions)").foregroundStyle(Status.blocked.color)
-              }
-              .font(.system(size: Zoom.s * 11.5, design: .monospaced)).foregroundStyle(.secondary)
+            if let d, d.commitCount > 0 {
+              Text(d.commitCount == 1 ? "1 commit" : "\(d.commitCount) commits").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
             }
             if let line = pr?.short, !line.isEmpty { Text(line).font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            if let r = d?.reviewers, !r.isEmpty { ScrollView(.horizontal, showsIndicators: false) { ReviewersRow(reviewers: r) } }
+            // A closed pull request has no review area above: its reviewers show here.
+            if pr == nil, let r = d?.reviewers, !r.isEmpty { ScrollView(.horizontal, showsIndicators: false) { ReviewersRow(reviewers: r) } }
             if let pr, !pr.rounds.isEmpty || pr.pendingSince != nil {
               ScrollView(.horizontal, showsIndicators: false) { RoundsStrip(pr: pr, store: store, all: true) }.defaultScrollAnchor(.trailing)
             }
@@ -923,7 +947,7 @@ struct StackStrip: View {
   let pr: PR
 
   var body: some View {
-    let mates = (pr.ask != nil ? store.asks : store.prs).filter { $0.group == pr.group }
+    let mates = store.list(of: pr).filter { $0.group == pr.group }
     HStack(spacing: z(6)) {
       Text(pr.groupName).font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.secondary)
       ForEach(mates) { m in
@@ -1284,4 +1308,211 @@ struct SplitRow: View {
       .onHover { Hover.set(h, $0) }
     }
   }
+}
+
+// MARK: - Header facts
+
+/// One line under the title: who opened it and when, the branches, the size and the files.
+struct HeadMeta: View {
+  let pr: PR?
+  let d: PRDetail?
+  @StateObject private var copied = Box(false)
+
+  var body: some View {
+    let author = d?.author ?? pr?.author ?? ""
+    let opened = d?.createdAt ?? pr?.createdAt
+    let plus = d?.additions ?? pr?.plus ?? 0, minus = d?.deletions ?? pr?.minus ?? 0
+    let files = d?.changedFiles ?? pr?.files ?? 0
+    let head = d?.head ?? pr?.head ?? "", base = d?.base ?? pr?.base ?? ""
+    HStack(spacing: z(14)) {
+      if !author.isEmpty {
+        HStack(spacing: z(6)) {
+          Face(login: author, url: pr?.avatar ?? "", size: 18)
+          Text(author).font(.system(size: Zoom.s * 12.5, weight: .semibold))
+          if let opened, opened > .distantPast { Text("opened " + agoWords(opened)).foregroundStyle(.secondary) }
+        }
+      }
+      if !head.isEmpty {
+        Button {
+          NSPasteboard.general.clearContents(); NSPasteboard.general.setString(head, forType: .string)
+          Feel.play(.copied)
+          withAnimation(.snappy(duration: 0.15)) { copied.v = true }
+          DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(.snappy(duration: 0.2)) { copied.v = false } }
+        } label: {
+          HStack(spacing: z(5)) {
+            Text(base).foregroundStyle(.secondary)
+            Image(systemName: "arrow.left").font(.system(size: Zoom.s * 8, weight: .bold)).foregroundStyle(.tertiary)
+            Text(head).foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
+            Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: Zoom.s * 9, weight: .semibold))
+              .foregroundStyle(copied.v ? Status.approved.color : Color.secondary)
+            if copied.v { Text("Copied").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(Status.approved.color).transition(.opacity) }
+          }
+          .font(.system(size: Zoom.s * 11.5, design: .monospaced))
+          .padding(.horizontal, z(8)).frame(height: z(22))
+          .background(Capsule().fill(Color.primary.opacity(0.06)))
+          .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).help("Copy the branch name")
+      }
+      if plus + minus > 0 {
+        HStack(spacing: z(6)) {
+          Text("+\(plus)").foregroundStyle(Status.approved.color)
+          Text("−\(minus)").foregroundStyle(Status.blocked.color)
+          DiffBlocks(plus: plus, minus: minus)
+        }
+        .font(.system(size: Zoom.s * 12, weight: .semibold, design: .rounded).monospacedDigit())
+        .help("\(plus) lines added, \(minus) removed")
+      }
+      if files > 0 { Text(files == 1 ? "1 file" : "\(files) files").foregroundStyle(.secondary) }
+    }
+    .font(.system(size: Zoom.s * 12)).lineLimit(1)
+  }
+}
+
+/// GitHub's five small squares: how much of the change is added, how much removed. A small change leaves some grey.
+struct DiffBlocks: View {
+  let plus: Int
+  let minus: Int
+
+  var body: some View {
+    let total = plus + minus
+    let filled = min(5, total)
+    let green = total == 0 ? 0 : min(filled, Int((Double(plus) / Double(total) * Double(filled)).rounded()))
+    HStack(spacing: z(1.5)) {
+      ForEach(0..<5, id: \.self) { i in
+        RoundedRectangle(cornerRadius: z(1.5), style: .continuous)
+          .fill(i < green ? Status.approved.color : i < filled ? Status.blocked.color : Color.primary.opacity(0.15))
+          .frame(width: z(7), height: z(7))
+      }
+    }
+  }
+}
+
+/// Where the merge stands, in three equal cells: the checks, the open comments, the approvals.
+struct MergeBoard: View {
+  let pr: PR
+  let d: PRDetail?
+
+  var body: some View {
+    HStack(spacing: 0) {
+      checks
+      Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1).padding(.vertical, z(10))
+      comments
+      Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1).padding(.vertical, z(10))
+      approvals
+    }
+    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
+  }
+
+  private var checks: some View {
+    let passed = d.map { $0.checks.filter { $0.rank == 2 }.count } ?? pr.checksPassed
+    let failed = d.map { $0.checks.filter { $0.rank == 0 }.count } ?? pr.checksFailed
+    let running = d.map { $0.checks.filter { $0.rank == 1 }.count } ?? pr.checksRunning
+    let total = passed + failed + running
+    let text = total == 0 ? "No checks" : failed > 0 ? "\(failed) failed" : running > 0 ? "\(passed) of \(total) passed" : "All \(total) passed"
+    return cell("Checks", text, failed > 0 ? Status.blocked.color : nil, [(Status.approved.color, passed), (Status.blocked.color, failed), (Color.primary.opacity(0.2), running)])
+  }
+
+  private var comments: some View {
+    let threads = d?.events.flatMap(\.threads) ?? []
+    let open = d == nil ? pr.unresolved : threads.filter { !$0.resolved }.count
+    let done = d == nil ? 0 : threads.count - open
+    let said = d.map { $0.events.filter { !$0.body.isEmpty }.count + threads.reduce(0) { $0 + $1.notes.count } } ?? pr.comments
+    let text = open > 0 ? "\(open) unresolved" : done > 0 ? "All resolved" : said == 0 ? "None yet" : said == 1 ? "1 comment" : "\(said) comments"
+    return cell("Comments", text, open > 0 ? Ask.back.color : nil, [(Status.approved.color, done), (Ask.back.color, open)])
+  }
+
+  private var approvals: some View {
+    let people = (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers
+    let yes = people.filter { $0.state == "APPROVED" }.count
+    let no = people.filter { $0.state == "CHANGES_REQUESTED" }.count
+    let text = people.isEmpty ? "No reviewers" : no > 0 && yes == 0 ? (no == 1 ? "1 asked for changes" : "\(no) asked for changes") : "\(yes) of \(people.count) approved"
+    return cell("Approvals", text, no > 0 && yes == 0 ? Status.blocked.color : nil, [(Status.approved.color, yes), (Status.blocked.color, no), (Color.primary.opacity(0.2), people.count - yes - no)])
+  }
+
+  private func cell(_ label: String, _ text: String, _ tint: Color?, _ parts: [(Color, Int)]) -> some View {
+    VStack(alignment: .leading, spacing: z(5)) {
+      Text(label).font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
+      Text(text).font(.system(size: Zoom.s * 13, weight: .semibold).monospacedDigit()).foregroundStyle(tint ?? Color.primary).lineLimit(1).minimumScaleFactor(0.85)
+      Segments(parts: parts).padding(.top, z(2))
+    }
+    .padding(.horizontal, z(14)).padding(.vertical, z(11))
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+/// A thin bar cut in one piece per thing counted, each in its color. Many things share the pieces fairly.
+struct Segments: View {
+  let parts: [(Color, Int)]
+
+  var body: some View {
+    let total = parts.reduce(0) { $0 + $1.1 }
+    let n = min(total, 14)
+    // Each color gets its share of the pieces, and at least one when it has anything.
+    var colors: [Color] = []
+    if n > 0 {
+      for (c, k) in parts where k > 0 { colors += Array(repeating: c, count: max(1, Int((Double(k) / Double(total) * Double(n)).rounded()))) }
+    }
+    return HStack(spacing: z(2)) {
+      if colors.isEmpty { Capsule().fill(Color.primary.opacity(0.1)) }
+      ForEach(Array(colors.enumerated()), id: \.offset) { _, c in Capsule().fill(c) }
+    }
+    .frame(height: z(4))
+  }
+}
+
+/// Beside the merge board: who reviews it and what each said, then its labels.
+struct SideFacts: View {
+  let pr: PR
+  let d: PRDetail?
+
+  var body: some View {
+    let people = (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers
+    VStack(alignment: .leading, spacing: z(14)) {
+      if !people.isEmpty {
+        VStack(alignment: .leading, spacing: z(7)) {
+          Text("Reviewers").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
+          ForEach(people) { r in
+            HStack(spacing: z(7)) {
+              Face(login: r.login, url: r.avatar, size: 18)
+              Text(r.login).font(.system(size: Zoom.s * 12.5, weight: .medium)).lineLimit(1)
+              Spacer(minLength: z(6))
+              mark(r.state)
+            }
+            .help(r.login + ": " + (["APPROVED": "approved", "CHANGES_REQUESTED": "asked for changes", "REQUESTED": "asked to review, not yet", "COMMENTED": "commented", "DISMISSED": "dismissed"][r.state] ?? r.state.lowercased()))
+          }
+        }
+      }
+      if !pr.labels.isEmpty {
+        VStack(alignment: .leading, spacing: z(7)) {
+          Text("Labels").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
+          HStack(spacing: z(5)) {
+            ForEach(pr.labels, id: \.self) { l in
+              let c = tagColor(l.color)
+              Text(l.name).font(.system(size: Zoom.s * 11, weight: .semibold)).lineLimit(1)
+                .foregroundStyle(c).padding(.horizontal, z(8)).frame(height: z(20))
+                .background(Capsule().fill(c.opacity(0.16)))
+                .overlay(Capsule().strokeBorder(c.opacity(0.3), lineWidth: 1))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func mark(_ state: String) -> some View {
+    switch state {
+    case "APPROVED": Image(systemName: "checkmark").font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(Status.approved.color)
+    case "CHANGES_REQUESTED": Image(systemName: "arrow.uturn.backward").font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(Status.blocked.color)
+    case "REQUESTED": Circle().fill(Status.waiting.color).frame(width: z(7), height: z(7))
+    default: Image(systemName: "bubble.left").font(.system(size: Zoom.s * 10, weight: .semibold)).foregroundStyle(.secondary)
+    }
+  }
+}
+
+/// A label's GitHub color, from its six hex digits, lifted a little so a dark one still reads on the dark sheet.
+func tagColor(_ hex: String) -> Color {
+  let v = UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0x888888
+  let c = NSColor(red: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
+  return Color(nsColor: c.blended(withFraction: 0.25, of: .white) ?? c)
 }

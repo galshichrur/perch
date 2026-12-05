@@ -908,19 +908,22 @@ struct PeopleStrip: View {
   @ObservedObject var nav: Nav
   let asks: [PR]
   var small = false
+  var team = false  // the team's list: each chip counts all of that person's pull requests
+
+  private func count(_ prs: [PR]) -> Int { team ? prs.count : prs.filter { $0.ask?.yours == true }.count }
 
   var body: some View {
     let authors = Dictionary(grouping: asks, by: \.author).map { (login: $0.key, prs: $0.value) }
       .sorted { a, b in
-        let x = a.prs.filter { $0.ask?.yours == true }.count, y = b.prs.filter { $0.ask?.yours == true }.count
+        let x = count(a.prs), y = count(b.prs)
         return x != y ? x > y : a.login < b.login
       }
     if authors.count > 1 {
       ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: z(4)) {
-          chip(nil, "Everyone", asks.filter { $0.ask?.yours == true }.count, avatar: "")
+          chip(nil, "Everyone", count(asks), avatar: "")
           ForEach(authors, id: \.login) { a in
-            chip(a.login, a.login, a.prs.filter { $0.ask?.yours == true }.count, avatar: a.prs.first?.avatar ?? "")
+            chip(a.login, a.login, count(a.prs), avatar: a.prs.first?.avatar ?? "")
           }
         }
         .padding(.horizontal, z(small ? 8 : 4))
@@ -934,7 +937,7 @@ struct PeopleStrip: View {
       HStack(spacing: z(5)) {
         if let login { Face(login: login, url: avatar, size: small ? 14 : 16) }
         Text(title).font(.system(size: Zoom.s * (small ? 11 : 12), weight: .medium)).foregroundStyle(on ? Color.primary : Color.secondary)
-        if count > 0 { Text("\(count)").font(.system(size: Zoom.s * (small ? 10 : 11), weight: .semibold).monospacedDigit()).foregroundStyle(Ask.new.color) }
+        if count > 0 { Text("\(count)").font(.system(size: Zoom.s * (small ? 10 : 11), weight: .semibold).monospacedDigit()).foregroundStyle(team ? Color.secondary : Ask.new.color) }
       }
       .padding(.leading, z(login == nil ? 10 : 4)).padding(.trailing, z(10)).frame(height: z(small ? 22 : 26))
       .background(Capsule().fill(Color.primary.opacity(on ? 0.13 : 0.05)))
