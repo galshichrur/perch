@@ -722,9 +722,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       window.makeKeyAndOrderFront(nil)
       Task { @MainActor in
         try? await Task.sleep(nanoseconds: 800_000_000)
+        if args.count > i + 2, args[i + 2] == "uninstall" {
+          Task { _ = await Asking.confirm(Uninstall.tile, title: "Uninstall Perch?",
+                                          body: "Perch turns off open at login, gives links back to Safari, deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
+                                          action: "Uninstall") }
+        } else {
         Task { _ = await Asking.ask(.links, title: "Open pull request links in Perch?",
                                     body: "Perch keeps GitHub pull request links. Every other link goes straight to Safari. macOS asks you to confirm.",
                                     allow: "Continue", once: false) }
+        }
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         if let w = Asking.panel, let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),

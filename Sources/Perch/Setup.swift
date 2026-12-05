@@ -353,8 +353,8 @@ struct SetupView: View {
           VStack(alignment: .leading, spacing: z(24)) {
             Text(tab.v.name).font(.system(size: Zoom.s * 28, weight: .bold))
             switch tab.v {
-            case .general: sLook; s8; s10; s11; s1
-            case .connections: ConnectionsBody { tab.v = $0 }
+            case .general: sLook; s8; s10; s11; s1; UninstallRow()
+            case .connections: ConnectionsBody(go: { tab.v = $0 }, changed: pickUp)
             case .repos: s2; s3
             case .runs: s4
             case .slack: s5
@@ -526,6 +526,16 @@ struct SetupView: View {
       }
       touring.v = ""
     }
+  }
+
+  /// A change made on the Connections page takes effect at once. The boxes follow, so Save keeps it.
+  private func pickUp() {
+    login.v = LoginItem.isOn
+    relay.v = Settings.relayReviews
+    assistant.v = Assistant.current
+    links.v = Links.wanted
+    token.v = Secret.get("slack-token") ?? ""
+    channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
   }
 
   private func save() {
