@@ -330,12 +330,23 @@ def block(b):
     if k == "p": return f"<p>{b[1]}</p>"
     if k == "h2": return f"<h2 id=\"{re.sub(r'[^a-z0-9]+', '-', plain(b[1]).lower()).strip('-')}\">{b[1]}</h2>"
     if k in ("ul", "ol"): return f"<{k}>" + "".join(f"<li>{i}</li>" for i in b[1]) + f"</{k}>"
-    if k == "img": return f"<figure><img src=\"../img/{b[1]}\" width=\"{b[2]}\" height=\"{b[3]}\" alt=\"{E(b[4])}\" loading=\"lazy\"></figure>"
+    if k == "img": return figure([b[1:5]], b[5] if len(b) > 5 else "")
+    if k == "pair": return figure([b[1], b[2]], b[3] if len(b) > 3 else "")
+    if k == "stats":
+        return "<div class=\"stats\">" + "".join(f"<div><b>{n}</b><span>{t}</span></div>" for n, t in b[1]) + "</div>" + \
+               (f"<p class=\"src\">{b[2]}</p>" if len(b) > 2 else "")
+    if k == "big": return f"<p class=\"big\">{b[1]}</p>"
     if k == "code": return f"<pre><code>{E(b[1])}</code></pre>"
     if k == "table":
         return "<div class=\"tbl\"><table><thead><tr>" + "".join(f"<th>{h}</th>" for h in b[1]) + "</tr></thead><tbody>" + \
                "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in b[2]) + "</tbody></table></div>"
     raise ValueError(k)
+
+def figure(pics, caption=""):
+    """One picture or a few stacked. A small one (a card, a dialog) keeps its own size instead of filling the frame."""
+    imgs = "".join(f"<img src=\"../img/{f}\" width=\"{w}\" height=\"{h}\" alt=\"{E(a)}\" loading=\"lazy\"" +
+                   (f" class=\"fit\" style=\"max-width:{w // 2}px\"" if w < 800 else "") + ">" for f, w, h, a in pics)
+    return f"<figure>{imgs}" + (f"<figcaption>{caption}</figcaption>" if caption else "") + "</figure>"
 
 def ld(obj): return "<script type=\"application/ld+json\">" + json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "</script>"
 
@@ -513,6 +524,50 @@ SIMPLE = [
 
 POSTS = [
   dict(
+    slug="green-is-not-proof", date="2026-12-05", title="The checks were green. The pull request was still wrong.",
+    desc="Perch 2.0.2 reads every pull request for what a green check hides, gives you five seconds to take a merge back, and closes the loop with the agent that wrote it.",
+    cover=("proof-card.webp", 957, 630, "An approved pull request in Perch whose checks all passed. Its proof card leads with: Skips a test in FlushTests.swift."),
+    blocks=[
+      ("p", "You have seen this pull request a hundred times. An AI agent wrote it. The checks are green. The diff is small. You are one click from Merge."),
+      ("p", "Now look closer. One test now starts with a single new line: <code>XCTSkip</code>. The check is green because the test that would fail no longer runs."),
+      ("big", "Nothing was broken, so nothing told you."),
+      ("h2", "Green is not the same as right"),
+      ("p", "This is not rare. LinearB looked at 8.1 million pull requests this year:"),
+      ("stats", [("84.4%", "of pull requests written by people were merged"), ("32.7%", "of pull requests written by AI were merged"), ("5.3x", "longer an AI pull request waits before anyone opens it")],
+       "Source: <a href=\"https://linearb.io/resources/ai-code-review-bottleneck\">LinearB</a>. Vendor data, and Faros found the same shape."),
+      ("p", "And passing tests do not settle it. <a href=\"https://metr.org/notes/2026-03-10-many-swe-bench-passing-prs-would-not-be-merged-into-main/\">METR</a> took agent patches that pass a public benchmark's tests and showed them to the people who maintain those projects. About half would still not be merged."),
+      ("p", "Writing code got cheap. <b>Checking it is the job now.</b> But the thing you check is a green tick, and a green tick cannot tell you how it got green."),
+      ("h2", "A proof card on every pull request"),
+      ("p", "Perch 2.0.2 puts one quiet card at the top of every pull request. It answers \"is this worth my next minute?\" before you open a single file."),
+      ("ul", ["<b>Checks.</b> How many ran and passed. Which were skipped. Whether the agent changed the CI config itself.",
+              "<b>Tests.</b> A test file deleted, a test skipped, a test removed, assertions taken out, a check that always passes. And \"No test changed\" when a lot of code did.",
+              "<b>Review.</b> Who approved, who asked for changes, who still has to look.",
+              "<b>Size.</b> Lines, files and folders, so a huge change cannot hide behind a short title.",
+              "<b>Evidence.</b> The agent's session log, the chat that wrote it, and any pictures in the description."]),
+      ("p", "No AI writes this card. It is plain rules run on the diff, so it is instant, free and the same every time. Click a line and Perch opens the file or the check it is about."),
+      ("h2", "A Merge button that lets you change your mind"),
+      ("p", "Fast is good. Fast and wrong is a revert at midnight. So Merge got three changes."),
+      ("p", "<b>It counts down.</b> Press Merge and the button says Undo 5, 4, 3. Press it again and nothing happens to your main branch."),
+      ("pair", ("merge-undo.webp", 1441, 231, "A stack in Perch with its button counting down: Undo 4."), ("merge-merged.webp", 1441, 231, "The same stack a few seconds later: Merged."),
+       "Five seconds to take it back. Then it merges, with confetti."),
+      ("p", "<b>It checks what it merges.</b> Before the countdown, Perch reads the pull request again from GitHub, then merges only that exact commit. If the agent pushes in those five seconds, nothing merges."),
+      ("p", "<b>Some doors only open one way.</b> A database migration, secrets, servers, payments, sign-in, a pile of deleted files. A revert may not undo those. They get a lock, and Merge asks first."),
+      ("img", "merge-ask.webp", 680, 430, "Perch asks: Merge #413? It changes the database. A revert may not undo that, so a look at the files first is worth it.", "The lock comes from the change, never from who wrote it."),
+      ("h2", "Send it back, three times at most"),
+      ("p", "When a review asks for changes, Perch already sends it to the chat that wrote the pull request (T3 Code today). Now it counts the rounds. After three, it stops and hands the decision back to you: send once more, or close."),
+      ("p", "Anthropic's Claude Code team <a href=\"https://www.infoq.com/news/2026/11/claude-code-review/\">caps its review loop at three rounds</a> too. An agent that missed it three times needs a person, not a fourth try."),
+      ("img", "send-back-cap.webp", 957, 646, "A pull request in Perch that went back to its chat three times, with two buttons: Send once more, and Close."),
+      ("h2", "Close is a decision too"),
+      ("p", "Most agent pull requests will never merge. Leaving them open is how a queue rots. Now closing takes one click and one reason. Perch writes the reason on the pull request and tells the chat that wrote it, so its next try starts from your no, not from zero."),
+      ("img", "close-card.webp", 760, 704, "Perch asks why before it closes a pull request: Not needed, Wrong approach, Too big, split it, or Done another way, a note, and a switch to tell the chat why."),
+      ("h2", "Also in 2.0.2"),
+      ("ul", ["<b>Connections</b> in Settings: every place Perch reaches, and one click to turn any of them off.",
+              "<b>Uninstall</b> in Settings: Perch turns off what it turned on, deletes its settings and moves itself to the Trash."]),
+      ("h2", "What did not change"),
+      ("p", "Everything you already use. The dots, the review, the stacks, the confetti. Perch is still free and open source, on your Mac, with no server and no account."),
+      ("p", f"Perch updates itself, so you get 2.0.2 within a few hours. New here? <a href=\"../install/\">Install it</a>, open your next agent pull request in it, and <a href=\"{ISSUES}\">tell me what breaks</a>."),
+    ]),
+  dict(
     slug="post-quantum-in-plain-words", date="2026-12-05", title="No, AI did not break encryption this week",
     desc="A short, calm read of this week's post-quantum news: what happened, what it means, and why Perch users have nothing to do.",
     blocks=[
@@ -597,11 +652,17 @@ def nice(d):
 def row(p, up):
     return f"<a class=\"post\" href=\"{up}{p['slug']}/\"><time datetime=\"{p['date']}\">{nice(p['date'])}</time><div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div></a>"
 
+def lead_post(p):
+    f, w, h, a = p["cover"]
+    return f"<a class=\"lead-post\" href=\"{p['slug']}/\"><img src=\"../img/{f}\" width=\"{w}\" height=\"{h}\" alt=\"{E(a)}\">" + \
+           f"<div><time datetime=\"{p['date']}\">{nice(p['date'])}</time><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div></a>"
+
 def blog():
-    rows = "".join(row(p, "") for p in POSTS)
+    top = next((p for p in POSTS if p.get("cover")), None)
+    rows = "".join(row(p, "") for p in POSTS if p is not top)
     body = f"""<article>
   <div class="head"><span class="tok">notes</span><h1>Blog</h1><p class="lead">Short notes on building Perch, and on working with coding agents.</p></div>
-  <div class="posts">{rows}</div>
+  <div class="posts">{lead_post(top) if top else ""}{rows}</div>
 </article>"""
     return shell("blog", "Blog: Perch", "Short notes on building Perch, the Mac menu bar app for GitHub pull requests, and on working with coding agents.", body, None, "Blog")
 
@@ -610,6 +671,7 @@ def post(p):
     others = "".join(row(o, "@BLOG@") for o in POSTS if o is not p)
     body = f"""<article>
   <div class="head"><a class="crumb" href="@BLOG@">Blog</a><h1>{E(p['title'])}</h1><time datetime="{p['date']}">{nice(p['date'])}</time></div>
+  {('<div class="prose cover">' + figure([p['cover']]) + '</div>') if p.get('cover') else ''}
   <div class="prose plain">
 {chr(10).join(block(b) for b in p['blocks'])}
   </div>
@@ -694,6 +756,20 @@ h1{font-size:clamp(2.125rem,4.4vw,3.25rem);line-height:1.06;letter-spacing:-.04e
 .prose ul li::marker{color:var(--green)}
 figure{margin:2rem -5rem 0;background:var(--deep);border-radius:1.5rem;padding:1rem;overflow:hidden}
 figure img{border-radius:.75rem;width:100%}
+figure img+img{margin-top:.75rem}
+figure img.fit{width:auto;margin-inline:auto;border-radius:1rem}
+figure:has(img.fit){padding:clamp(1.5rem,5vw,3rem) 1rem}
+figcaption{color:var(--dim);font-size:.9375rem;line-height:1.5;text-align:center;margin-top:1rem;text-wrap:balance}
+.prose.cover{padding-top:2.5rem}.prose.cover figure{margin-top:0}
+/* numbers set large, the source under them */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:6px;margin:1.75rem 0 0}
+.stats div{background:var(--card);border-radius:1.25rem;padding:1.4rem 1.5rem}
+.stats b{display:block;font-size:clamp(2.25rem,5vw,3rem);line-height:1;letter-spacing:-.045em;font-weight:600}
+.stats div:first-child b{color:var(--green)}
+.stats span{display:block;margin-top:.6rem;color:var(--soft);font-size:.9375rem;line-height:1.4}
+.prose p.src{font-size:.875rem;color:var(--dim);margin-top:.75rem}
+.prose p.src a{color:var(--dim)}
+.prose p.big{color:#fff;font-size:clamp(1.375rem,2.4vw,1.75rem);line-height:1.3;letter-spacing:-.025em;font-weight:600;margin:2.5rem 0 .5rem;text-wrap:balance}
 code{font:500 .875em ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--chip);border-radius:.375rem;padding:.125rem .375rem;color:#fff}
 pre{background:var(--card);border-radius:1rem;padding:1rem 1.25rem;margin-top:1rem;overflow-x:auto}
 pre code{background:none;padding:0;user-select:all}
@@ -737,6 +813,13 @@ a.card:hover{transform:translateY(-2px)}
 .post:hover b{text-decoration-color:#ffffff80}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
 @media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}}
+/* the newest post with a picture leads the list */
+.lead-post{display:block;margin-bottom:2.5rem}
+.lead-post img{width:100%;border-radius:1.25rem;background:var(--deep);transition:transform .3s cubic-bezier(.22,1,.36,1)}
+.lead-post:hover img{transform:scale(1.01)}
+.lead-post time{display:block;margin-top:1.25rem;color:var(--dim);font-size:.9375rem}
+.lead-post b{display:block;margin-top:.4rem;font-size:clamp(1.5rem,3vw,1.875rem);font-weight:600;line-height:1.15;letter-spacing:-.03em;text-wrap:balance}
+.lead-post span{display:block;margin-top:.5rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
 footer{max-width:72.5rem;margin:5rem auto 0;padding:2.5rem 1.25rem 3.5rem;display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:2rem;border-top:1px solid var(--line);color:var(--soft);font-size:.9375rem}
 footer .brand{display:flex;align-items:center;gap:.55rem;font-weight:600;font-size:1.0625rem;letter-spacing:-.02em;color:#fff}
 footer .brand img{border-radius:.4rem}
