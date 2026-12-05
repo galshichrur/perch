@@ -25,6 +25,7 @@ const cards = [
   ["blog", "Notes on building Perch", "Pull requests, coding agents and one small Mac app.", "reviewer.webp"],
   ["blog/why-i-built-perch", "Why I built Perch", "Agents open pull requests faster than a person can follow them.", "app.webp"],
   ["blog/out-of-stealth", "Perch is now out of stealth", "I built it for myself and told nobody. Until now.", "app.webp"],
+  ["blog/how-to-build-with-agents", "How to build with AI agents, the short version", "Five rules the people who build these tools agree on.", "app.webp"],
   ["blog/perch-1-6", "Perch 1.6", "An app, a quick look and a sheet under the menu bar.", "app.webp"],
   ["blog/green-is-not-proof", "The checks were green. It was still wrong.", "Perch 2.0.2 reads what a green check hides.", "proof-card.webp", 600, 36, 150],
 ];

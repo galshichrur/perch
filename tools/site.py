@@ -524,9 +524,55 @@ SIMPLE = [
 
 POSTS = [
   dict(
+    slug="how-to-build-with-agents", date="2026-12-05", title="How to build with AI agents, the short version",
+    desc="Accept all, babysit or run a swarm? The people who build these tools agree on a fourth way. Here it is in five rules, with the tools for each part.",
+    blocks=[
+      ("p", "Everyone builds with agents now. Few build well with them. The difference is not the model. It is what you put around it."),
+      ("p", "I read what the people who make these tools say, and what the people who use them hardest say. They agree more than you would think. Here is the short version."),
+      ("h2", "Three ways people build today"),
+      ("ul", ["<b>Accept all.</b> Ask, accept, ship. Great for a weekend. Then one day the tests are green, the feature is wrong, and nothing told you.",
+              "<b>Babysit.</b> Approve every step, read every line as it appears. Safe. Also, you are now the slowest part of your own team.",
+              "<b>The swarm.</b> Forty agents at once. It looks great in a video. When they share one context they agree with each other, and you paid for forty opinions that are really one."]),
+      ("p", "The fourth way is boring. It also works."),
+      ("h2", "The model is one part"),
+      ("p", "Take the model out of the picture. What is left decides if the work is good. People split it in three:"),
+      ("ul", ["<b>The harness.</b> What the agent can touch: its tools, a short rules file, its own branch, a test it can run.",
+              "<b>The loop.</b> A check that can fail. The agent writes, runs the check, reads what broke, fixes it and runs it again, until it passes.",
+              "<b>The shape.</b> How big work is cut: small jobs, each in a fresh chat, waiting only where one job really needs another's result."]),
+      ("p", "Most work needs only the first two. Boris Cherny, who created Claude Code, <a href=\"https://github.com/cocodedk/loop-engineering\">estimates</a> that a way for the agent to check its own work makes the result 2 to 3 times better. It is the cheapest upgrade in this post."),
+      ("h2", "Five rules"),
+      ("ul", ["<b>Say what done means, first.</b> One line a program can check: the tests pass, the page loads, only these files change. \"Looks good\" is not a check. Neither is \"the model is sure\".",
+              "<b>Trust evidence, not a summary.</b> A test result beats a log. A log beats a second opinion. A second opinion beats the agent saying \"Fixed!\".",
+              "<b>Review in a fresh chat.</b> A reviewer that starts clean sees only the ask and the diff, not the reasons the writer talked itself into. Another model is even better.",
+              "<b>Gate by how hard it is to undo.</b> A copy change ships when the checks pass. A shared helper also gets a second look. A migration, a deletion, money or sign-in waits for a person, whatever the score. Never gate on how sure the model sounds. That is the one number the model controls.",
+              "<b>Stop at three.</b> If a fix failed three times, the problem is in the plan, not in try number four. Anthropic's Claude Code team <a href=\"https://www.infoq.com/news/2026/11/claude-code-review/\">caps its review loop at three rounds</a> too."]),
+      ("h2", "You stand at the end"),
+      ("p", "A person in the middle of a loop is the slowest step in it. So stand at one point: the pull request. Read the evidence, say yes or no, pick which fixes ship. Everything before that is the agents' job."),
+      ("p", "When you say no, write down why. A mistake you do not turn into a rule, you will meet again. Put the rule where it will be read: a line in AGENTS.md, a new required check, a step in a skill."),
+      ("h2", "The tools, and what each one is for"),
+      ("ul", ["<b>The agent.</b> Claude Code, Codex or Gemini CLI. It runs on your Mac, edits files, runs tests and opens pull requests.",
+              "<b>Where you talk to it.</b> A terminal, or an app like T3 Code that runs many chats side by side, each on its own branch.",
+              "<b>The rules file.</b> AGENTS.md, or CLAUDE.md for Claude Code. Keep it short. <a href=\"https://openai.com/index/harness-engineering\">OpenAI's team</a> found that one big file failed, and a short map that points to docs works.",
+              "<b>Skills.</b> A folder of instructions the agent loads only when a task needs it, like how you review or how you open a pull request. Write a habit once and every chat has it.",
+              "<b>MCP tools.</b> Small tools any agent can call, such as a check to run before it says done.",
+              "<b>The pull request.</b> The one place where it all meets: the diff, the checks, the review and your decision."]),
+      ("h2", "Where Perch fits"),
+      ("p", "Perch lives at that last step. It does not write code and it does not start work. It catches what your agents finish."),
+      ("img", "build-loop.webp", 1378, 334, "Four steps joined in a loop: You build, It checks itself, You decide, A fix goes back.", "The loop, as Perch's Build setup page draws it."),
+      ("ul", ["<b>A check your agents call before they say done</b>, from any app they run in. It flags a deleted, skipped or weakened test, a change to how CI runs, and changes that are hard to undo, like migrations and secrets.",
+              "<b>A proof card on every pull request</b>, so you see the evidence before you open a file.",
+              "<b>Reviews go back</b> to the chat that wrote the pull request. After three rounds, Perch asks you.",
+              "<b>Merge gives you five seconds to undo</b>, and a change that is hard to undo asks first."]),
+      ("img", "proof-card.webp", 957, 630, "A pull request in Perch whose checks all passed. Its proof card leads with: Skips a test in FlushTests.swift.", "All checks green, and the proof card still finds a skipped test."),
+      ("p", "In the app, Settings, then Build setup, turns it all on in three steps."),
+      ("h2", "The whole thing in one breath"),
+      ("p", "Say what done means. Let a check fail. Review in a fresh chat. Gate by undo. Stop at three. Stand at the end, and turn every no into a rule."),
+      ("p", "It is less exciting than a swarm. It is also how you ship the right thing, quickly, and still log off on time."),
+      ("p", f"New here? <a href=\"../install/\">Install Perch</a> and <a href=\"{ISSUES}\">tell me what breaks</a>."),
+    ]),
+  dict(
     slug="green-is-not-proof", date="2026-12-05", title="The checks were green. The pull request was still wrong.",
     desc="Perch 2.0.2 reads every pull request for what a green check hides, gives you five seconds to take a merge back, and closes the loop with the agent that wrote it.",
-    cover=("proof-card.webp", 957, 630, "An approved pull request in Perch whose checks all passed. Its proof card leads with: Skips a test in FlushTests.swift."),
     blocks=[
       ("p", "You have seen this pull request a hundred times. An AI agent wrote it. The checks are green. The diff is small. You are one click from Merge."),
       ("p", "Now look closer. One test now starts with a single new line: <code>XCTSkip</code>. The check is green because the test that would fail no longer runs."),
@@ -539,6 +585,7 @@ POSTS = [
       ("p", "Writing code got cheap. <b>Checking it is the job now.</b> But the thing you check is a green tick, and a green tick cannot tell you how it got green."),
       ("h2", "A proof card on every pull request"),
       ("p", "Perch 2.0.2 puts one quiet card at the top of every pull request. It answers \"is this worth my next minute?\" before you open a single file."),
+      ("img", "proof-card.webp", 957, 630, "An approved pull request in Perch whose checks all passed. Its proof card leads with: Skips a test in FlushTests.swift."),
       ("ul", ["<b>Checks.</b> How many ran and passed. Which were skipped. Whether the agent changed the CI config itself.",
               "<b>Tests.</b> A test file deleted, a test skipped, a test removed, assertions taken out, a check that always passes. And \"No test changed\" when a lot of code did.",
               "<b>Review.</b> Who approved, who asked for changes, who still has to look.",
@@ -652,17 +699,11 @@ def nice(d):
 def row(p, up):
     return f"<a class=\"post\" href=\"{up}{p['slug']}/\"><time datetime=\"{p['date']}\">{nice(p['date'])}</time><div><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div></a>"
 
-def lead_post(p):
-    f, w, h, a = p["cover"]
-    return f"<a class=\"lead-post\" href=\"{p['slug']}/\"><img src=\"../img/{f}\" width=\"{w}\" height=\"{h}\" alt=\"{E(a)}\">" + \
-           f"<div><time datetime=\"{p['date']}\">{nice(p['date'])}</time><b>{E(p['title'])}</b><span>{E(p['desc'])}</span></div></a>"
-
 def blog():
-    top = next((p for p in POSTS if p.get("cover")), None)
-    rows = "".join(row(p, "") for p in POSTS if p is not top)
+    rows = "".join(row(p, "") for p in POSTS)
     body = f"""<article>
   <div class="head"><span class="tok">notes</span><h1>Blog</h1><p class="lead">Short notes on building Perch, and on working with coding agents.</p></div>
-  <div class="posts">{lead_post(top) if top else ""}{rows}</div>
+  <div class="posts">{rows}</div>
 </article>"""
     return shell("blog", "Blog: Perch", "Short notes on building Perch, the Mac menu bar app for GitHub pull requests, and on working with coding agents.", body, None, "Blog")
 
@@ -671,8 +712,7 @@ def post(p):
     others = "".join(row(o, "@BLOG@") for o in POSTS if o is not p)
     body = f"""<article>
   <div class="head"><a class="crumb" href="@BLOG@">Blog</a><h1>{E(p['title'])}</h1><time datetime="{p['date']}">{nice(p['date'])}</time></div>
-  {('<div class="prose cover">' + figure([p['cover']]) + '</div>') if p.get('cover') else ''}
-  <div class="prose plain">
+  <div class="prose plain article">
 {chr(10).join(block(b) for b in p['blocks'])}
   </div>
   <div class="posts"><h2>More posts</h2>{others}</div>
@@ -760,7 +800,6 @@ figure img+img{margin-top:.75rem}
 figure img.fit{width:auto;margin-inline:auto;border-radius:1rem}
 figure:has(img.fit){padding:clamp(1.5rem,5vw,3rem) 1rem}
 figcaption{color:var(--dim);font-size:.9375rem;line-height:1.5;text-align:center;margin-top:1rem;text-wrap:balance}
-.prose.cover{padding-top:2.5rem}.prose.cover figure{margin-top:0}
 /* numbers set large, the source under them */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:6px;margin:1.75rem 0 0}
 .stats div{background:var(--card);border-radius:1.25rem;padding:1.4rem 1.5rem}
@@ -813,13 +852,17 @@ a.card:hover{transform:translateY(-2px)}
 .post:hover b{text-decoration-color:#ffffff80}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
 @media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}}
-/* the newest post with a picture leads the list */
-.lead-post{display:block;margin-bottom:2.5rem}
-.lead-post img{width:100%;border-radius:1.25rem;background:var(--deep);transition:transform .3s cubic-bezier(.22,1,.36,1)}
-.lead-post:hover img{transform:scale(1.01)}
-.lead-post time{display:block;margin-top:1.25rem;color:var(--dim);font-size:.9375rem}
-.lead-post b{display:block;margin-top:.4rem;font-size:clamp(1.5rem,3vw,1.875rem);font-weight:600;line-height:1.15;letter-spacing:-.03em;text-wrap:balance}
-.lead-post span{display:block;margin-top:.5rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
+/* a blog post reads like an article: pictures sit in the text column, with no frame around them */
+.prose.article figure{margin:2rem 0 0;padding:0;background:none;border-radius:0;overflow:visible}
+.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line)}
+.prose.article figure img.fit{margin-inline:0}
+.prose.article figure:has(img.fit){padding:0}
+.prose.article figcaption{text-align:left;margin-top:.6rem;font-size:.875rem}
+.prose.article .stats{gap:0 1.5rem}
+.prose.article .stats div{background:none;border-radius:0;border-top:1px solid var(--line);padding:1rem 0 0}
+.prose.article .stats b{font-size:1.75rem}
+.prose.article .stats div:first-child b{color:#fff}
+.prose.article p.big{font-size:1.25rem;margin:2rem 0 0}
 footer{max-width:72.5rem;margin:5rem auto 0;padding:2.5rem 1.25rem 3.5rem;display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:2rem;border-top:1px solid var(--line);color:var(--soft);font-size:.9375rem}
 footer .brand{display:flex;align-items:center;gap:.55rem;font-weight:600;font-size:1.0625rem;letter-spacing:-.02em;color:#fff}
 footer .brand img{border-radius:.4rem}
