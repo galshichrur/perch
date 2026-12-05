@@ -229,7 +229,7 @@ struct SetupView: View {
 
   @ViewBuilder private var s7: some View {
     group("Agents", "terminal.fill", Color(red: 0.48, green: 0.52, blue: 0.98),
-          note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. It finds the session that wrote each pull request, and with the switch on, a review that still needs a change goes back to that session, which fixes it or says why it should stay. Perch never runs an agent you did not ask for.") {
+          note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. For Claude Code and Codex it installs a small adapter in its own folder, never on the Mac at large. It finds the session that wrote each pull request, and with the switch on, a review that still needs a change goes back to that session, which fixes it or says why it should stay. Perch never runs an agent you did not ask for.") {
       AgentsRows()
       Toggle("Send a review back to the agent that wrote the pull request", isOn: $relay.v)
     }

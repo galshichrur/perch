@@ -1,4 +1,6 @@
 import AppKit
+// Perch writes to agents and tools through pipes. One that quit must fail the write, not end Perch.
+signal(SIGPIPE, SIG_IGN)
 
 // `--scan` prints what listens from each saved project, and how long the read took.
 if CommandLine.arguments.contains("--scan") {
