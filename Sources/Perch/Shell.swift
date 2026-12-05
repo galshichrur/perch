@@ -170,40 +170,6 @@ private struct SideServers: View {
   }
 }
 
-/// In the sidebar until building with agents is set up: how far along, and a click to the page that sets it up.
-private struct SetupRow: View {
-  @ObservedObject private var way = BuildWay.shared
-  @StateObject private var h = Box(false)
-  let on: Bool
-  let go: () -> Void
-  var body: some View {
-    // Gone once all is set up. It stays while you are on its page, so the page never loses its own row.
-    if way.known, !way.complete || on {
-      Button(action: go) {
-        HStack(spacing: z(10)) {
-          ZStack {
-            if way.complete {
-              Image(systemName: "checkmark.circle.fill").font(.system(size: z(16))).foregroundStyle(Status.approved.color)
-            } else {
-              Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
-              Circle().trim(from: 0, to: CGFloat(way.done) / 2).stroke(Status.approved.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
-            }
-          }
-          .frame(width: z(16), height: z(16)).frame(width: z(20))
-          Text("Build setup").font(.system(size: Zoom.s * 14, weight: on ? .semibold : .medium)).foregroundStyle(Color.primary.opacity(on ? 1 : 0.8))
-          Spacer(minLength: z(4))
-          if !way.complete { Text("\(way.done)/2").font(.system(size: Zoom.s * 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary) }
-        }
-        .padding(.horizontal, z(10)).frame(height: z(36))
-        .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(on ? 0.09 : h.v ? 0.05 : 0)))
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(Press()).onHover { Hover.set(h, $0) }
-      .help("What your agents need so their work comes back checked")
-    }
-  }
-}
-
 struct Sidebar: View {
   @ObservedObject var runs: RunStore
   @ObservedObject var store: PRStore
@@ -217,7 +183,6 @@ struct Sidebar: View {
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil)
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil)
       row(.team, "person.2", "Team", store.team.count, nil)
-      SetupRow(on: nav.side == .build) { go(.build) }.padding(.top, z(14))
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
@@ -276,17 +241,6 @@ private struct ListTitle<Tools: View>: View {
   }
 }
 
-/// How far the build setup is, at the right of its title.
-private struct BuildCount: View {
-  @ObservedObject private var way = BuildWay.shared
-  var body: some View {
-    if way.known {
-      Text(way.complete ? "All set up" : "\(way.done) of 2 done").font(.system(size: Zoom.s * 13, weight: .semibold))
-        .foregroundStyle(way.complete ? Status.approved.color : Color.secondary)
-    }
-  }
-}
-
 struct Desk: View {
   @ObservedObject var runs: RunStore
   let prs: PRStore
@@ -335,11 +289,6 @@ struct Desk: View {
           }
         case .finish:
           column { ListTitle(title: "Finish line") { if Repos.many { RepoMenu(store: prs, nav: nav) } }; FinishLine(store: prs, nav: nav) }
-        case .build:
-          column {
-            ListTitle(title: "Build setup") { BuildCount() }
-            ScrollView { BuildPage().padding(.horizontal, z(20)).padding(.bottom, z(30)) }.background(QuietScroller())
-          }
         default:
           column {
             ListTitle(title: nav.side == .team ? "Team" : nav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }

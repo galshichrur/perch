@@ -19,6 +19,8 @@ final class Onboard: ObservableObject {
   @Published var token = Secret.get("slack-token") ?? ""
   @Published var assistant = Assistant.current
   @Published var atLogin = true
+  /// The agents on this Mac get Perch's check and their review fixes back, unless you switch it off.
+  @Published var agents = true
   /// True from the press on Sign in until GitHub answered or you cancelled.
   @Published var signingIn = false
   private var watching = false
@@ -198,6 +200,7 @@ final class Onboard: ObservableObject {
     Secret.save("slack-token", clean(token))
     Assistant.choose(assistant)
     LoginItem.set(atLogin)
+    if agents { Task { await BuildWay.shared.refresh(force: true); await BuildWay.shared.setUp() } }
   }
 }
 
@@ -350,7 +353,12 @@ struct OnboardView: View {
   }
 
   private var extras: some View {
-    page("Make it yours", "All three are optional. Skip them and add them later in Settings.") {
+    page("Make it yours", "All optional. Skip them and add them later in Settings.") {
+      if !PerchToolsInstall.supported.isEmpty {
+        extra("checkmark.shield.fill", "Your agents", "Adds Perch's check to the tools of " + ListFormatter.localizedString(byJoining: PerchToolsInstall.supported.map(\.title)) + ", and sends review fixes back to the agent that wrote the change. Only on this Mac.") {
+          Toggle("", isOn: $m.agents).labelsHidden().toggleStyle(.switch)
+        }
+      }
       extra("play.fill", "Local projects", "Start your dev servers from Perch and see every one that runs.") {
         ForEach(m.projects) { p in
           HStack(spacing: 8) {

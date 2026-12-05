@@ -263,7 +263,7 @@ struct FinishLine: View {
     let sorted = all.map { ($0, store.pile($0)) }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: z(18)) {
-        BuildStrip { Feel.play(.step); nav.side = .build }
+        BuildStrip()
         if !all.isEmpty || !works.isEmpty { bar(sorted.map(\.1.0), works.count) }
         if !works.isEmpty, only.v == nil { localSection(works) }
         if only.v == nil, !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), works.allSatisfy({ $0.kind == .working }) {

@@ -148,8 +148,7 @@ struct Home: View {
       let wide = g.size.width >= z(1040)
       // The Agents page has three columns in a window this wide, which mostly means full screen, and one below it.
       let roomy = g.size.width >= z(1300)
-      let build = nav.side == .build
-      let agents = nav.side == .agents || build
+      let agents = nav.side == .agents
       // One layout value that changes shape keeps the list alive across the change: its scroll place and open sections stay.
       let shape = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
       shape {
@@ -159,11 +158,10 @@ struct Home: View {
           // The list stays alive under the Agents page, so it is where it was on the way back.
           ZStack(alignment: .top) {
             PRList(store: prs, nav: nav, review: nav.side == .review).opacity(agents ? 0 : 1).allowsHitTesting(!agents)
-            if build { ScrollView { BuildPage().padding(z(20)) } }
-            else if agents { AgentsPage(store: prs, crews: prs.crews, pages: prs.pages, roomy: roomy) }
+            if agents { AgentsPage(store: prs, crews: prs.crews, pages: prs.pages, roomy: roomy) }
           }
         }
-        .frame(maxWidth: agents && roomy && !build ? .infinity : wide ? z(980) : .infinity)
+        .frame(maxWidth: agents && roomy ? .infinity : wide ? z(980) : .infinity)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -1571,22 +1569,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         try? await Task.sleep(nanoseconds: 800_000_000)
         w.setContentSize(h.fittingSize)
         try? await Task.sleep(nanoseconds: 300_000_000)
-        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
-        h.cacheDisplay(in: h.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
-        exit(0)
-      }
-      // `--build` takes the picture of the build setup: the strip the Finish line shows, then the page.
-      if args.contains("--build") {
-        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage() }
-          .padding(z(36)).frame(width: 760).background(deskColor).font(.system(size: Zoom.s * 14)).toggleStyle(RowSwitch())
-        let h = NSHostingView(rootView: page)
-        let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 760, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)
-        w.contentView = h
-        w.orderFrontRegardless()
-        try? await Task.sleep(nanoseconds: 1_000_000_000)
-        w.setContentSize(NSSize(width: 760, height: h.fittingSize.height))
-        try? await Task.sleep(nanoseconds: 400_000_000)
         let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
         h.cacheDisplay(in: h.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
