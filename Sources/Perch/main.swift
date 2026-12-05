@@ -49,6 +49,60 @@ if let i = CommandLine.arguments.firstIndex(of: "--chats"), CommandLine.argument
 
 // `--slack <pull request link>` sends that pull request to the review channel, as Send to Slack does. Add `--again`
 // to post a commit a second time. For a chat that opened the pull request: one line comes back, and the exit code.
+// `--mcp` serves Perch's tools to an agent over MCP. See [[PerchMCP]].
+if CommandLine.arguments.contains("--mcp") { PerchMCP.serve() }
+// `--check [folder]` prints what perch_check would tell an agent.
+if let i = CommandLine.arguments.firstIndex(of: "--check") {
+  print(PerchMCP.check(CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : FileManager.default.currentDirectoryPath))
+  exit(0)
+}
+// `--acp <agent> <folder> [prompt]` lists the agent's sessions for a folder over ACP, or with a prompt starts a new
+// session there, prints the reply, then picks the session up again in a new process and asks it once more.
+if let i = CommandLine.arguments.firstIndex(of: "--acp"), CommandLine.arguments.count > i + 2, let kind = AgentKind(rawValue: CommandLine.arguments[i + 1]) {
+  let folder = CommandLine.arguments[i + 2]
+  let ask = CommandLine.arguments.count > i + 3 ? CommandLine.arguments[i + 3] : nil
+  let sem = DispatchSemaphore(value: 0)
+  Task.detached {
+    guard let c = await ACPConn.open(kind, cwd: folder) else { print("could not start \(kind.title)"); sem.signal(); return }
+    print("\(kind.title): list \(c.canList), resume \(c.canResume), load \(c.canLoad)")
+    if let ask {
+      c.onUpdate = { u in if let up = u["update"] as? [String: Any], up["sessionUpdate"] as? String == "agent_message_chunk", let t = (up["content"] as? [String: Any])?["text"] as? String { print(t, terminator: "") } }
+      c.onAsk = { a in ((a["options"] as? [[String: Any]])?.first { ($0["kind"] as? String)?.hasPrefix("reject") == true })?["optionId"] as? String }
+      guard let sid = await c.newSession(cwd: folder, mcp: PerchTools.servers) else { print("no session"); sem.signal(); return }
+      print("session \(sid)")
+      print("\nstop:", await c.prompt(sid, ask) ?? "quit")
+      c.close()
+      guard let again = await ACPConn.open(kind, cwd: folder) else { sem.signal(); return }
+      again.onUpdate = c.onUpdate
+      let s = AgentSession(kind: kind, id: sid, cwd: folder, title: "", updated: Date())
+      print("reopened:", await again.reopen(s, mcp: PerchTools.servers))
+      print("\nstop:", await again.prompt(sid, "In one line: what did I ask you a moment ago?") ?? "quit")
+      again.close()
+    } else {
+      for s in await c.sessions(cwd: folder) { print(s.updated, s.id, s.title) }
+      c.close()
+    }
+    sem.signal()
+  }
+  sem.wait()
+  exit(0)
+}
+
+// `--writer <main folder> <branch>` prints the agent session that wrote a branch, as the pull request page finds it.
+if let i = CommandLine.arguments.firstIndex(of: "--writer"), CommandLine.arguments.count > i + 2 {
+  let main = CommandLine.arguments[i + 1], head = CommandLine.arguments[i + 2]
+  let folders = ([main] + Scan.worktrees(of: main)).filter { Scan.branch(of: $0) == head }
+  print("folders on \(head): \(folders)")
+  let sem = DispatchSemaphore(value: 0)
+  Task.detached {
+    let hit = await Writers.find([(1, main, head, folders)], kinds: AgentKind.onMac)[1]
+    print(hit.map { "\($0.kind.title) \($0.id) \($0.title) \($0.updated) live \($0.live)" } ?? "none")
+    sem.signal()
+  }
+  sem.wait()
+  exit(0)
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--slack") {
   let link = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
   let again = CommandLine.arguments.contains("--again")

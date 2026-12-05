@@ -140,7 +140,7 @@ enum T3 {
 enum Relay {
   static func prompt(number: Int, repo: String, note: String, body: String) -> String {
     let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
-    var out = "The reviewer just replied on pull request #\(number) in \(repo), the one this chat opened.\n\n"
+    var out = "The reviewer just replied on pull request #\(number) in \(repo), the one you opened in this conversation.\n\n"
     out += "Their message:\n\n" + (said.isEmpty ? "(no words, a plain request for changes)" : said) + "\n\n"
     if !note.isEmpty { out += "Perch reads this as still needing: \(note)\n\n" }
     out += """
@@ -150,7 +150,8 @@ enum Relay {
     marked non-blocking, optional or a nit unless you are already in that code.
 
     Then end your turn. Do not wait for the next review and do not check the pull request again: Perch watches \
-    it and sends the reviewer's next message here.
+    it and sends the reviewer's next message here. Perch's perch_check tool, when you have it, checks your \
+    change before you push.
     """
     return out
   }

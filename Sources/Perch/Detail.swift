@@ -114,6 +114,7 @@ private let merged = Color(red: 0.72, green: 0.48, blue: 0.98)
 struct DetailBar: View {
   @ObservedObject var store: PRStore
   @ObservedObject var pages: Pages
+  @ObservedObject var writers = Writers.shared
   let opened: Opened
   /// On the full screen desk the list is still there, so this closes the pull request with a cross, not a way back.
   var desk = false
@@ -134,7 +135,8 @@ struct DetailBar: View {
       Text((Repos.many ? Repos.short(Repos.repo(of: opened.id)) + " " : "") + "#\(String(Repos.number(of: opened.id)))").font(.system(size: Zoom.s * 13, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary).allowsHitTesting(false)
       if store.detailBusy.contains(opened.id) { ProgressView().controlSize(.small).scaleEffect(0.7) }
       Spacer()
-      if let chats = store.chats[opened.id], !chats.isEmpty { ChatButton(chats: chats, size: 26, glass: true) }
+      if let w = writers.byPR[opened.id] { WriterPill(store: store, id: opened.id, session: w) }
+      else if let chats = store.chats[opened.id], !chats.isEmpty { ChatButton(chats: chats, size: 26, glass: true) }
       if let pr {
         bar("paperplane.fill", "Send the link to Slack") { store.sendToSlack(pr) }
         if pr.ask == nil { bar("xmark", "Close the pull request") { store.close(pr) } }
@@ -162,8 +164,10 @@ struct DetailView: View {
   @ObservedObject var pages: Pages
   @ObservedObject var rv = Reviewing.shared
   @ObservedObject var project = ProjectTree.shared
+  @ObservedObject var runs = AgentRuns.shared
   let opened: Opened
   @StateObject private var tab: Box<DetailTab>
+  @StateObject private var hiddenRuns = Box(Set<UUID>())
   @StateObject private var flipped = Box(Set<String>())  // files folded or unfolded by hand, by path
   @StateObject private var lit = Box<String?>(nil)
   @StateObject private var checkout = Box<(root: String, exact: Bool)?>(nil)  // this repository on this Mac
@@ -244,8 +248,13 @@ struct DetailView: View {
           rv.cursor[id] = i
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          if let d, d.state == "OPEN" {
-            ReviewBar(rv: rv, store: store, id: id, d: d, files: p?.files ?? [], mine: mine) { tab.v = .files }
+          VStack(spacing: z(6)) {
+            if let run = runs.run(for: id), !hiddenRuns.v.contains(run.id) {
+              AgentCard(run: run) { hiddenRuns.v.insert(run.id) }
+            }
+            if let d, d.state == "OPEN" {
+              ReviewBar(rv: rv, store: store, id: id, d: d, files: p?.files ?? [], mine: mine) { tab.v = .files }
+            }
           }
         }
       }

@@ -1098,6 +1098,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       else { self?.prs.open(id); self?.showWindow() }
     }
     Board.shared.start(prs)
+    // An agent Perch drives that asks for permission, or finishes, says so on the screen.
+    AgentRuns.shared.onNeedsYou = { [weak self] r in
+      guard let id = r.prID else { return }
+      Herald.post(.init(id: id, status: .waiting, image: self?.prs.thumbs[id], icon: "hand.raised.fill", words: "\(r.kind.title) asks you"))
+    }
+    AgentRuns.shared.onFinished = { [weak self] r in
+      guard let id = r.prID, r.state == .done else { return }
+      Herald.post(.init(id: id, status: .approved, image: self?.prs.thumbs[id], icon: "checkmark", words: "\(r.kind.title) is done"))
+    }
     // Esc goes back from an open pull request, unless a text box has the keys.
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       // Command-1 to 9 narrows the list to that repository, Command-0 shows all of them again.

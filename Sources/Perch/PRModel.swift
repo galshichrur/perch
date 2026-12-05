@@ -786,6 +786,7 @@ final class PRStore: ObservableObject {
     fresh.formIntersection((list + askList).map(\.id))
     updated = Date()
     loadChats()
+    if !demo { Writers.shared.scan(list) }
     warmAll()
     nameGroups(list)
     loadStacks(list)
@@ -1110,8 +1111,13 @@ final class PRStore: ObservableObject {
     guard !relaying.contains(id) else { return }
     // After a few trips the loop stops by itself. The review's own pill already said it is back with you.
     if auto, sentBack(id) >= Proof.rounds { return }
+    // The session that wrote it comes first, whichever app ran it: it gets the review with all its context.
+    if !demo, let s = Writers.shared.byPR[id], !(chats[id]?.contains { $0.working } ?? false) {
+      sendToSession(s, id: id, key: key, note: note, bodyKnown: bodyKnown, auto: auto)
+      return
+    }
     guard let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first else {
-      if !auto { flash("No chat in T3 Code opened #\(Repos.number(of: id))") }
+      if !auto { sendElsewhere(id, note: note, bodyKnown: bodyKnown) }
       return
     }
     relaying.insert(id)
@@ -1157,6 +1163,59 @@ final class PRStore: ObservableObject {
       } else {
         done(await T3.send(chat.id, Relay.prompt(number: number, repo: repo, note: note, body: body)), nil)
       }
+    }
+  }
+
+  /// Records that the review with this key went back, so the poll does not send it twice and the round counts.
+  private func markSent(_ id: Int, key: String) {
+    guard !key.isEmpty else { return }
+    relayed["\(id)|\(key)"] = Date()
+    Journal.note(.relayed)
+    if let d = try? JSONEncoder().encode(relayed) { try? d.write(to: relayURL) }
+  }
+
+  /// Hands the review to the agent session that wrote the pull request, over ACP. A session another app is
+  /// driving right now is left alone: the poll tries again once it is quiet.
+  private func sendToSession(_ s: AgentSession, id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
+    let number = Repos.number(of: id), repo = Repos.repo(of: id)
+    if s.live {
+      if !auto { flash("The \(s.kind.title) session that wrote #\(number) is busy. Perch sends the review when it stops.", for: 4) }
+      return
+    }
+    guard AgentRuns.shared.run(for: id)?.busy != true else {
+      if !auto { flash("\(s.kind.title) is already working on #\(number)") }
+      return
+    }
+    relaying.insert(id)
+    Task {
+      var body = bodyKnown ?? ""
+      if body.isEmpty { body = await reviewerItems(id).last?.body ?? note }
+      relaying.remove(id)
+      AgentRuns.shared.start(kind: s.kind, title: "Review of #\(number)", prID: id, cwd: s.cwd, session: s.id,
+                             prompt: Relay.prompt(number: number, repo: repo, note: note, body: body))
+      markSent(id, key: key)
+      if !auto { Feel.play(.sent) }
+      flash("Sent the review of #\(number) to the \(s.kind.title) session that wrote it", for: 4)
+    }
+  }
+
+  /// No session and no chat on this Mac: a cloud agent gets it as a comment that names it, anything else gets the
+  /// review on the clipboard to paste where the agent runs.
+  private func sendElsewhere(_ id: Int, note: String, bodyKnown: String?) {
+    let number = Repos.number(of: id), repo = Repos.repo(of: id)
+    Task {
+      var body = bodyKnown ?? ""
+      if body.isEmpty { body = await reviewerItems(id).last?.body ?? note }
+      if let who = details[id]?.author, let handle = Writers.cloudHandle(who) {
+        let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ok = await comment(id, "\(handle) please address the review above" + (said.isEmpty ? "." : ":\n\n" + said))
+        flash(ok ? "Asked \(handle) on #\(number)" : "Could not comment on #\(number)", for: 4)
+        if ok { Feel.play(.sent) }
+        return
+      }
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(Relay.prompt(number: number, repo: repo, note: note, body: body), forType: .string)
+      flash("No agent session found for #\(number). The review is copied: paste it where the agent runs.", for: 5)
     }
   }
 

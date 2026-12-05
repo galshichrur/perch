@@ -22,21 +22,11 @@ struct Proof: Equatable {
 
   // MARK: Reading a pull request
 
-  static func make(pr: PR, d: PRDetail, files: [DiffFile], chats: [Chat], sentBack: Int) -> Proof {
+  /// What the diff alone can show, with no GitHub: a change to how checks run, tests removed, skipped or weakened,
+  /// and the one-way doors. The pull request's page uses it, and so does an agent asking Perch before it opens one.
+  static func fromDiff(_ files: [DiffFile], more: [String] = []) -> Proof {
     var p = Proof()
     func add(_ id: String, _ kind: Kind, _ icon: String, _ text: String, _ go: Go? = nil) { p.facts.append(.init(id: id, kind: kind, icon: icon, text: text, go: go)) }
-
-    // Checks: what ran on the newest commit, and whether the pull request changes how checks run.
-    // Neutral is a finished check that did not fail. Skipped and stale ones did not run.
-    let ran = d.checks.filter { $0.state != "SKIPPED" && $0.state != "STALE" }
-    let failed = ran.filter { $0.rank == 0 }.count, running = ran.filter { $0.rank == 1 }.count
-    if d.checks.isEmpty { add("checks", .info, "circle.dashed", "No checks ran") }
-    else if ran.isEmpty { add("checks", .info, "circle.dashed", "Every check was skipped", .checks) }
-    else if failed > 0 { add("checks", .bad, "xmark.octagon.fill", failed == ran.count ? "\(count(failed, "check")) failed" : "\(failed) of \(ran.count) checks failed", .checks) }
-    else if running > 0 { add("checks", .info, "clock", "\(count(running, "check")) still running", .checks) }
-    // GitHub hands over the first 100. With that many, more may exist that were not read.
-    else if d.checks.count >= GitHub.checksRead { add("checks", .info, "checkmark.circle", "The first \(GitHub.checksRead) checks passed, more were not read", .checks) }
-    else { add("checks", .good, "checkmark.circle.fill", ran.count == 1 ? "Its check passed" : "All \(ran.count) checks passed", .checks) }
     if let ci = files.first(where: { isCI($0.path) }) { add("ci", .warn, "gearshape.fill", "Changes how checks run, in \(name(ci.path))", .file(ci.path)) }
 
     // Tests: removed, skipped or weakened is what turns "the tests pass" into nothing.
@@ -69,6 +59,41 @@ struct Proof: Equatable {
       add("tests", .info, "questionmark.circle", "No test changed")
     }
 
+    // One-way doors: a revert cannot take these back, so a person looks first.
+    let doors: [(String, (String) -> Bool)] = [("changes the database", isMigration), ("touches secrets", isSecret), ("changes the servers it runs on", isInfra),
+                                               ("touches payments", isMoney), ("changes sign-in", isAuth)]
+    let paths = files.map(\.path) + more
+    for (why, test) in doors {
+      guard let path = paths.first(where: test) else { continue }
+      p.oneWay = why
+      add("lane", .warn, "lock.fill", "Merge asks first: it \(why)", .file(path))
+      break
+    }
+    if p.oneWay == nil {
+      let gone = files.filter { $0.note == "Deleted" }
+      if gone.count >= 3 { p.oneWay = "deletes \(gone.count) files"; add("lane", .warn, "lock.fill", "Merge asks first: it deletes \(gone.count) files", .file(gone[0].path)) }
+    }
+
+    return p
+  }
+
+  static func make(pr: PR, d: PRDetail, files: [DiffFile], chats: [Chat], writer: AgentSession? = nil, sentBack: Int) -> Proof {
+    // GitHub's own file list counts too, so a diff too large to send still shows a migration.
+    var p = fromDiff(files, more: d.viewed?.keys.sorted() ?? [])
+    func add(_ id: String, _ kind: Kind, _ icon: String, _ text: String, _ go: Go? = nil) { p.facts.append(.init(id: id, kind: kind, icon: icon, text: text, go: go)) }
+
+    // Checks: what ran on the newest commit, and whether the pull request changes how checks run.
+    // Neutral is a finished check that did not fail. Skipped and stale ones did not run.
+    let ran = d.checks.filter { $0.state != "SKIPPED" && $0.state != "STALE" }
+    let failed = ran.filter { $0.rank == 0 }.count, running = ran.filter { $0.rank == 1 }.count
+    if d.checks.isEmpty { add("checks", .info, "circle.dashed", "No checks ran") }
+    else if ran.isEmpty { add("checks", .info, "circle.dashed", "Every check was skipped", .checks) }
+    else if failed > 0 { add("checks", .bad, "xmark.octagon.fill", failed == ran.count ? "\(count(failed, "check")) failed" : "\(failed) of \(ran.count) checks failed", .checks) }
+    else if running > 0 { add("checks", .info, "clock", "\(count(running, "check")) still running", .checks) }
+    // GitHub hands over the first 100. With that many, more may exist that were not read.
+    else if d.checks.count >= GitHub.checksRead { add("checks", .info, "checkmark.circle", "The first \(GitHub.checksRead) checks passed, more were not read", .checks) }
+    else { add("checks", .good, "checkmark.circle.fill", ran.count == 1 ? "Its check passed" : "All \(ran.count) checks passed", .checks) }
+
     // Size and spread: the strongest sign of a pull request that is hard to review well.
     let lines = d.additions + d.deletions
     let folders = Set(files.map { ($0.path as NSString).deletingLastPathComponent }).count
@@ -93,27 +118,12 @@ struct Proof: Equatable {
 
     // Evidence the agent left: its session, its chat, pictures of the change working.
     if let l = d.logs { add("logs", .info, "terminal", "The agent's session log", .link(l)) }
-    if let c = chats.first { add("chat", .info, "bubble.left.fill", "Written in the chat \(c.title)", .chat) }
+    if let w = writer { add("chat", .info, "terminal.fill", w.title.isEmpty ? "Written by \(w.kind.title)" : "Written by \(w.kind.title): \(w.title)") }
+    else if let c = chats.first { add("chat", .info, "bubble.left.fill", "Written in the chat \(c.title)", .chat) }
     if !pr.media.isEmpty || !pr.videos.isEmpty {
       add("pictures", .good, "photo.fill", pr.videos.isEmpty ? (pr.media.count == 1 ? "A picture of the change" : "\(pr.media.count) pictures of the change") : "A film of the change")
     } else if let ui = files.first(where: { isUI($0.path) }) {
       add("pictures", .info, "photo", "Changes the screen in \(name(ui.path)), with no picture", .file(ui.path))
-    }
-
-    // One-way doors: a revert cannot take these back, so a person looks first.
-    let doors: [(String, (String) -> Bool)] = [("changes the database", isMigration), ("touches secrets", isSecret), ("changes the servers it runs on", isInfra),
-                                               ("touches payments", isMoney), ("changes sign-in", isAuth)]
-    // GitHub's own file list counts too, so a diff too large to send still shows a migration.
-    let paths = files.map(\.path) + (d.viewed?.keys.sorted() ?? [])
-    for (why, test) in doors {
-      guard let path = paths.first(where: test) else { continue }
-      p.oneWay = why
-      add("lane", .warn, "lock.fill", "Merge asks first: it \(why)", .file(path))
-      break
-    }
-    if p.oneWay == nil {
-      let gone = files.filter { $0.note == "Deleted" }
-      if gone.count >= 3 { p.oneWay = "deletes \(gone.count) files"; add("lane", .warn, "lock.fill", "Merge asks first: it deletes \(gone.count) files", .file(gone[0].path)) }
     }
 
     p.facts.sort { ($0.kind, order($0.id)) < ($1.kind, order($1.id)) }
@@ -205,9 +215,10 @@ extension PRStore {
   func proof(_ id: Int) -> Proof? {
     guard let d = details[id], let files = parsed[id]?.files, let pr = find(id) else { return nil }
     let chats = self.chats[id] ?? []
-    let key = "\(d.stamp)|\(d.fetched.timeIntervalSince1970)|\(chats.count)|\(sentBack(id))|\(pr.media.count)"
+    let writer = Writers.shared.byPR[id]
+    let key = "\(d.stamp)|\(d.fetched.timeIntervalSince1970)|\(chats.count)|\(writer?.id ?? "")|\(sentBack(id))|\(pr.media.count)"
     if let hit = ProofCache.shared.items[id], hit.key == key { return hit.proof }
-    let p = Proof.make(pr: pr, d: d, files: files, chats: chats, sentBack: sentBack(id))
+    let p = Proof.make(pr: pr, d: d, files: files, chats: chats, writer: writer, sentBack: sentBack(id))
     ProofCache.shared.items[id] = (key, p)
     return p
   }

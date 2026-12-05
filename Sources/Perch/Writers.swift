@@ -1,0 +1,241 @@
+// Who wrote each pull request, and the way back to them. Perch looks in the folders on this Mac that have the
+// pull request's branch checked out and asks every agent it can talk to (over ACP, see [[ACPConn]]) which of its
+// sessions worked there. That finds the writer whichever app ran it: T3 Code, Orca, a terminal. A review then goes
+// back to that same session, with its whole context, and Perch shows the agent working on it.
+import AppKit
+import SwiftUI
+
+@MainActor
+final class Writers: ObservableObject {
+  static let shared = Writers()
+
+  /// The newest session that worked on each pull request, by the pull request's id.
+  @Published private(set) var byPR: [Int: AgentSession] = [:]
+  @Published private(set) var scanning = false
+  /// Sessions Perch started itself, by "repo|branch". They win over anything found.
+  private var own: [String: AgentSession] = [:]
+  private var last = Date.distantPast
+  private let ownURL = Config.supportDir.appendingPathComponent("writers-v1.json")
+
+  private init() {
+    if let d = try? Data(contentsOf: ownURL), let o = try? JSONDecoder().decode([String: AgentSession].self, from: d) { own = o }
+  }
+
+  /// Remembers a session Perch started for a branch, so its pull request finds it later.
+  func started(_ s: AgentSession, repo: String, branch: String) {
+    own["\(repo.lowercased())|\(branch)"] = s
+    if let d = try? JSONEncoder().encode(own) { try? d.write(to: ownURL) }
+  }
+
+  /// Looks again, at most every five minutes unless forced. Only your own open pull requests with a branch
+  /// checked out on this Mac are looked at: a review goes back to whoever wrote your change.
+  func scan(_ prs: [PR], force: Bool = false) {
+    guard !scanning, force || Date().timeIntervalSince(last) > 300 else { return }
+    let mine = prs.filter { $0.ask == nil && !$0.head.isEmpty && !$0.repo.isEmpty }
+    guard !mine.isEmpty else { return }
+    let kinds = AgentKind.onMac.filter { $0.adapter == nil || Adapters.npm != nil }
+    guard !kinds.isEmpty else { return }
+    scanning = true
+    last = Date()
+    let owned = own
+    // Each pull request's folders, read here on the main thread where the project list lives.
+    var places: [(id: Int, repo: String, head: String, folders: [String], main: String)] = []
+    for pr in mine {
+      let main = Config.localRepo(pr.repo)
+      guard !main.isEmpty else { continue }
+      let folders = ([main] + Scan.worktrees(of: main)).filter { Scan.branch(of: $0) == pr.head }
+      places.append((pr.id, pr.repo, pr.head, folders, main))
+    }
+    Task.detached(priority: .utility) {
+      var found: [Int: AgentSession] = [:]
+      for p in places { if let s = owned["\(p.repo.lowercased())|\(p.head)"] { found[p.id] = s } }
+      let open = places.filter { found[$0.id] == nil && !$0.folders.isEmpty }
+      if !open.isEmpty {
+        let hits = await Writers.find(open.map { ($0.id, $0.main, $0.head, $0.folders) }, kinds: kinds)
+        for (id, s) in hits { found[id] = s }
+      }
+      let all = found
+      await MainActor.run {
+        if self.byPR != all { self.byPR = all }
+        self.scanning = false
+      }
+    }
+  }
+
+  /// For each branch, the newest session of any of these agents that worked in one of its folders while the
+  /// branch had work: from an hour before its first commit on. One agent process each, asked about every folder.
+  nonisolated static func find(_ places: [(id: Int, main: String, head: String, folders: [String])], kinds: [AgentKind]) async -> [Int: AgentSession] {
+    var found: [Int: AgentSession] = [:]
+    for kind in kinds {
+      guard let c = await ACPConn.open(kind) else { continue }
+      defer { c.close() }
+      guard c.canList else { continue }
+      for p in places {
+        let since = branchStart(p.main, p.head).map { $0.addingTimeInterval(-3600) } ?? .distantPast
+        for f in p.folders {
+          guard let s = await c.sessions(cwd: f).first(where: { $0.updated >= since && same($0.cwd, f) }) else { continue }
+          if (found[p.id]?.updated ?? .distantPast) < s.updated { found[p.id] = s }
+        }
+      }
+    }
+    return found
+  }
+
+  nonisolated static func same(_ a: String, _ b: String) -> Bool {
+    URL(fileURLWithPath: a).standardized.resolvingSymlinksInPath().path == URL(fileURLWithPath: b).standardized.resolvingSymlinksInPath().path
+  }
+
+  /// When the branch's first own commit was made, against the repository's main branch.
+  nonisolated static func branchStart(_ folder: String, _ branch: String) -> Date? {
+    let p = Process(), out = Pipe()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+    p.arguments = ["-C", folder, "log", "--format=%ct", "origin/HEAD..\(branch)"]
+    p.standardOutput = out
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return nil }
+    let d = out.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    let last = String(data: d, encoding: .utf8)?.split(separator: "\n").last
+    return last.flatMap { TimeInterval($0) }.map { Date(timeIntervalSince1970: $0) }
+  }
+
+  /// The handle a cloud agent answers to in a pull request comment, read from who opened the pull request.
+  static func cloudHandle(_ login: String) -> String? {
+    let l = login.lowercased()
+    if l.hasPrefix("copilot") { return "@copilot" }
+    if l.contains("devin") { return "@devin-ai-integration" }
+    if l.contains("codex") || l.contains("chatgpt") { return "@codex" }
+    if l.hasPrefix("claude") { return "@claude" }
+    if l.hasPrefix("cursor") { return "@cursor" }
+    return nil
+  }
+}
+
+/// One turn Perch drives in an agent's session: a review sent back, or a task started. It shows what the agent
+/// says and does, and asks you when the agent asks for permission.
+@MainActor
+final class AgentRun: ObservableObject, Identifiable {
+  enum State: Equatable { case starting, working, done, failed(String), stopped }
+  struct Ask: Identifiable {
+    let id = UUID()
+    let title: String
+    let options: [(id: String, name: String, allow: Bool)]
+    let answer: (String?) -> Void
+  }
+
+  let id = UUID()
+  let kind: AgentKind
+  let title: String
+  let prID: Int?
+  let cwd: String
+  @Published private(set) var sessionId: String?
+  @Published private(set) var state: State = .starting
+  @Published private(set) var said = ""
+  @Published private(set) var steps: [String] = []
+  @Published var ask: Ask?
+  let started = Date()
+  private var conn: ACPConn?
+
+  init(kind: AgentKind, title: String, prID: Int?, cwd: String, sessionId: String? = nil) {
+    self.kind = kind; self.title = title; self.prID = prID; self.cwd = cwd; self.sessionId = sessionId
+  }
+
+  var busy: Bool { state == .starting || state == .working }
+
+  /// Picks the session up (or starts one when there is none) and sends the prompt. Returns the session's id once
+  /// the agent took the prompt, nil when it could not start.
+  func begin(_ prompt: String, onSession: ((String) -> Void)? = nil) {
+    Task {
+      guard let c = await ACPConn.open(kind, cwd: cwd) else { state = .failed("\(kind.title) did not start"); return }
+      conn = c
+      c.onUpdate = { [weak self] u in Task { @MainActor in self?.update(u) } }
+      c.onAsk = { [weak self] params in
+        await withCheckedContinuation { (k: CheckedContinuation<String?, Never>) in
+          Task { @MainActor in
+            guard let self else { k.resume(returning: nil); return }
+            self.asked(params) { k.resume(returning: $0) }
+          }
+        }
+      }
+      c.onExit = { [weak self] in Task { @MainActor in if self?.busy == true { self?.state = .failed("\(self?.kind.title ?? "The agent") quit") } } }
+      let sid: String
+      if let have = sessionId {
+        guard await c.reopen(AgentSession(kind: kind, id: have, cwd: cwd, title: title, updated: Date()), mcp: PerchTools.servers) else {
+          state = .failed("Could not pick up the session"); c.close(); return
+        }
+        sid = have
+      } else {
+        guard let new = await c.newSession(cwd: cwd, mcp: PerchTools.servers) else { state = .failed("Could not start a session"); c.close(); return }
+        sid = new
+        sessionId = new
+      }
+      onSession?(sid)
+      state = .working
+      let stop = await c.prompt(sid, prompt)
+      if state == .stopped { c.close(); return }
+      state = stop == nil || stop == "error" ? .failed("The turn ended with an error") : .done
+      c.close()
+      conn = nil
+      AgentRuns.shared.finished(self)
+    }
+  }
+
+  func stop() {
+    if let sid = sessionId { conn?.cancel(sid) }
+    ask?.answer(nil)
+    ask = nil
+    state = .stopped
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [conn] in conn?.close() }
+  }
+
+  private func update(_ params: [String: Any]) {
+    guard let u = params["update"] as? [String: Any], let kind = u["sessionUpdate"] as? String else { return }
+    switch kind {
+    case "agent_message_chunk":
+      if let t = (u["content"] as? [String: Any])?["text"] as? String { said += t; if said.count > 8000 { said = String(said.suffix(6000)) } }
+    case "tool_call":
+      if let t = u["title"] as? String, !t.isEmpty { steps.append(t); if steps.count > 40 { steps.removeFirst() } ; said += said.isEmpty || said.hasSuffix("\n") ? "" : "\n" }
+    default: break
+    }
+  }
+
+  private func asked(_ params: [String: Any], answer: @escaping (String?) -> Void) {
+    let call = params["toolCall"] as? [String: Any]
+    let title = call?["title"] as? String ?? "The agent asks to go on"
+    let options = (params["options"] as? [[String: Any]] ?? []).compactMap { o -> (String, String, Bool)? in
+      guard let id = o["optionId"] as? String else { return nil }
+      return (id, o["name"] as? String ?? id, (o["kind"] as? String ?? "").hasPrefix("allow"))
+    }
+    ask = Ask(title: title, options: options.map { (id: $0.0, name: $0.1, allow: $0.2) }) { [weak self] pick in
+      self?.ask = nil
+      answer(pick)
+    }
+    AgentRuns.shared.needsYou(self)
+  }
+}
+
+/// Every turn Perch is driving, newest first. Finished ones stay a while so you can read what the agent said.
+@MainActor
+final class AgentRuns: ObservableObject {
+  static let shared = AgentRuns()
+  @Published private(set) var all: [AgentRun] = []
+  var onNeedsYou: ((AgentRun) -> Void)?
+  var onFinished: ((AgentRun) -> Void)?
+
+  func run(for prID: Int) -> AgentRun? { all.first { $0.prID == prID } }
+  var working: [AgentRun] { all.filter(\.busy) }
+
+  @discardableResult
+  func start(kind: AgentKind, title: String, prID: Int?, cwd: String, session: String?, prompt: String, onSession: ((String) -> Void)? = nil) -> AgentRun {
+    let r = AgentRun(kind: kind, title: title, prID: prID, cwd: cwd, sessionId: session)
+    all.insert(r, at: 0)
+    r.begin(prompt, onSession: onSession)
+    let cut = Date().addingTimeInterval(-6 * 3600)
+    all.removeAll { !$0.busy && $0.started < cut }
+    objectWillChange.send()
+    return r
+  }
+
+  func needsYou(_ r: AgentRun) { objectWillChange.send(); onNeedsYou?(r) }
+  func finished(_ r: AgentRun) { objectWillChange.send(); onFinished?(r) }
+}

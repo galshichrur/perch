@@ -85,7 +85,7 @@ struct CloseCard: View {
 extension Relay {
   /// What the chat that wrote a pull request hears when it is closed.
   static func closed(number: Int, repo: String, words: String) -> String {
-    var out = "Pull request #\(number) in \(repo), the one this chat opened, was just closed by the person who reviews it."
+    var out = "Pull request #\(number) in \(repo), the one you opened in this conversation, was just closed by the person who reviews it."
     out += words.isEmpty ? " They gave no reason." : "\n\nTheir reason: \(words)"
     out += "\n\nDo not reopen it and do not push to its branch. If the reason points to a better way to do this, say so in one or two sentences and wait for an answer."
     return out
@@ -95,7 +95,10 @@ extension Relay {
 extension PRStore {
   /// Asks why in a small card, then closes the pull request with that reason as its last comment, and tells its chat.
   func close(_ pr: PR) {
-    let chat = chats[pr.id]?.first { !$0.archived } ?? chats[pr.id]?.first
+    // The session that wrote it, found on this Mac whichever app ran it, comes before a T3 Code chat.
+    let writer = demo ? nil : Writers.shared.byPR[pr.id]
+    let chat = writer.map { Chat(id: $0.id, title: $0.title.isEmpty ? $0.kind.title : "\($0.kind.title): \($0.title)", updated: $0.updated, working: $0.live, archived: false) }
+      ?? chats[pr.id]?.first { !$0.archived } ?? chats[pr.id]?.first
     let form = CloseForm(tell: chat != nil)
     Task {
       guard await Asking.card(CloseCard(pr: pr, chat: chat, form: form), width: 380) else { return }
@@ -110,14 +113,18 @@ extension PRStore {
         return
       }
       var told = false
-      if form.tell, let chat, !demo {
+      if form.tell, let writer, !writer.live {
+        AgentRuns.shared.start(kind: writer.kind, title: "#\(pr.number) closed", prID: pr.id, cwd: writer.cwd, session: writer.id,
+                               prompt: Relay.closed(number: pr.number, repo: pr.repo, words: words))
+        told = true
+      } else if form.tell, writer == nil, let chat, !demo {
         // Reviews of it may have gone to a chat of its own, when the first was busy. That one is working on it now.
         let own = fixers[String(pr.id)]
         let to = await Task.detached(priority: .userInitiated) { own.flatMap { T3.state(of: $0) == nil ? nil : $0 } }.value ?? chat.id
         told = await T3.send(to, Relay.closed(number: pr.number, repo: pr.repo, words: words))
       }
       Feel.play(.step)
-      flash(told || (demo && form.tell && chat != nil) ? "Closed #\(pr.number) and told the chat why" : "Closed #\(pr.number)", for: 4)
+      flash(told || (demo && form.tell && chat != nil) ? "Closed #\(pr.number) and told its agent why" : "Closed #\(pr.number)", for: 4)
       leave(pr.id)
     }
   }
