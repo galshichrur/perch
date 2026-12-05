@@ -47,7 +47,6 @@ figure img+img{margin-top:.75rem}
 figure img.fit{width:auto;margin-inline:auto;border-radius:1rem}
 figure:has(img.fit){padding:clamp(1.5rem,5vw,3rem) 1rem}
 figcaption{color:var(--dim);font-size:.9375rem;line-height:1.5;text-align:center;margin-top:1rem;text-wrap:balance}
-.prose.cover{padding-top:2.5rem}.prose.cover figure{margin-top:0}
 /* numbers set large, the source under them */
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(11rem,1fr));gap:6px;margin:1.75rem 0 0}
 .stats div{background:var(--card);border-radius:1.25rem;padding:1.4rem 1.5rem}
@@ -100,13 +99,17 @@ a.card:hover{transform:translateY(-2px)}
 .post:hover b{text-decoration-color:#ffffff80}
 .post span{display:block;margin-top:.4rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
 @media (max-width:560px){.post{grid-template-columns:1fr;gap:.35rem;padding:1.35rem 0}}
-/* the newest post with a picture leads the list */
-.lead-post{display:block;margin-bottom:2.5rem}
-.lead-post img{width:100%;border-radius:1.25rem;background:var(--deep);transition:transform .3s cubic-bezier(.22,1,.36,1)}
-.lead-post:hover img{transform:scale(1.01)}
-.lead-post time{display:block;margin-top:1.25rem;color:var(--dim);font-size:.9375rem}
-.lead-post b{display:block;margin-top:.4rem;font-size:clamp(1.5rem,3vw,1.875rem);font-weight:600;line-height:1.15;letter-spacing:-.03em;text-wrap:balance}
-.lead-post span{display:block;margin-top:.5rem;color:var(--soft);line-height:1.5;text-wrap:pretty}
+/* a blog post reads like an article: pictures sit in the text column, with no frame around them */
+.prose.article figure{margin:2rem 0 0;padding:0;background:none;border-radius:0;overflow:visible}
+.prose.article figure img{border-radius:.5rem;box-shadow:0 0 0 1px var(--line)}
+.prose.article figure img.fit{margin-inline:0}
+.prose.article figure:has(img.fit){padding:0}
+.prose.article figcaption{text-align:left;margin-top:.6rem;font-size:.875rem}
+.prose.article .stats{gap:0 1.5rem}
+.prose.article .stats div{background:none;border-radius:0;border-top:1px solid var(--line);padding:1rem 0 0}
+.prose.article .stats b{font-size:1.75rem}
+.prose.article .stats div:first-child b{color:#fff}
+.prose.article p.big{font-size:1.25rem;margin:2rem 0 0}
 footer{max-width:72.5rem;margin:5rem auto 0;padding:2.5rem 1.25rem 3.5rem;display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:2rem;border-top:1px solid var(--line);color:var(--soft);font-size:.9375rem}
 footer .brand{display:flex;align-items:center;gap:.55rem;font-weight:600;font-size:1.0625rem;letter-spacing:-.02em;color:#fff}
 footer .brand img{border-radius:.4rem}

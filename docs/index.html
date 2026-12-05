@@ -1080,23 +1080,6 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
   </div>
 </section>
 
-<section id="tasks" class="epic">
-  <div class="track">
-    <div class="pn sky scene">
-      <img loading="lazy" src="img/coast.webp" width="2400" height="3214" alt="A black sand beach in Iceland in summer, looking straight to the horizon: green slopes on the left, wet black sand in the middle and white surf from a dark sea on the right, under a heavy sky">
-      <div class="world">
-      <div class="skytx">
-        <h2>The models are ready. AGI is the <u>software</u>.</h2>
-        <p class="sub">One line in. A pull request out.</p>
-      </div>
-      <div class="rise">
-        <div class="board" aria-hidden="true"><div class="w" data-app="tasks" style="--u:1.15"></div></div>
-      </div>
-      </div>
-    </div>
-  </div>
-</section>
-
 <section id="quick" class="row flip">
   <div class="pn vis wall peeking"><div class="quick" aria-hidden="true"><div class="peek" data-app="peek"></div></div><div class="keys" aria-hidden="true"><kbd>⌥</kbd><kbd>Space</kbd></div></div>
   <div class="pn ptx">
@@ -1260,19 +1243,13 @@ function rows(gs){return gs.map(function(g){return '<div class="grp'+(g.stack?" 
   return '<div class="prow"'+(r[3]?' data-k="'+r[3]+'"':"")+'>'+mk(r[1])+'<span>'+r[0]+'</span><time>'+r[2]+'</time></div>'}).join("")+'</div>'}).join("")}
 function side(on,servers){
   function r(k,ic,t,n,c){return '<div class="sr0'+(on===k?" on":"")+'" data-s="'+k+'">'+svg(ic)+'<span>'+t+'</span><b'+(c?' style="color:'+c+'"':"")+'>'+n+'</b></div>'}
-  return '<div class="side"><div class="lights"><i></i><i></i><i></i></div>'+r("finish","flag","Finish line",3,C.amber)+r("mine","pr","My PRs",16)+r("review","eye","Review",4,C.blue)+r("tasks","list","Tasks",2,C.amber)+
+  return '<div class="side"><div class="lights"><i></i><i></i><i></i></div>'+r("finish","flag","Finish line",3,C.amber)+r("mine","pr","My PRs",16)+r("review","eye","Review",4,C.blue)+
    '<div class="sr0" style="margin-top:1.1em"><span class="tiles"><i style="--c:#7d54f2"></i><i style="--c:#3dd996"></i><i style="--c:#ff6b57"></i><i style="--c:#ffd140"></i></span><span>Wrapped</span><b>2026</b></div><div class="grow"></div>'+
    (servers?'<div class="lab">Servers</div><div class="proj">atlas-web<u></u></div><div class="srv"><i></i>main<b>:3000</b></div><div class="srv"><i></i>offline-sync<b>:3010</b></div><div class="proj">atlas-api<u></u></div><div class="srv"><i></i>main<b>:5173</b></div>':"")+
    '<div class="tools">'+svg("team")+svg("turn")+svg("gear")+'</div></div>'}
 var CHIPS='<div class="chips"><span class="on">Everyone <em>4</em></span><span><i style="--c:#9b6fd6"></i>mira <em>2</em></span><span><i style="--c:#5fbf9a"></i>jonas <em>1</em></span><span><i style="--c:#5b8def"></i>leo <em>1</em></span></div>';
 function listView(k,title,gs,chips,on){return '<div class="view'+(k===on?"":" off")+'" data-v="'+k+'"><div class="col"><div class="ttl">'+title+'<small>All repositories</small></div>'+(chips||"")+'<div class="repo">atlas<b>7</b></div>'+rows(gs)+'</div></div>'}
-function trow(t,s,tm,k){var m=s==="work"?'<i class="mk dot" style="--c:'+C.blue+'"></i>':s==="plan"?'<i class="mk ring" style="--c:'+C.blue+'"></i>':s==="queue"?'<i class="mk ring dash" style="--c:#8a8a90"></i>':mk(s);
   return '<div class="prow"'+(k?' data-k="'+k+'"':"")+'>'+m+'<span>'+t+'</span><time>'+tm+'</time></div>'}
-function tasksView(on){return '<div class="view'+(on==="tasks"?"":" off")+'" data-v="tasks"><div class="col"><div class="ttl">Tasks</div>'+
-  '<div class="newtask">'+svg("plus")+'<span class="typed" data-ph="What do you want done?"></span><u>atlas</u></div>'+
-  '<div class="grp"><div class="gh">Needs you</div><div class="slot" data-slot="needs"></div>'+trow("Invoices download as PDF","green","6m")+trow("Retry failed webhooks","ask","14m")+'</div>'+
-  '<div class="grp"><div class="gh">Waiting</div><div class="slot" data-slot="wait"></div>'+trow("Faster cold start of the dashboard","work","3m")+trow("Search remembers the last filter","blue","48m")+trow("Empty state for a new workspace","queue","2m")+'</div>'+
-  '<div class="gh">Done<b>2</b></div></div></div>'}
 function frow(c,ic,t,note,logo,lc,pill,go,k){return '<div class="prow fx"'+(k?' data-k="'+k+'"':'')+'><i class="mk" style="--c:'+C[c]+'">'+svg(ic)+'</i>'+(logo?'<svg class="ag" style="color:'+lc+'"><use href="#'+logo+'"/></svg>':'')+'<span>'+t+'</span><em>'+note+'</em><u class="fp'+(go?' ok':'')+'">'+pill+'</u></div>'}
 function finishView(on){return '<div class="view'+(on==="finish"?"":" off")+'" data-v="finish"><div class="col"><div class="ttl">Finish line<small>3 need you</small></div>'+
   '<div class="grp"><div class="gh">On this Mac</div>'+frow("blue","pr","Export invoices as CSV","3 commits, no pull request","","","Land it",1)+'</div>'+
@@ -1281,7 +1258,7 @@ function finishView(on){return '<div class="view'+(on==="finish"?"":" off")+'" d
   '<div class="grp"><div class="gh">Send back</div>'+frow("amber","back","Download an invoice as PDF","sam asked for changes","l-openai","#fff","Send back",0,"pdf")+frow("red","x","Queue edits while offline","Claude Code is on it","l-claude","#d97757","Working")+'</div>'+
   '<div class="gh">Waiting<b>4</b></div></div></div>'}
 function cursor(){return '<svg class="cur" viewBox="0 0 24 24"><path d="M5 3l14 8.500-6.200 1.300L9.600 19z" fill="#fff" stroke="#000" stroke-width="1.200" stroke-linejoin="round"/></svg>'}
-function app(on,servers){on=on||"mine";return '<div class="app">'+side(on,servers)+'<div class="pane">'+finishView(on)+listView("mine","My PRs",MINE,"",on)+listView("review","Review",REVIEW,CHIPS,on)+tasksView(on)+prView()+cursor()+'</div></div>'}
+function app(on,servers){on=on||"mine";return '<div class="app">'+side(on,servers)+'<div class="pane">'+finishView(on)+listView("mine","My PRs",MINE,"",on)+listView("review","Review",REVIEW,CHIPS,on)+prView()+cursor()+'</div></div>'}
 
 function who(l,c,n,t,tag,tc){return '<div class="who"><i style="--c:'+c+'">'+l+'</i><b>'+n+'</b>'+t+(tag?'<u style="--c:'+tc+'">'+tag+'</u>':"")+'</div>'}
 function chk(c,ic,n,t){return '<div class="chk"><i style="--c:'+c+'">'+svg(ic)+'</i>'+n+'<b>'+t+'</b></div>'}
@@ -1379,26 +1356,6 @@ document.querySelectorAll(".turns").forEach(function(ul){var box=document.getEle
   ul.querySelectorAll("li").forEach(function(li,i){li.addEventListener("mouseenter",function(){mark(i)});li.addEventListener("focus",function(){mark(i)});li.addEventListener("click",function(){mark(i)})});
   ul.addEventListener("mouseleave",function(){mark(-1)})});
 
-/* tasks: one line in, a plan, an agent, a pull request back */
-var tb=document.querySelector("#tasks .board");
-if(tb){var twin=tb.querySelector(".app"),steps=document.querySelectorAll("#tasks .flow li");
-  function step(i){steps.forEach(function(s,n){s.classList.toggle("on",n===i);s.classList.toggle("done",n<i)})}
-  if(still){step(3)}else(async function(){var g0=gate(tb),t=async function(ms){await g0(ms);while(tb.closest(".live"))await wait(250)},inp=twin.querySelector(".typed"),box=twin.querySelector(".newtask"),sw=twin.querySelector('[data-slot=wait]'),sn=twin.querySelector('[data-slot=needs]');
-    for(;;){sw.innerHTML="";sn.innerHTML="";inp.textContent="";step(0);
-      await t(1400);box.classList.add("on");await type(inp,"Dark mode for the invoice PDF",t,46);
-      await t(700);inp.textContent="";box.classList.remove("on");sn.innerHTML=trow("Dark mode for the invoice PDF","plan","now","new");var r=sn.firstChild;r.classList.add("in");step(1);
-      await t(2600);r.remove();sw.innerHTML=trow("Dark mode for the invoice PDF","work","now","new");r=sw.firstChild;r.classList.add("in");step(2);
-      await t(3400);r.remove();sn.innerHTML=trow("Dark mode for the invoice PDF","green","now","new");r=sn.firstChild;r.classList.add("in");r.querySelector(".mk").classList.add("pop");step(3);
-      await t(4200);}
-  })();
-  /* inside the scroll scene the same story is driven by the scroll position, not by a clock */
-  (function(){var inp=twin.querySelector(".typed"),box=twin.querySelector(".newtask"),sw=twin.querySelector('[data-slot=wait]'),sn=twin.querySelector('[data-slot=needs]'),T="Dark mode for the invoice PDF",last=-1,ln=-1;
-    tb._scrub=function(p){var ph=p<.08?0:p<.46?1:p<.64?2:p<.82?3:4,n=ph===1?Math.min(T.length,Math.round((p-.08)/.32*T.length)):0;
-      if(n!==ln){ln=n;inp.textContent=T.slice(0,n)}
-      if(ph===last)return;last=ph;box.classList.toggle("on",ph===1);sw.innerHTML="";sn.innerHTML="";if(ph<2)return;
-      var s=ph===3?sw:sn;s.innerHTML=trow(T,ph===2?"plan":ph===3?"work":"green","now","new");var r=s.firstChild;r.classList.add("in");if(ph===4)r.querySelector(".mk").classList.add("pop")}})();
-}
-
 /* your own AI: the list before and after it reads it */
 var aib=document.querySelector("#ai .demo");
 if(aib){var chips=document.querySelectorAll("#ai .pick button"),run=0;
@@ -1411,24 +1368,6 @@ if(aib){var chips=document.querySelectorAll("#ai .pick button"),run=0;
     aib.classList.remove("busy")}
   chips.forEach(function(b){b.addEventListener("click",function(){chips.forEach(function(x){x.setAttribute("aria-pressed",x===b)});aib.querySelector(".by").textContent=b.dataset.n;var u=aib.querySelector(".tag .lg");u.style.color=b.dataset.c;u.firstElementChild.setAttribute("href","#"+b.dataset.l);still?done():play(function(ms){return wait(ms)})})});
   if(still)done();else{var first=true;seen(aib,function(v){if(v&&first){first=false;play(function(ms){return wait(ms)})}})}
-}
-
-/* good news: the pills arrive under the menu bar */
-var nb=document.querySelector("#news .strip");
-if(nb){var pills=nb.querySelectorAll(".herald"),conf=nb.querySelector(".conf"),dots=nb.querySelectorAll(".bar .me i");
-  if(still)pills.forEach(function(p){p.classList.add("on")});else(async function(){var t=gate(nb);
-    for(;;){pills.forEach(function(p){p.classList.remove("on")});dots.forEach(function(d,i){d.style.setProperty("--c",[C.grey,C.amber,C.red][i])});
-      await t(1200);pills[0].classList.add("on");conf.classList.remove("go");void conf.offsetWidth;conf.classList.add("go");dots[0].style.setProperty("--c",C.green);
-      await t(2400);pills[1].classList.add("on");
-      await t(1800);pills[2].classList.add("on");
-      await t(4200);}
-  })();
-  /* inside the scroll scene the same story is driven by the scroll position, not by a clock */
-  (function(){var inp=twin.querySelector(".typed"),box=twin.querySelector(".newtask"),sw=twin.querySelector('[data-slot=wait]'),sn=twin.querySelector('[data-slot=needs]'),T="Dark mode for the invoice PDF",last=-1,ln=-1;
-    tb._scrub=function(p){var ph=p<.08?0:p<.46?1:p<.64?2:p<.82?3:4,n=ph===1?Math.min(T.length,Math.round((p-.08)/.32*T.length)):0;
-      if(n!==ln){ln=n;inp.textContent=T.slice(0,n)}
-      if(ph===last)return;last=ph;box.classList.toggle("on",ph===1);sw.innerHTML="";sn.innerHTML="";if(ph<2)return;
-      var s=ph===3?sw:sn;s.innerHTML=trow(T,ph===2?"plan":ph===3?"work":"green","now","new");var r=s.firstChild;r.classList.add("in");if(ph===4)r.querySelector(".mk").classList.add("pop")}})();
 }
 
 /* wrapped: the cards turn */
@@ -1535,20 +1474,6 @@ fetch("https://api.github.com/repos/galshichrur/perch/releases/latest").then(fun
   var f=z.parentNode;f.addEventListener("pointermove",function(e){x=e.clientY>z.getBoundingClientRect().top?e.clientX:null;if(!raf)raf=requestAnimationFrame(draw)});
   f.addEventListener("pointerleave",function(){x=null;if(!raf)raf=requestAnimationFrame(draw)})})();
 
-/* the scroll scene of the Tasks card: one number from the scroll drives the picture, the words and the window */
-(function(){var tr=document.querySelector(".track");if(!tr||matchMedia("(prefers-reduced-motion:reduce)").matches)return;var sc=tr.querySelector(".scene"),img=sc.querySelector("img"),bd=sc.querySelector(".board"),/* a window taller than the page cap (zoomed out) gets the plain tall card: the pinned scene would leave an empty band under it */mq=matchMedia("(min-width:62.01rem) and (min-height:34rem) and (max-height:1400px)"),raf=0,TH=24;
-  var sh=document.createElement("div");sh.className="shade";sc.insertBefore(sh,sc.querySelector(".world"));
-  function cl(x){return x<0?0:x>1?1:x}function seg(t,a,b){return cl((t-a)/(b-a))}function ez(x){return x*x*(3-2*x)}
-  function draw(){raf=0;var on=mq.matches;tr.classList.toggle("live",on);if(!on)return;
-    var r=tr.getBoundingClientRect(),h=sc.offsetHeight,t=cl((sc.offsetTop-tr.offsetTop)/(r.height-h));
-    var max=Math.max(0,img.offsetHeight*1.04-h),s=sc.style;
-    var e=ez(seg(t,0,.46));
-    var base=Math.min(max,img.offsetHeight*.11);s.setProperty("--sy",(-(base+e*Math.min(max-base,h*.5))).toFixed(1)+"px");
-    s.setProperty("--th",((1-e)*TH).toFixed(2)+"deg");
-    s.setProperty("--b",seg(e,.35,1).toFixed(3));
-    if(bd._scrub)bd._scrub(seg(t,.5,.97))}
-  function ask(){if(!raf)raf=requestAnimationFrame(draw)}
-  addEventListener("scroll",ask,{passive:true});addEventListener("resize",ask);img.addEventListener("load",ask);draw()})();
 </script>
 </body>
 </html>
