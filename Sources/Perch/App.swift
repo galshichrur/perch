@@ -717,6 +717,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       }
       return
     }
+    if let i = args.firstIndex(of: "--askshot"), args.count > i + 1 {
+      // Shows the card Perch asks with, over the window, and takes a picture of it.
+      window.makeKeyAndOrderFront(nil)
+      Task { @MainActor in
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        Task { _ = await Asking.ask(.links, title: "Open pull request links in Perch?",
+                                    body: "Perch keeps GitHub pull request links. Every other link goes straight to Safari. macOS asks you to confirm.",
+                                    allow: "Continue", once: false) }
+        try? await Task.sleep(nanoseconds: 1_200_000_000)
+        typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        if let w = Asking.panel, let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+           let shot = unsafeBitCast(sym, to: Fn.self)(.null, 1 << 3, UInt32(w.windowNumber), 1 << 0)?.takeRetainedValue(),
+           let png = NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:]) {
+          try? png.write(to: URL(fileURLWithPath: args[i + 1]))
+        }
+        exit(0)
+      }
+      return
+    }
     if let i = args.firstIndex(of: "--settingsshot"), args.count > i + 1 {
       // Opens Settings as a user does and takes a picture of the real window, with its glass.
       window.makeKeyAndOrderFront(nil)

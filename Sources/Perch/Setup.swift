@@ -70,11 +70,12 @@ struct SetupView: View {
 
   /// The parts of Settings as a page in the app shows them, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, repos, runs, slack, ai, t3, memory, sounds
+    case general, connections, repos, runs, slack, ai, t3, memory, sounds
     var id: String { rawValue }
     var name: String {
       switch self {
       case .general: return "General"
+      case .connections: return "Connections"
       case .repos: return "Repositories"
       case .runs: return "Local runs"
       case .slack: return "Slack"
@@ -87,6 +88,7 @@ struct SetupView: View {
     var icon: String {
       switch self {
       case .general: return "gearshape"
+      case .connections: return "link"
       case .repos: return "shippingbox"
       case .runs: return "play"
       case .slack: return "paperplane"
@@ -352,6 +354,7 @@ struct SetupView: View {
             Text(tab.v.name).font(.system(size: Zoom.s * 28, weight: .bold))
             switch tab.v {
             case .general: sLook; s8; s10; s11; s1
+            case .connections: ConnectionsBody { tab.v = $0 }
             case .repos: s2; s3
             case .runs: s4
             case .slack: s5
@@ -489,6 +492,9 @@ struct SetupView: View {
       }
       projects.v.append(Project(name: url.lastPathComponent, folder: url.path, runs: runs))
     }
+    // A folder on the Desktop, in Documents or on another disk: say why now, so the macOS question that follows makes sense.
+    let picked = panel.urls.map(\.path)
+    Task { await Guarded.ask(for: picked) }
   }
 
   private func note(_ text: String) -> some View {
@@ -535,13 +541,37 @@ struct SetupView: View {
     })
     d.set(clean(channel.v), forKey: "slackChannel")
     Secret.save("slack-token", clean(token.v))
-    Assistant.choose(assistant.v)
-    if links.v != (Links.wanted && Links.active) {
-      Links.wanted = links.v
-      if links.v { Links.take() } else { Links.giveBack() }
+    // Anything that reaches outside Perch is said first, in a small card, and only then done.
+    let (ai, link, startup, relayOn) = (assistant.v, links.v, login.v, relay.v)
+    let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
+    Task { @MainActor in
+      if let a = ai, a != Assistant.current {
+        let ok = await Asking.ask(.ai, key: "ai." + a.rawValue, title: "Let Perch use \(a.name)?",
+                                  body: "It runs on this Mac with your own sign-in, to read pull requests and sum them up.",
+                                  allow: "Use \(a.name)")
+        Assistant.choose(ok ? a : Assistant.current)
+      } else if ai == nil { Assistant.choose(nil) }
+      if link != (Links.wanted && Links.active) {
+        if link {
+          let ok = await Asking.ask(.links, title: "Open pull request links in Perch?",
+                                    body: "Perch keeps GitHub pull request links. Every other link goes straight to \(browser). macOS asks you to confirm.",
+                                    allow: "Continue", once: false)
+          if ok { Links.wanted = true; Links.take() }
+        } else { Links.wanted = false; Links.giveBack() }
+      }
+      if startup, !LoginItem.isOn, Settings.isSetUp {
+        let ok = await Asking.ask(.login, title: "Open Perch when you log in?",
+                                  body: "It waits in the menu bar from the moment your Mac starts.",
+                                  allow: "Turn on", once: false)
+        LoginItem.set(ok)
+      } else { LoginItem.set(startup) }
+      if relayOn, !Settings.relayReviews {
+        let ok = await Asking.ask(.t3, key: "t3.relay", title: "Send reviews back to T3 Code?",
+                                  body: "When a pull request a T3 chat wrote gets a review, Perch posts it back into that chat.",
+                                  allow: "Send reviews")
+        d.set(ok, forKey: "relayReviews")
+      } else { d.set(relayOn, forKey: "relayReviews") }
     }
-    LoginItem.set(login.v)
-    d.set(relay.v, forKey: "relayReviews")
     done()
   }
 }

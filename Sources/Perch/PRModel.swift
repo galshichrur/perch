@@ -1325,6 +1325,9 @@ final class PRStore: ObservableObject {
         NotificationCenter.default.post(name: .openSettings, object: nil)
         return
       }
+      guard await Asking.ask(.slack, key: "slack." + channel, title: "Post to Slack as you?",
+                             body: "Perch posts the link to #\(pr.number) in your review channel, under your name.",
+                             allow: "Send") else { return }
       let failed = await Slack.post(pr.url, channel: channel, token: token)
       if failed == nil {
         sent.insert(pr.id)
