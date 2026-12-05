@@ -174,7 +174,6 @@ struct Sidebar: View {
   @ObservedObject var runs: RunStore
   @ObservedObject var store: PRStore
   @ObservedObject var nav: Nav
-  @ObservedObject private var board = Board.shared
 
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
@@ -184,8 +183,6 @@ struct Sidebar: View {
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil)
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil)
       row(.team, "person.2", "Team", store.team.count, nil)
-      // For those who hand work to agents. It is there, and it stays out of the way.
-      if board.canRun || !board.all.isEmpty || demo { row(.tasks, "checklist", "Tasks", board.waiting, Phase.needs.color) }
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
@@ -208,7 +205,7 @@ struct Sidebar: View {
   private func go(_ side: Side) {
     if nav.side != side { Feel.play(.step) }
     if side == .team { store.openTeam() }
-    withAnimation(.snappy(duration: 0.22)) { nav.opened = nil; nav.clash = nil; nav.task = nil; nav.memory = false; nav.side = side }
+    withAnimation(.snappy(duration: 0.22)) { nav.opened = nil; nav.clash = nil; nav.side = side }
   }
 
   private func row(_ side: Side, _ icon: String, _ title: String, _ count: Int, _ mark: Color?) -> some View {
@@ -248,14 +245,11 @@ struct Desk: View {
   let prs: PRStore
   @ObservedObject var nav: Nav
   @ObservedObject var crews: Crews
-  @ObservedObject private var board = Board.shared
 
   /// What is open over the list, if anything. Its name moves the page in and out.
   private var page: String? {
     if let c = nav.clash { return "clash\(c)" }
     if let o = nav.opened { return "pr\(o.id)" }
-    if nav.side == .tasks, nav.memory { return "memory" }
-    if nav.side == .tasks, let t = nav.task, board.find(t) != nil { return "task" + t }
     return nil
   }
 
@@ -293,8 +287,6 @@ struct Desk: View {
               Text("Pick an agent").font(.system(size: Zoom.s * 13)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
           }
-        case .tasks:
-          column { ListTitle(title: "Tasks") { EmptyView() }; TaskList(board: board, nav: nav, store: prs) }
         case .finish:
           column { ListTitle(title: "Finish line") { EmptyView() }; FinishLine(store: prs, nav: nav) }
         default:
@@ -320,14 +312,11 @@ struct Desk: View {
       HStack {
         if let c = nav.clash { ClashBar(store: prs, id: c) }
         else if let o = nav.opened { DetailBar(store: prs, pages: prs.pages, opened: o) }
-        else { TaskBar(board: board, nav: nav) }
       }
       .padding(.horizontal, z(14)).frame(maxWidth: .infinity).frame(height: titleBarHeight + z(8)).background(WindowDragArea())
       Group {
         if let c = nav.clash { ClashPage(store: prs, clashes: prs.clashPage, id: c).id(c) }
         else if let o = nav.opened { DetailView(store: prs, opened: o).id(o.id) }
-        else if nav.memory { MemoryPage(memory: Memory.shared, board: board) }
-        else if let t = nav.task { TaskPage(board: board, nav: nav, store: prs, id: t).id(t) }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
       PRFooter(store: prs, quiet: true)

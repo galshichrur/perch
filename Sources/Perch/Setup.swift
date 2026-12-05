@@ -70,7 +70,7 @@ struct SetupView: View {
 
   /// The parts of Settings as a page in the app shows them, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, connections, repos, runs, slack, ai, t3, memory, sounds
+    case general, connections, repos, runs, slack, ai, t3, sounds
     var id: String { rawValue }
     var name: String {
       switch self {
@@ -81,7 +81,6 @@ struct SetupView: View {
       case .slack: return "Slack"
       case .ai: return "AI"
       case .t3: return "Agents"
-      case .memory: return "Memory"
       case .sounds: return "Sounds and taps"
       }
     }
@@ -94,7 +93,6 @@ struct SetupView: View {
       case .slack: return "paperplane"
       case .ai: return "sparkle"
       case .t3: return "terminal"
-      case .memory: return "text.book.closed"
       case .sounds: return "speaker.wave.2"
       }
     }
@@ -347,7 +345,6 @@ struct SetupView: View {
             case .slack: s5
             case .ai: s6
             case .t3: s7
-            case .memory: MemoryBody(memory: Memory.shared, board: Board.shared)
             case .sounds: s9
             }
           }

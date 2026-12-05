@@ -23,7 +23,6 @@ Free and open source. macOS 14 or later, Apple silicon and Intel. The first star
 - **Read a PR without opening GitHub.** A click opens it in the window: description, comments, reviews, checks, commits and the diff. Pages are read ahead, so they open at once.
 - **Pull request links open in Perch.** Off by default. Turn it on in Settings, and a link to one of your pull requests, from Slack or anywhere on your Mac, opens in Perch. Every other link goes on to your browser.
 - **Review in the app.** Every pull request that waits for your review, in one list. Comment on a line, approve or ask for changes without the browser.
-- **Tasks.** Write one line. Perch plans it, hands it to the AI agent on your Mac, and the work comes back as a pull request.
 - **One click.** Merge a pull request or a whole approved stack, send a PR to Slack for review, or open a file in your editor.
 - **News on your screen.** When a reviewer approves or asks for changes, a small pill tells you, whatever app you are in.
 - **Local runs.** Start a project in several ways, pick a branch, and see every dev server that runs on your Mac, whoever started it.

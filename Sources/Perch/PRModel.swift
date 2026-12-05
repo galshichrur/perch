@@ -432,8 +432,6 @@ final class Nav: ObservableObject {
   /// With several repositories: the one the list is narrowed to, or nil for all of them.
   @Published var focus: String?
   /// On the task board: the task being read, or the memory page.
-  @Published var task: String?
-  @Published var memory = false
   /// On the review side: the one author whose pull requests the list is narrowed to.
   @Published var person: String?
   /// Sections the user folded or opened by hand, by side and repository. The rest fold when nothing in them needs you.
@@ -441,7 +439,7 @@ final class Nav: ObservableObject {
     didSet { UserDefaults.standard.set(folded, forKey: "folded") }
   }
   /// Your own pull requests, or the ones that wait for your review.
-  @Published var side: Side = CommandLine.arguments.contains("--tasks") ? .tasks : CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--team") ? .team : CommandLine.arguments.contains("--mine") ? .mine : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
+  @Published var side: Side = CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--team") ? .team : CommandLine.arguments.contains("--mine") ? .mine : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
     didSet { UserDefaults.standard.set(side.rawValue, forKey: "side") }
   }
 }

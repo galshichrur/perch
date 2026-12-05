@@ -713,8 +713,6 @@ struct PRFooter: View {
   var review = false
   var focus: String? = nil
   var quiet = false  // the quick look: nothing at all unless there is something to say
-  var tasks = false  // the task board: how many agents work and how many tasks wait on you
-  @ObservedObject private var board = Board.shared
   @ViewBuilder var body: some View {
     if !quiet || store.toast != nil || store.error != nil || store.blocked != nil { bar }
   }
@@ -723,8 +721,7 @@ struct PRFooter: View {
       Text(store.toast ?? store.error ?? store.blocked?.text ?? (store.updated.map { "Updated \($0.formatted(date: .omitted, time: .shortened))" } ?? ""))
         .lineLimit(1)
       Spacer()
-      if tasks { Text(board.all.isEmpty ? "" : "\(board.all.filter { $0.phase == .working }.count) working · \(board.waiting) for you") }
-      else if !quiet { Text(review ? "\(store.asks.filter { $0.ask?.yours == true && (focus == nil || $0.repo == focus) }.count) for you" : "\(store.prs.filter { focus == nil || $0.repo == focus }.count) open") }
+      if !quiet { Text(review ? "\(store.asks.filter { $0.ask?.yours == true && (focus == nil || $0.repo == focus) }.count) for you" : "\(store.prs.filter { focus == nil || $0.repo == focus }.count) open") }
     }
     .font(.system(size: Zoom.s * 10.5)).foregroundStyle(.tertiary)
     .padding(.horizontal, z(16)).padding(.vertical, z(7))

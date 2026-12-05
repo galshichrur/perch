@@ -145,13 +145,6 @@ if let i = CommandLine.arguments.firstIndex(of: "--clashtest"), CommandLine.argu
 }
 
 // `--t3state <chat id>` prints what a chat runs on and whether it is busy. No chat text.
-// `--tasklive <chat id>` prints where the board would put a task whose chat that is. Facts only, no chat text.
-if let i = CommandLine.arguments.firstIndex(of: "--tasklive"), CommandLine.arguments.count > i + 1 {
-  let id = CommandLine.arguments[i + 1]
-  if let l = T3.live([id])[id] { print("busy \(l.busy) asks '\(l.asks)' last '\(l.last)' branch '\(l.branch)' pr \(l.number) state '\(l.state)'") } else { print("gone") }
-  print("places \(T3.places().count) engines \(T3.engines().map(\.name))")
-  exit(0)
-}
 if let i = CommandLine.arguments.firstIndex(of: "--t3state"), CommandLine.arguments.count > i + 1 {
   if let s = T3.state(of: CommandLine.arguments[i + 1]) { print("project \(s.project.isEmpty ? "none" : "ok"), \(s.provider), \(s.model), options \(s.options), busy \(s.busy)") } else { print("no such chat") }
   exit(0)
@@ -170,20 +163,6 @@ if CommandLine.arguments.contains("--crews") {
   print("chats \(list.count), agents \(all.count), working \(all.filter { $0.state == .working }.count), with a pull request \(all.filter { !$0.prs.isEmpty }.count), stamp \(stamp.isEmpty ? "none" : "ok")")
   print(String(format: "check %.1f ms, full read %.1f ms, one agent's text %.1f ms (%d + %d characters)", a, b, c, text?.brief.count ?? 0, text?.report.count ?? 0))
   exit(0)
-}
-
-// `--plantest <request>` writes a task's plan the way the board does, and prints it.
-if let i = CommandLine.arguments.firstIndex(of: "--plantest"), CommandLine.arguments.count > i + 1 {
-  let want = CommandLine.arguments[i + 1]
-  _ = NSApplication.shared
-  Task {
-    let t = Date()
-    let o = await Assistant.current?.ask(Brief.planner, "The request:\n\(want)\n\nThe notes:\nRules:\n- Every fix comes with a test", timeout: 60)
-    if let o, let p = Brief.plan(from: o) { print("title: \(p.title)\n\n\(p.plan)") } else { print("no plan") }
-    print(String(format: "\n%.1f s, branch perch/%@", Date().timeIntervalSince(t), Brief.slug(want)))
-    exit(0)
-  }
-  dispatchMain()
 }
 
 // `--asktest` asks each AI tool on this Mac the same review question and prints what came back and how long it took.

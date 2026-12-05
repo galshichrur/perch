@@ -45,7 +45,7 @@ enum Ask: String, Codable {
   var yours: Bool { self == .new || self == .back }
 }
 
-enum Side: String { case finish, mine, review, team, agents, tasks }
+enum Side: String { case finish, mine, review, team, agents }
 
 extension PR {
   /// The color of the dot at the start of the row.
@@ -400,18 +400,15 @@ struct Face: View {
 struct SideSwitch: View {
   @ObservedObject var store: PRStore
   @ObservedObject var nav: Nav
-  @ObservedObject private var board = Board.shared
 
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
     HStack(spacing: z(2)) {
-      // Work starts as a task, becomes a pull request, and ends in a review: the sides stand in that order.
-      if T3.installed || demo { part(.tasks, "Tasks", board.waiting, Phase.needs.color) }
       part(.mine, "My PRs", store.prs.count, nil)
       part(.review, "To review", waiting, waiting > 0 ? Ask.new.color : nil)
       if T3.installed || demo { part(.agents, "Agents", 0, nil) }
       Spacer(minLength: z(8))
-      if Repos.many, nav.side != .tasks { RepoMenu(store: store, nav: nav) }
+      if Repos.many { RepoMenu(store: store, nav: nav) }
     }
     .padding(.horizontal, z(12)).padding(.top, z(4)).padding(.bottom, z(8))
   }
@@ -431,6 +428,6 @@ struct SideSwitch: View {
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
-    .help(side == .tasks ? "What you want done, each one planned and handed to an agent" : side == .mine ? "The pull requests you wrote" : side == .review ? "Pull requests of others that wait for your review" : "The agents each chat started, what they were told, and what came of it")
+    .help(side == .mine ? "The pull requests you wrote" : side == .review ? "Pull requests of others that wait for your review" : "The agents each chat started, what they were told, and what came of it")
   }
 }

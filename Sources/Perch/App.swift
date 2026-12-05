@@ -38,13 +38,10 @@ struct PeekRoot: View {
   let prs: PRStore
   @ObservedObject var nav: Nav
   @StateObject private var review: Box<Bool>
-  @StateObject private var tasks: Box<Bool>
 
   init(prs: PRStore, nav: Nav) {
     self.prs = prs; self.nav = nav
     _review = StateObject(wrappedValue: Box(nav.side == .review))
-    // The quick look is for pull requests. The task board is in the app.
-    _tasks = StateObject(wrappedValue: Box(false))
   }
 
   var body: some View {
@@ -63,8 +60,7 @@ struct PeekRoot: View {
       }
       // The list stays alive under an open pull request, so going back is instant and lands where you were.
       ZStack(alignment: .top) {
-        PRList(store: prs, nav: nav, review: review.v, fits: true).opacity(home && !tasks.v ? 1 : 0).allowsHitTesting(home && !tasks.v)
-        if home, tasks.v { TaskList(board: Board.shared, nav: nav, store: prs, fits: true) }
+        PRList(store: prs, nav: nav, review: review.v, fits: true).opacity(home ? 1 : 0).allowsHitTesting(home)
         if let c = nav.clash { ClashPage(store: prs, clashes: prs.clashPage, id: c).id(c) }
         else if let o = nav.opened { DetailView(store: prs, opened: o).id(o.id) }
       }
@@ -89,15 +85,12 @@ struct PeekRoot: View {
 struct PeekBar: View {
   @ObservedObject var store: PRStore
   @ObservedObject var review: Box<Bool>
-  var tasks: Box<Bool>? = nil  // the quick look also lists the task board
-  @ObservedObject private var board = Board.shared
   var bare = false  // under the menu bar: the two lists, and the sheet's few commands at the right
   @Namespace private var tabs
 
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
     HStack(spacing: z(2)) {
-      if tasks != nil { part(nil, "Tasks", board.waiting, Phase.needs.color) }
       part(false, "My PRs", store.prs.count, nil)
       part(true, "To review", waiting, waiting > 0 ? Ask.new.color : nil)
       Spacer(minLength: z(8))
@@ -117,13 +110,11 @@ struct PeekBar: View {
     .background { if !bare { WindowDragArea() } }
   }
 
-  /// A side of nil is the task board.
-  private func part(_ side: Bool?, _ title: String, _ count: Int, _ mark: Color?) -> some View {
-    let board = tasks?.v ?? false
-    let on = side == nil ? board : !board && review.v == side
+  private func part(_ side: Bool, _ title: String, _ count: Int, _ mark: Color?) -> some View {
+    let on = review.v == side
     return Button {
       if !on { Feel.play(.step) }
-      withAnimation(.snappy(duration: 0.16)) { tasks?.v = side == nil; if let side { review.v = side } }
+      withAnimation(.snappy(duration: 0.16)) { review.v = side }
     } label: {
       HStack(spacing: z(6)) {
         Text(title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(on ? Color.primary : Color.secondary)
@@ -168,9 +159,8 @@ struct Home: View {
           SideSwitch(store: prs, nav: nav)
           // The list stays alive under the Agents page, so it is where it was on the way back.
           ZStack(alignment: .top) {
-            PRList(store: prs, nav: nav, review: nav.side == .review).opacity(agents || nav.side == .tasks ? 0 : 1).allowsHitTesting(!agents && nav.side != .tasks)
+            PRList(store: prs, nav: nav, review: nav.side == .review).opacity(agents ? 0 : 1).allowsHitTesting(!agents)
             if agents { AgentsPage(store: prs, crews: prs.crews, pages: prs.pages, roomy: roomy) }
-            if nav.side == .tasks { TaskList(board: Board.shared, nav: nav, store: prs) }
           }
         }
         .frame(maxWidth: agents && roomy ? .infinity : wide ? z(980) : .infinity)
@@ -1092,12 +1082,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // The picture viewer is built a moment after start, so the first click on a picture finds it made.
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { PhotoViewer.warm() }
-    Herald.onOpen = { [weak self] id in
-      // News about a task opens the task. Anything else is a pull request.
-      if let t = Board.shared.noticed(id) { self?.prs.nav.side = .tasks; self?.prs.nav.memory = false; self?.prs.nav.opened = nil; self?.prs.nav.task = t; self?.raise() }
-      else { self?.prs.open(id); self?.showWindow() }
-    }
-    Board.shared.start(prs)
+    Herald.onOpen = { [weak self] id in self?.prs.open(id); self?.showWindow() }
     // An agent Perch drives that asks for permission, or finishes, says so on the screen.
     AgentRuns.shared.onNeedsYou = { [weak self] r in
       guard let id = r.prID else { return }
@@ -1122,8 +1107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       if e.window === self.window, !CommandLine.arguments.contains("--app"), self.prs.nav.clash == nil, self.prs.opened == nil {
         if self.summoned { self.dismissSummoned() } else { self.window.orderOut(nil) }
       } else if self.prs.nav.settings { self.prs.nav.settings = false
-      } else if self.prs.nav.clash != nil { self.prs.nav.clash = nil } else if self.prs.opened != nil { self.prs.opened = nil }
-      else if self.prs.nav.side == .tasks, self.prs.nav.task != nil || self.prs.nav.memory { self.prs.nav.task = nil; self.prs.nav.memory = false } else { return e }
+      } else if self.prs.nav.clash != nil { self.prs.nav.clash = nil } else if self.prs.opened != nil { self.prs.opened = nil } else { return e }
       return nil
     }
     NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1558,9 +1542,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       // `--clash` takes the picture of the conflicts page of the first pull request that has conflicts.
       // `--settings <part>` takes the picture of that part of Settings.
       if args.contains("--settings") { _ = Assistant.current; prs.nav.settings = true }
-      // `--tasks` shows the task board, `--task <n>` with that demo task open, `--memory` with the memory page.
-      if let i = args.firstIndex(of: "--task"), args.count > i + 1 { prs.nav.task = "demo" + args[i + 1] }
-      if args.contains("--memory") { prs.nav.memory = true }
       if args.contains("--clash"), let p = prs.prs.first(where: \.conflicting) { prs.openClash(p) }
       try? await Task.sleep(nanoseconds: demo ? 1_500_000_000 : 14_000_000_000)
       // `--grab` takes the picture from the screen instead, so the glass is in it. The window has to be in view
