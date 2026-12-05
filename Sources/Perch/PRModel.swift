@@ -190,7 +190,6 @@ struct PR: Identifiable, Equatable, Codable {
   private var facts: Facts { get { more ?? Facts() } set { more = newValue } }
   var createdAt: Date? { get { facts.createdAt } set { facts.createdAt = newValue } }
   var files: Int { get { facts.files } set { facts.files = newValue } }
-  var commitCount: Int { get { facts.commitCount } set { facts.commitCount = newValue } }
   /// Comments on the pull request and on its code.
   var comments: Int { get { facts.comments } set { facts.comments = newValue } }
   /// Threads on the code that nobody marked resolved.
@@ -200,7 +199,6 @@ struct PR: Identifiable, Equatable, Codable {
   var checksPassed: Int { get { facts.checksPassed } set { facts.checksPassed = newValue } }
   var checksFailed: Int { get { facts.checksFailed } set { facts.checksFailed = newValue } }
   var checksRunning: Int { get { facts.checksRunning } set { facts.checksRunning = newValue } }
-  var checksTotal: Int { checksPassed + checksFailed + checksRunning }
   /// When GitHub last saw a change on it.
   var touched: Date? { updatedAt.isEmpty ? nil : isoDate.date(from: updatedAt) }
 
@@ -213,7 +211,6 @@ struct PR: Identifiable, Equatable, Codable {
   struct Facts: Codable, Equatable {
     var createdAt: Date?
     var files = 0
-    var commitCount = 0
     var comments = 0
     var unresolved = 0
     var labels: [Tag] = []
@@ -228,7 +225,6 @@ struct PR: Identifiable, Equatable, Codable {
       let c = try d.container(keyedBy: CodingKeys.self)
       createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
       files = try c.decodeIfPresent(Int.self, forKey: .files) ?? 0
-      commitCount = try c.decodeIfPresent(Int.self, forKey: .commitCount) ?? 0
       comments = try c.decodeIfPresent(Int.self, forKey: .comments) ?? 0
       unresolved = try c.decodeIfPresent(Int.self, forKey: .unresolved) ?? 0
       labels = try c.decodeIfPresent([Tag].self, forKey: .labels) ?? []
@@ -244,7 +240,7 @@ struct PR: Identifiable, Equatable, Codable {
 /// Lean on purpose: counts and a few names, never the text of a comment. The checks come from `last`, see [[checkFields]].
 let factFields = """
 createdAt changedFiles author{login avatarUrl(size:64)} labels(first:8){nodes{name color}}
-allComments:comments{totalCount} allCommits:commits{totalCount}
+allComments:comments{totalCount}
 reviewThreads(first:50){nodes{isResolved comments{totalCount}}}
 latestReviews(first:10){nodes{author{login avatarUrl(size:64)} state}}
 reviewRequests(first:10){nodes{requestedReviewer{... on User{login avatarUrl(size:64)}}}}
@@ -264,7 +260,6 @@ extension PR {
     var f = Facts()
     f.createdAt = (o["createdAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
     f.files = o["changedFiles"] as? Int ?? 0
-    f.commitCount = total("allCommits")
     let threads = nodes(o, "reviewThreads")
     f.comments = total("allComments") + threads.reduce(0) { $0 + (($1["comments"] as? [String: Any])?["totalCount"] as? Int ?? 0) }
     f.unresolved = threads.filter { $0["isResolved"] as? Bool == false }.count
@@ -468,7 +463,8 @@ final class PRStore: ObservableObject {
   var teamList: [PR] = []
   var teamWanted = CommandLine.arguments.contains("--team") || UserDefaults.standard.bool(forKey: "teamOpened")
   var teamBusy = false
-  var teamUpdated: Date?
+  @Published var teamUpdated: Date?
+  @Published var teamError: String?
   /// The names the AI gave, one set per repository and side: "owner/name" for your own, "r:owner/name" for the ones you review.
   var namings: [String: Naming] = [:]
   var namingBusy: Set<String> = []
@@ -657,7 +653,7 @@ final class PRStore: ObservableObject {
   func settingsChanged() {
     closed = []; closedTotal = 0; closedCursor = nil; details = [:]; parsed = [:]; opened = nil
     nav.focus = nil; nav.objectWillChange.send()
-    lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
+    lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; teamError = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
     Task { await refresh() }
   }
 

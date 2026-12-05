@@ -278,13 +278,16 @@ extension PRStore {
     guard !repos.isEmpty else { return }
     teamBusy = true
     defer { teamBusy = false }
-    let fields = "number state title url updatedAt headRefName baseRefName headRefOid isDraft additions deletions reviewDecision repository{nameWithOwner} "
+    let fields = "number state title url updatedAt headRefName baseRefName headRefOid isDraft mergeable mergeStateStatus additions deletions reviewDecision repository{nameWithOwner} "
       + "last:commits(last:1){nodes{commit{statusCheckRollup{\(checkFields)}}}} \(factFields)"
     let parts = repos.enumerated().map { i, r -> String in
       let n = r.split(separator: "/")
       return "r\(i):repository(owner:\"\(n[0])\",name:\"\(n[1])\"){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...T}}}"
     }
-    guard let data = await GitHub.graphql("query{viewer{login} \(parts.joined(separator: " "))} fragment T on PullRequest{\(fields)}", [:]) else { return }
+    guard let data = await GitHub.graphql("query{viewer{login} \(parts.joined(separator: " "))} fragment T on PullRequest{\(fields)}", [:]) else {
+      if teamUpdated == nil { teamError = "The team's PRs could not be read. Perch tries again soon" }
+      return
+    }
     let me = ((data["viewer"] as? [String: Any])?["login"] as? String ?? viewer).lowercased()
     let taken = Set(askList.map(\.id)).union(lastList.map(\.id))
     var list: [PR] = []
@@ -305,6 +308,8 @@ extension PRStore {
         pr.ask = .team
         pr.plus = o["additions"] as? Int ?? 0
         pr.minus = o["deletions"] as? Int ?? 0
+        pr.conflicting = (o["mergeable"] as? String) == "CONFLICTING"
+        pr.mergeState = o["mergeStateStatus"] as? String ?? ""
         pr.take(facts: o)
         if pr.checksFailed > 0 { pr.failedChecks = "Checks failed" }
         pr.status = decision == "APPROVED" ? .approved : decision == "CHANGES_REQUESTED" ? .blocked : (pr.reviewers.contains { $0.state != "REQUESTED" } ? .waiting : .unreviewed)
@@ -313,10 +318,12 @@ extension PRStore {
     }
     teamList = list
     teamUpdated = Date()
+    teamError = nil
     let laid = layout(list, team: true)
     if laid != team { team = laid }
     nameGroups(list, team: true)
     loadStacks(list)
+    if let o = opened, let p = list.first(where: { $0.id == o.id }) { warm(p.id, stamp: p.stamp) }
   }
 
   /// The Team side with made-up work: six pull requests from three people, one of them a stack.
@@ -350,7 +357,6 @@ extension PRStore {
     if p.plus == 0, p.minus == 0 { p.plus = 24 + (k * 37) % 610; p.minus = (k * 23) % 190 }
     p.createdAt = Date().addingTimeInterval(-Double(5 + (k * 7) % 150) * 3600)
     p.files = max(1, (p.plus + p.minus) / 48)
-    p.commitCount = 1 + k % 6
     let back = p.status == .blocked || p.ask == .back
     p.unresolved = back ? 1 + k % 3 : (p.status == .waiting ? k % 2 : 0)
     p.comments = p.unresolved * 2 + k % 4 + p.rounds.count

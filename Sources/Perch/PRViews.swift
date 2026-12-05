@@ -513,9 +513,9 @@ struct PRList: View {
   @ObservedObject private var rv = Reviewing.shared
   private var shown: [PR] {
     var all = team ? store.team : review ? store.asks : store.prs
+    if Repos.many, let f = nav.focus { all = all.filter { $0.repo == f } }
     if review || team, let who = nav.person, all.contains(where: { $0.author == who }) { all = all.filter { $0.author == who } }
-    guard Repos.many, let f = nav.focus else { return all }
-    return all.filter { $0.repo == f }
+    return all
   }
   /// With several repositories, each one is a section. The ones where something needs you come first.
   private var sections: [RepoSection] {
@@ -641,13 +641,14 @@ struct PRList: View {
           }
         }
         if shown.isEmpty {
-          if store.error == nil, (team ? store.teamUpdated : review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if store.error == nil, let b = store.blocked {
+          let failed = store.error ?? (team ? store.teamError : nil)
+          if failed == nil, (team ? store.teamUpdated : review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if failed == nil, let b = store.blocked {
             VStack(spacing: z(10)) {
               Text(b.text).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
               Button("Fix on GitHub") { if let u = URL(string: b.link) { NSWorkspace.shared.open(u) } }.controlSize(.small)
             }.frame(maxWidth: .infinity).padding(.vertical, z(40))
           } else {
-            Text(store.error ?? (team ? "No other open PRs in these repositories" : review ? "Nothing waits for your review" : "No open PRs"))
+            Text(failed ?? (team ? "No other open PRs in these repositories" : review ? "Nothing waits for your review" : "No open PRs"))
               .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(40))
           }
         }
