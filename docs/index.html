@@ -952,33 +952,36 @@ body{max-width:var(--cap);margin-inline:auto}
 .conf.go i{animation:conf 1.5s var(--out) both}
 @keyframes conf{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--x),var(--y)) rotate(var(--a))}}
 
-/* works with */
-#with{margin-top:clamp(4.5rem,8vw,7rem)}
-.agents{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
-.agents li{background:var(--card);border-radius:var(--r);padding:clamp(1.5rem,2.6vw,2.25rem) 1rem;display:flex;flex-direction:column;align-items:center;gap:1rem;text-align:center}
-.agents svg{width:clamp(2.25rem,3.4vw,3rem);height:clamp(2.25rem,3.4vw,3rem)}
-.agents b{font-size:1rem;font-weight:600;letter-spacing:-.01em}
-.apps-l{text-align:center;color:var(--dim);font-size:.9375rem;margin:2.5rem 0 .9rem}
-.apps{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
-.apps li{display:inline-flex;align-items:center;gap:.55rem;height:2.5rem;padding:0 1rem 0 .85rem;border-radius:999px;background:var(--card);font-size:.9375rem;font-weight:500;white-space:nowrap}
-.apps svg{width:1.05rem;height:1.05rem;display:block}
-.apps .t3{font-style:normal;font-weight:800;font-size:.8125rem;letter-spacing:-.04em;line-height:1}
-@media (max-width:48rem){.agents{grid-template-columns:repeat(2,1fr)}.agents li:last-child{grid-column:span 2}.agents li{flex-direction:row;justify-content:center;gap:.7rem;padding:1.1rem .75rem}.agents svg{width:1.6rem;height:1.6rem}.agents b{font-size:.9375rem}}
-/* the last lap */
-.lap.steps li{padding-top:.25rem}
-.lap .tile{display:grid;place-items:center;width:2.5rem;height:2.5rem;border-radius:.75rem;background:var(--chip);margin-bottom:1.1rem}
-.lap .tile svg{width:1.25rem;height:1.25rem}
-.lap span{max-width:22rem}
-@media (max-width:48rem){.lap.steps{grid-template-columns:1fr;gap:2rem}}
-/* PR, the other kind */
-#pr{text-align:center;padding-bottom:clamp(2rem,5vw,4.5rem)}
-#pr h2{font-size:clamp(2.25rem,5.4vw,4.5rem);letter-spacing:-.045em;line-height:1.05}
-#pr button{all:unset;cursor:pointer;display:inline-block;transition:opacity .26s,translate .26s var(--out)}
-#pr button:focus-visible{outline:2px solid var(--ink);outline-offset:.3em;border-radius:.2em}
-#pr button.out{opacity:0;translate:0 .25em}
-#pr .e{display:inline-block;rotate:-8deg;margin-left:.12em;font-size:.82em}
-#pr p{font-size:1.1875rem;color:var(--soft);margin-top:1.25rem}
-@media (prefers-reduced-motion:reduce){#pr button{transition:none}}
+/* PRs, the other kind, and the agents */
+#with{margin-top:clamp(5rem,9vw,8rem);margin-bottom:clamp(6rem,10vw,9rem);text-align:center}
+.rec{position:relative;max-width:66rem;margin:0 auto;padding:clamp(4.5rem,7.5vw,7rem) clamp(1rem,6vw,6rem)}
+.lanes{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.lanes path{fill:none;stroke:#ffffff0d;stroke-width:1.5}
+.lanes path.fin{stroke:#ffffff2e;stroke-width:3;stroke-dasharray:4 4}
+.lanes .run{fill:var(--c);filter:drop-shadow(0 0 6px var(--c))}
+#with h2{font-size:clamp(2.25rem,5.4vw,4.5rem);letter-spacing:-.045em;line-height:1.05;position:relative}
+#line{all:unset;cursor:pointer;display:block;width:100%;text-align:center}
+#line:focus-visible{outline:2px solid var(--ink);outline-offset:.3em;border-radius:.2em}
+#line .wd{display:inline-block;white-space:nowrap}
+#line .wd i{font-style:normal;display:inline-block;transition:transform .5s cubic-bezier(.23,1,.32,1),opacity .4s cubic-bezier(.23,1,.32,1)}
+#line.out .wd i{opacity:0;transform:translateY(-.18em);transition-duration:.16s;transition-delay:0s!important}
+#line.pre .wd i{opacity:0;transform:translateY(.42em);transition:none}
+#line .e{display:inline-block;rotate:-8deg;margin-left:.12em;font-size:.82em}
+#line .e.lift{animation:lift .6s cubic-bezier(.23,1,.32,1)}
+@keyframes lift{40%{transform:translateY(-.22em) rotate(-10deg)}100%{transform:none}}
+.tag{font-size:1.1875rem;color:var(--soft);margin-top:1.25rem;position:relative}
+.acp{color:var(--dim);font-size:1rem;margin:clamp(1rem,2vw,1.75rem) auto 1.5rem}
+.agents{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;max-width:60rem;margin:0 auto}
+.agents li{position:relative;overflow:hidden;background:var(--card);border-radius:var(--r);padding:1.6rem .75rem 1.15rem;display:flex;flex-direction:column;align-items:center;gap:.9rem;
+  background-image:radial-gradient(circle,#ffffff09 0 1px,transparent 1.4px);background-size:6px 6px;transition:background-color .25s ease}
+.led{width:3.25rem;height:3.25rem;background:radial-gradient(circle,var(--c) 0 1.15px,transparent 1.5px) center/4px 4px;
+  -webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat;filter:drop-shadow(0 0 .4rem color-mix(in srgb,var(--c) 45%,transparent));transition:transform .3s cubic-bezier(.23,1,.32,1)}
+.agents span{font-size:.875rem;font-weight:500;color:var(--soft)}
+@media (hover:hover) and (pointer:fine){.agents li:hover{background-color:#2c2c31}.agents li:hover .led{transform:scale(1.06)}}
+.apps{display:flex;flex-wrap:wrap;justify-content:center;gap:.4rem 1.4rem;max-width:56rem;margin:1.6rem auto 0;font-size:.9375rem;color:var(--dim)}
+@media (max-width:48rem){.agents{grid-template-columns:repeat(3,1fr)}.lanes{display:none}.rec{padding:2rem 0}}
+@media (max-width:30rem){.agents{grid-template-columns:repeat(2,1fr)}.agents li:last-child{grid-column:span 2}}
+@media (prefers-reduced-motion:reduce){#line .wd i{transition:opacity .2s ease!important;transform:none!important}#line .e.lift{animation:none}}
 /* the Finish line in the window */
 .prow.fx em{font-style:normal;font-size:.86em;color:#ffffff6b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
 .prow.gone{height:0;opacity:0;overflow:hidden}
@@ -1025,24 +1028,13 @@ body{max-width:var(--cap);margin-inline:auto}
 </div>
 
 <section id="with">
-  <div class="head mid"><h2>Works with the agent you already use</h2><p>Perch talks to coding agents over ACP, the open Agent Client Protocol. It finds the session that wrote your pull request, and the review goes back to it.</p></div>
-  <ul class="agents"><li><svg class="lg" style="color:#d97757" aria-hidden="true"><use href="#l-claude"/></svg><b>Claude Code</b></li><li><svg class="lg" style="color:#fff" aria-hidden="true"><use href="#l-openai"/></svg><b>Codex</b></li><li><svg class="lg" style="color:#7aa2f7" aria-hidden="true"><use href="#l-gemini"/></svg><b>Gemini CLI</b></li><li><svg class="lg" style="color:#fff" aria-hidden="true"><use href="#l-copilot"/></svg><b>GitHub Copilot</b></li><li><svg class="lg" style="color:#fff" aria-hidden="true"><use href="#l-opencode"/></svg><b>OpenCode</b></li></ul>
-  <p class="apps-l">Wherever the session started</p>
-  <ul class="apps"><li><i class="t3" aria-hidden="true">T3</i><span>T3 Code</span></li><li><svg class="lg" aria-hidden="true"><use href="#l-zed"/></svg><span>Zed</span></li><li><svg class="lg" style="color:#3c99d4" aria-hidden="true"><use href="#l-vscode"/></svg><span>VS Code</span></li><li><svg class="i" aria-hidden="true"><use href="#i-term"/></svg><span>Terminal</span></li><li><svg class="lg" aria-hidden="true"><use href="#i-github"/></svg><span>Cloud agents, by a comment</span></li></ul>
-</section>
-
-<section id="lap">
-  <div class="head"><h2>The last lap, done for you</h2><p>Between the agent's last commit and main, three things happen. Perch does all three.</p></div>
-  <ol class="card steps lap">
-    <li><i class="tile"><svg class="i"><use href="#i-eye"/></svg></i><b>It checks</b><span>Before your agent says done, it runs Perch's check. Weaker tests and changes that are hard to undo show up while it can still fix them.</span></li>
-    <li><i class="tile"><svg class="i"><use href="#i-chat"/></svg></i><b>It sends back</b><span>A review that asks for changes goes back to the session that wrote the code, with all its context. After three rounds, it comes to you.</span></li>
-    <li><i class="tile"><svg class="i"><use href="#i-flag"/></svg></i><b>It lands</b><span>Work on your Mac with no pull request yet gets one, with the check inside. When it is clean, it merges by itself.</span></li>
-  </ol>
-</section>
-
-<section id="pr" aria-label="PR also means personal record">
-  <h2 class="pr"><button type="button" id="line" aria-live="polite"><span class="t">Chase your PRs on the track.</span><span class="e">👟</span></button></h2>
-  <p>You chase your personal records. Perch handles your pull requests.</p>
+  <div class="rec"><svg class="lanes" viewBox="0 0 1200 420" aria-hidden="true"><path d="M600 20H990A190 190 0 0 1 990 400H210A190 190 0 0 1 210 20Z"/><path d="M600 42H990A168 168 0 0 1 990 378H210A168 168 0 0 1 210 42Z"/><path d="M600 64H990A146 146 0 0 1 990 356H210A146 146 0 0 1 210 64Z"/><path class="fin" d="M600 14v52"/><circle r="5" class="run" style="--c:#5fbf77"><animateMotion dur="6s" begin="0s" repeatCount="indefinite" path="M600 42H990A168 168 0 0 1 990 378H210A168 168 0 0 1 210 42Z" id="lead"/></circle><circle r="5" class="run" style="--c:#e8973f"><animateMotion dur="8.5s" begin="-2.2s" repeatCount="indefinite" path="M600 20H990A190 190 0 0 1 990 400H210A190 190 0 0 1 210 20Z"/></circle><circle r="5" class="run" style="--c:#5b8def"><animateMotion dur="11s" begin="-6.5s" repeatCount="indefinite" path="M600 64H990A146 146 0 0 1 990 356H210A146 146 0 0 1 210 64Z"/></circle></svg>
+    <h2 class="pr"><button type="button" id="line" aria-live="polite"><span class="t">Set your PRs on the bench press.</span><span class="e">💪</span></button></h2>
+    <p class="tag">You chase your personal records. Perch handles your pull requests.</p>
+  </div>
+  <p class="acp">Works with the agent you already use, through the open Agent Client Protocol.</p>
+  <ul class="agents"><li><i class="led" data-logo="l-claude" style="--c:#d97757"></i><span>Claude Code</span></li><li><i class="led" data-logo="l-openai" style="--c:#ededed"></i><span>Codex</span></li><li><i class="led" data-logo="l-gemini" style="--c:#7aa2f7"></i><span>Gemini CLI</span></li><li><i class="led" data-logo="l-copilot" style="--c:#ededed"></i><span>Copilot</span></li><li><i class="led" data-logo="l-opencode" style="--c:#ededed"></i><span>OpenCode</span></li></ul>
+  <ul class="apps" aria-label="Apps it works with"><li>T3 Code</li><li>Orca</li><li>Conductor</li><li>Zed</li><li>VS Code</li><li>Cursor</li><li>Warp</li><li>Terminal</li><li>Devin</li><li>Cloud agents</li></ul>
 </section>
 
 <section id="look" class="row one" data-loop>
@@ -1452,14 +1444,25 @@ if(wr&&!still)(async function(){var t=gate(wr),cs=wr.children,i=0;for(;;){await 
   box.addEventListener("click",function(e){var s=e.target.closest(".sr0[data-s]");if(s)side(s.dataset.s)});
   if(seg)seg.addEventListener("click",function(e){var b=e.target.closest("button");if(b)side(b.dataset.s)})})();
 
-/* PR also means personal record: the lines take turns, and a click brings the next one. */
-(function(){var b=document.getElementById("line");if(!b)return;var t=b.querySelector(".t"),e=b.querySelector(".e");
-  var L=[["Chase your PRs on the track.","👟"],["Keep your PRs for the gym.","🏋️"],["Keep the PRs for your next sprint.","🏃"],["Set your PRs on the bench press.","💪"],["Save the PRs for leg day.","🦵"]];
-  var i=0,vis=false,busy=false;
-  function go(){if(busy)return;busy=true;i=(i+1)%L.length;b.classList.add("out");setTimeout(function(){t.textContent=L[i][0];e.textContent=L[i][1];b.classList.remove("out");busy=false},still?0:260)}
-  b.addEventListener("click",go);if(still)return;
-  if("IntersectionObserver"in window)new IntersectionObserver(function(x){vis=x[0].isIntersecting},{threshold:.4}).observe(b);
-  setInterval(function(){if(vis&&!document.hidden&&!b.matches(":hover"))go()},2800)})();
+/* PR also means personal record. The green runner crosses the finish line, the next line rises. A click does it too. */
+(function(){var b=document.getElementById("line");if(!b)return;var t=b.querySelector(".t"),e=b.querySelector(".e"),svg=document.querySelector("#with .lanes"),lead=document.getElementById("lead");
+  var L=[["Set your PRs on the bench press.","💪"],["Chase your PRs on the track.","👟"],["Keep your PRs for the gym.","🏋️"],["Keep the PRs for your next sprint.","🏃"],["Save the PRs for leg day.","🦵"]];
+  var i=0,busy=false,n;
+  function paint(text){t.innerHTML="";n=0;text.split(" ").forEach(function(w,k){var s=document.createElement("span");s.className="wd";
+    w.split("").forEach(function(c){var x=document.createElement("i");x.textContent=c;x.style.transitionDelay=(n++*18)+"ms";s.appendChild(x)});t.appendChild(s);if(k<text.split(" ").length-1)t.appendChild(document.createTextNode(" "))})}
+  paint(L[0][0]);
+  function go(){if(busy)return;busy=true;i=(i+1)%L.length;b.classList.add("out");
+    setTimeout(function(){b.classList.remove("out");b.classList.add("pre");paint(L[i][0]);e.textContent=L[i][1];void b.offsetWidth;b.classList.remove("pre");
+      setTimeout(function(){e.classList.remove("lift");void e.offsetWidth;e.classList.add("lift")},n*18+120);setTimeout(function(){busy=false},n*18+500)},still?0:170)}
+  b.addEventListener("click",go);
+  if(!svg||!svg.pauseAnimations)return;
+  if(still){svg.pauseAnimations();return}
+  var vis=false;lead&&lead.addEventListener("repeatEvent",function(){if(vis&&!document.hidden&&!b.matches(":hover"))go()});
+  if("IntersectionObserver"in window)new IntersectionObserver(function(x){vis=x[0].isIntersecting;vis?svg.unpauseAnimations():svg.pauseAnimations()},{threshold:.3}).observe(svg)})();
+/* the agents' marks, drawn in dots */
+document.querySelectorAll(".led[data-logo]").forEach(function(el){var sym=document.getElementById(el.dataset.logo);if(!sym)return;
+  var x='<svg xmlns="http://www.w3.org/2000/svg" viewBox="'+sym.getAttribute("viewBox")+'">'+sym.innerHTML.replace(/currentColor/g,"#000")+'</svg>';
+  el.style.setProperty("--m",'url("data:image/svg+xml,'+encodeURIComponent(x)+'")')});
 
 /* each part arrives once */
 (function(){if(still||!("IntersectionObserver"in window))return;var root=document.documentElement;root.classList.add("js");
