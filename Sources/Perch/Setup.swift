@@ -76,7 +76,7 @@ struct SetupView: View {
 
   /// The parts of Settings as a page in the app shows them, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, connections, repos, runs, sounds
+    case general, connections, repos, runs, sounds, keys
     var id: String { rawValue }
     var name: String {
       switch self {
@@ -85,6 +85,7 @@ struct SetupView: View {
       case .repos: return "Repositories"
       case .runs: return "Local runs"
       case .sounds: return "Sounds and taps"
+      case .keys: return "Shortcuts"
       }
     }
     var icon: String {
@@ -94,6 +95,7 @@ struct SetupView: View {
       case .repos: return "shippingbox"
       case .runs: return "play"
       case .sounds: return "speaker.wave.2"
+      case .keys: return "command"
       }
     }
   }
@@ -343,6 +345,7 @@ struct SetupView: View {
             case .repos: s2; s3
             case .runs: s4
             case .sounds: s9
+            case .keys: ShortcutsBody()
             }
           }
           .frame(maxWidth: z(700), alignment: .leading)

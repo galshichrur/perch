@@ -205,7 +205,7 @@ struct RepoMenu: View {
     let on = Binding(get: { nav.focus == repo }, set: { _ in nav.focus = repo })
     let row = Toggle(isOn: on) { Text(count > 0 ? "\(title)   \(count)" : title) }
     return Group {
-      if key <= 9 { row.keyboardShortcut(KeyEquivalent(Character("\(key)")), modifiers: .command) } else { row }
+      if key <= 9 { row.keyboardShortcut(KeyEquivalent(Character("\(key)")), modifiers: [.command, .option]) } else { row }
     }
   }
 }

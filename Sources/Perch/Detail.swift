@@ -131,7 +131,7 @@ struct DetailBar: View {
         .padding(.horizontal, desk ? z(8) : z(10)).frame(height: z(26))
         .glass(Capsule(), plain: Color.primary.opacity(0.1)).contentShape(Capsule())
       }
-      .buttonStyle(.plain).help(desk ? "Close (Esc)" : "Back to the list (Esc)")
+      .buttonStyle(.plain).help(desk ? "Close (Esc)" : "Back to the list (Esc or ⌘[)").keyHint(desk ? nil : "⌘[")
       Text((Repos.many ? Repos.short(Repos.repo(of: opened.id)) + " " : "") + "#\(String(Repos.number(of: opened.id)))").font(.system(size: Zoom.s * 13, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary).allowsHitTesting(false)
       if store.detailBusy.contains(opened.id) { ProgressView().controlSize(.small).scaleEffect(0.7) }
       Spacer()

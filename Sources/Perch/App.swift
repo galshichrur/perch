@@ -1097,21 +1097,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       Herald.post(.init(id: id, status: .approved, image: self?.prs.thumbs[id], icon: "checkmark", words: "\(r.kind.title) is done"))
     }
     // Esc goes back from an open pull request, unless a text box has the keys.
+    KeyHints.shared.start()
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-      // Command-1 to 9 narrows the list to that repository, Command-0 shows all of them again.
       guard let self, e.window === self.window || e.window === self.app || e.window === self.drop else { return e }
-      if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, Repos.many,
-         let n = Int(e.charactersIgnoringModifiers ?? ""), n <= Repos.all.count {
-        self.prs.nav.focus = n == 0 ? nil : Repos.all[n - 1]
-        self.prs.opened = nil
-        return nil
+      let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
+      // Command-1 to 5 opens a page at the left. Option-Command-1 to 9 narrows the list to that repository,
+      // Option-Command-0 shows all of them again.
+      if let n = Keys.digits[e.keyCode] {
+        if mods == .command, let side: Side = [1: .finish, 2: .mine, 3: .review, 4: .team, 5: .agents][n], side != .agents || T3.installed || demo {
+          self.prs.show(side)
+          return nil
+        }
+        if mods == [.command, .option], Repos.many, n <= Repos.all.count {
+          self.prs.nav.focus = n == 0 ? nil : Repos.all[n - 1]
+          self.prs.nav.settings = false
+          self.prs.opened = nil
+          return nil
+        }
       }
+      // Command-[ goes back, as in every browser. Command-/ shows every shortcut.
+      if mods == .command, e.charactersIgnoringModifiers == "[", !(e.window?.firstResponder is NSTextView) { return self.prs.back() ? nil : e }
+      if mods == .command, e.charactersIgnoringModifiers == "/" { self.openShortcuts(); return nil }
       guard e.keyCode == 53, !(e.window?.firstResponder is NSTextView) else { return e }
       // Esc sends the panel away. In the app it goes back from an open pull request.
       if e.window === self.window, !CommandLine.arguments.contains("--app"), self.prs.nav.clash == nil, self.prs.opened == nil {
         if self.summoned { self.dismissSummoned() } else { self.window.orderOut(nil) }
-      } else if self.prs.nav.settings { self.prs.nav.settings = false
-      } else if self.prs.nav.clash != nil { self.prs.nav.clash = nil } else if self.prs.opened != nil { self.prs.opened = nil } else { return e }
+      } else if !self.prs.back() { return e }
       return nil
     }
     NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -1391,12 +1402,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       m.addItem(.separator())
       mine(m, "Open the Logs Folder", #selector(openLogs))
     }
+    // The pages, so the keys show in the menu bar too. The key monitor answers them first, in every window of Perch.
+    menu("Go") { m in
+      for (i, (title, sel)) in [("Finish Line", #selector(goFinish)), ("My PRs", #selector(goMine)), ("Review", #selector(goReview)), ("Team", #selector(goTeam))].enumerated() {
+        mine(m, title, sel, "\(i + 1)")
+      }
+      if T3.installed || demo { mine(m, "Agents", #selector(goAgents), "5") }
+      m.addItem(.separator())
+      mine(m, "Back", #selector(goBack), "[")
+      m.addItem(.separator())
+      mine(m, "Keyboard Shortcuts", #selector(openShortcuts), "/")
+    }
     menu("Window") { m in
       m.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
       m.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
       m.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
       m.addItem(.separator())
-      mine(m, "Perch", #selector(showWindow), "1")
+      mine(m, "Perch", #selector(showWindow))
       NSApp.windowsMenu = m
     }
     return main
@@ -1461,6 +1483,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     NSApp.activate(ignoringOtherApps: true)
     w.makeKeyAndOrderFront(nil)
   }
+
+  @objc func goFinish() { raise(); prs.show(.finish) }
+  @objc func goMine() { raise(); prs.show(.mine) }
+  @objc func goReview() { raise(); prs.show(.review) }
+  @objc func goTeam() { raise(); prs.show(.team) }
+  @objc func goAgents() { raise(); prs.show(.agents) }
+  @objc func goBack() { _ = prs.back() }
+  @objc func openShortcuts() { SetupView.open(.keys) }
 
   @objc func openSettings() {
     // Once set up, Settings are a page of the app. The small panel is only for the first start.
