@@ -438,7 +438,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   let prs = PRStore()
   /// A change of GitHub account empties what is shown and reads it again as the new one.
   private lazy var accountWatch: NSObjectProtocol = NotificationCenter.default.addObserver(forName: .accountChanged, object: nil, queue: .main) { [weak self] _ in
-    Task { @MainActor in await self?.prs.refresh() }
+    Task { @MainActor in self?.prs.settingsChanged() }
   }
   let runs = RunStore()
   private var visible: Bool?
@@ -1451,6 +1451,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       Confetti.fire()
     }
     onboardDone = finish
+    // Closing the welcome while GitHub waits for the code stops that sign-in, so no tool is left running.
+    NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak model] _ in
+      Task { @MainActor in model?.cancelSignIn() }
+    }
     w.contentView = NSHostingView(rootView: OnboardView(m: model, done: finish))
     w.center()
     settings = w

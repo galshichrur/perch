@@ -294,6 +294,8 @@ final class Connections: ObservableObject {
   /// Told after a change here, so the rest of Settings shows it too and its Save does not undo it.
   var changed: () -> Void = {}
   var active: String { accounts.first(where: \.active)?.name ?? "" }
+  /// True while a sign-in, a switch or a sign-out is under way. A second one waits its turn by not starting.
+  private var changing = false
 
   func load() {
     if demo { loadDemo(); return }
@@ -385,7 +387,10 @@ final class Connections: ObservableObject {
 
   /// Signs in, or adds one more account. The card shows the code and waits. You copy it and open GitHub yourself.
   func connectGitHub() {
+    guard !changing else { return }
+    changing = true
     Task {
+      defer { changing = false }
       let before = Set(accounts.map(\.name)), was = active
       if !Tools.has(Config.gh) {
         rows[.github] = Row(who: "Getting the GitHub tool", state: .checking)
@@ -409,19 +414,22 @@ final class Connections: ObservableObject {
 
   /// Makes another account on this Mac the active one. No sign-out, no browser.
   func switchTo(_ name: String) {
-    guard name != active else { return }
+    guard name != active, !changing else { return }
+    changing = true
     for i in accounts.indices { accounts[i].active = accounts[i].name == name }
     rows[.github] = Row(who: name, how: "GitHub tool", since: Since.words("github." + name), state: .on, on: true)
     Feel.play(.step)
     Task {
       _ = await run(Config.gh, ["auth", "switch", "--hostname", "github.com", "--user", name], timeout: 20)
-      await loadGitHub(); announce()
+      await loadGitHub(); changing = false; announce()
     }
   }
 
   func signOut(_ name: String) {
-    guard !name.isEmpty else { return }
+    guard !name.isEmpty, !changing else { return }
+    changing = true
     Task {
+      defer { changing = false }
       let rest = accounts.filter { $0.name != name }.map(\.name)
       guard await Asking.confirm(AccessTile(access: .github, size: 40), title: "Sign \(name) out?",
                                  body: "Every app that uses the GitHub tool on this Mac loses this account. " + (rest.isEmpty ? "Perch is empty until you connect again." : "Perch goes on as \(rest[0])."),
@@ -431,13 +439,17 @@ final class Connections: ObservableObject {
       if !accounts.contains(where: \.active), let i = accounts.indices.first { accounts[i].active = true }
       rows[.github] = accounts.isEmpty ? Row(who: "Off", how: "reads your pull requests", state: .off) : Row(who: active, how: "GitHub tool", state: .on, on: true)
       Feel.play(.step)
-      _ = await run(Config.gh, ["auth", "logout", "--hostname", "github.com", "--user", name], timeout: 20)
-      Since.clear("github." + name)
+      let out = await run(Config.gh, ["auth", "logout", "--hostname", "github.com", "--user", name], timeout: 20)
+      if out.ok { Since.clear("github." + name) }
       await loadGitHub(); announce()
     }
   }
 
-  private func announce() { changed(); NotificationCenter.default.post(name: .accountChanged, object: nil) }
+  /// The account in use is whose pull requests Perch shows. What was read as the one before is dropped.
+  private func announce() {
+    if !active.isEmpty { UserDefaults.standard.set(active, forKey: "author") }
+    changed(); NotificationCenter.default.post(name: .accountChanged, object: nil)
+  }
 
   // MARK: Slack
 
@@ -451,6 +463,24 @@ final class Connections: ObservableObject {
     rows[.slack] = Row(who: "Checking", state: .checking)
     Feel.play(.sent); changed()
     Task { rows[.slack] = await slack() }
+    return true
+  }
+
+  /// Picks the tool Perch's own helper runs. The first time a tool is picked, Perch asks.
+  func chooseAI(_ a: Assistant?) {
+    guard let a else { Assistant.choose(nil); Feel.play(.step); changed(); load(); return }
+    Task {
+      guard await Asking.ask(.ai, key: "ai." + a.rawValue, title: "Let Perch use \(a.name)?",
+                             body: "It runs on this Mac with your own sign-in, to read pull requests and sum them up.",
+                             allow: "Use \(a.name)") else { return }
+      Assistant.choose(a); Feel.play(.step); changed(); load()
+    }
+  }
+
+  /// Asks macOS for the folders it guards, when that is what the row waits for. False when there was nothing to ask.
+  func allowFolders() -> Bool {
+    guard rows[.folders]?.who == "Needs your OK" else { return false }
+    Task { await Guarded.ask(for: Projects.load().map(\.folder)); load() }
     return true
   }
 
@@ -475,7 +505,9 @@ final class Connections: ObservableObject {
           for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("allowed.slack.") { UserDefaults.standard.removeObject(forKey: k) }
         }
       }
-    case (.ai, true): now { Assistant.choose(Assistant.allCases.first(where: \.installed)) }; open = .ai
+    case (.ai, true):
+      open = .ai
+      if let a = Assistant.allCases.first(where: \.installed) { chooseAI(a) }
     case (.ai, false): now { Assistant.choose(nil) }
     case (.links, false): now { Links.wanted = false; Links.giveBack() }
     case (.links, true):
@@ -619,7 +651,10 @@ struct ConnectionsBody: View {
   /// A row with no switch: it leads to the page where the thing is managed.
   private func nav(_ a: Access, icon: String, to tab: SetupView.Tab) -> some View {
     let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
-    return line(lead: ConnTile(icon: icon, tint: a.tint, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) { go(tab) }
+    return line(lead: ConnTile(icon: icon, tint: a.tint, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) {
+      if a == .folders, model.allowFolders() { return }
+      go(tab)
+    }
   }
 
   /// The coding agents on this Mac. On means Perch's check is among the agent's own tools.
@@ -717,7 +752,7 @@ struct ConnectionsBody: View {
   }
 
   @ViewBuilder private var aiPanel: some View {
-    AssistantPicker(choice: Binding(get: { Assistant.current }, set: { Assistant.choose($0); Feel.play(.step); changed(); model.load() }))
+    AssistantPicker(choice: Binding(get: { Assistant.current }, set: { model.chooseAI($0) }))
     Text("It reads each review to tell amber from red, and gives pull requests short names. With it off, Perch uses GitHub's own review state.")
       .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }

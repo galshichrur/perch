@@ -3,6 +3,13 @@
 import AppKit
 import SwiftUI
 
+/// What a tool printed so far, gathered from a background queue.
+private final class Said: @unchecked Sendable {
+  private var text = ""
+  private let lock = NSLock()
+  func add(_ more: String) -> String { lock.lock(); defer { lock.unlock() }; text += more; return text }
+}
+
 @MainActor
 final class Onboard: ObservableObject {
   @Published var step = 0
@@ -111,9 +118,11 @@ final class Onboard: ObservableObject {
     p.environment = env
     p.standardOutput = pipe; p.standardError = pipe
     p.standardInput = FileHandle.nullDevice
+    // The code can arrive split over two reads, so everything read so far is searched.
+    let said = Said()
     pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
-      let text = String(decoding: h.availableData, as: UTF8.self)
-      guard let r = text.range(of: #"[A-Z0-9]{4}-[A-Z0-9]{4}"#, options: .regularExpression) else { return }
+      let text = said.add(String(decoding: h.availableData, as: UTF8.self))
+      guard let r = text.range(of: #"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b"#, options: .regularExpression) else { return }
       let found = String(text[r])
       Task { @MainActor [weak self] in
         guard let self, self.code.isEmpty, self.signingIn else { return }
@@ -131,6 +140,7 @@ final class Onboard: ObservableObject {
         if ok {
           _ = await run(Config.gh, ["auth", "setup-git"], timeout: 15)
           await self.check()
+          if !self.login.isEmpty { Since.mark("github." + self.login) }
         }
         self.signingIn = false
       }
@@ -324,6 +334,7 @@ struct OnboardView: View {
             }
           } else {
             SignInCode(m: m)
+            Button("Cancel") { m.cancelSignIn() }.buttonStyle(.plain).font(.system(size: 12.5, weight: .medium)).foregroundStyle(.secondary)
           }
         }
         .padding(.leading, 46)

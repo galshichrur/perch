@@ -1236,13 +1236,13 @@ final class PRStore: ObservableObject {
     let id = pr.id, number = Repos.number(of: id)
     guard !relaying.contains(id) else { return }
     let text = Relay.conflicts(number: number, repo: Repos.repo(of: id), head: pr.head, base: pr.base)
-    if demo { nav.clash = id; return }
+    if demo { openClash(pr); return }
     if let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first, T3.cli != nil {
       relaying.insert(id)
       Task {
         let ok = await T3.send(chat.id, text)
         relaying.remove(id)
-        guard ok else { nav.clash = id; return }
+        guard ok else { openClash(pr); return }
         Feel.play(.sent)
         flash(chat.working ? "Sent to \(chat.title). It fixes the conflicts after what it is doing now" : "Sent the conflicts of #\(number) to \(chat.title)", for: 4)
         T3.open(chat)
@@ -1254,13 +1254,13 @@ final class PRStore: ObservableObject {
       Task {
         let ok = await AgentRuns.shared.reach(kind: s.kind, title: "Conflicts of #\(number)", prID: id, cwd: s.cwd, session: s.id, prompt: text)
         relaying.remove(id)
-        guard ok else { nav.clash = id; return }
+        guard ok else { openClash(pr); return }
         Feel.play(.sent)
         flash("Sent the conflicts of #\(number) to the \(s.kind.title) session that wrote it", for: 4)
       }
       return
     }
-    nav.clash = id
+    openClash(pr)
   }
 
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
@@ -1750,8 +1750,8 @@ enum Slack {
     }
     let parts = link[m].split(separator: "/")
     let repo = "\(parts[1])/\(parts[2])", number = Int(parts[4]) ?? 0
-    guard let channel else { return (false, "Perch has no Slack channel yet. Open Perch, Settings, Slack") }
-    guard let token = Secret.get("slack-token") else { return (false, "Perch has no Slack token yet. Open Perch, Settings, Slack") }
+    guard let channel else { return (false, "Perch has no Slack channel yet. Open Perch, Settings, Connections") }
+    guard let token = Secret.get("slack-token") else { return (false, "Perch has no Slack token yet. Open Perch, Settings, Connections") }
     let q = "query($o:String!,$n:String!,$num:Int!){repository(owner:$o,name:$n){pullRequest(number:$num){headRefOid state url}}}"
     guard let d = await GitHub.graphql(q, ["o": String(parts[1]), "n": String(parts[2]), "num": number]),
           let pr = (d["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],

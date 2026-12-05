@@ -261,17 +261,19 @@ struct FinishLine: View {
     let all = Self.everything(store).filter { nav.focus == nil || $0.repo == nav.focus }
     let works = local.items.filter { nav.focus == nil || $0.repo.lowercased() == nav.focus?.lowercased() }
     let sorted = all.map { ($0, store.pile($0)) }
+    // A picked pile that emptied shows everything again, so the list is never blank with rows in it.
+    let only = sorted.contains(where: { $0.1.0 == self.only.v }) ? self.only.v : nil
     ScrollView {
       LazyVStack(alignment: .leading, spacing: z(18)) {
         BuildStrip()
         if !all.isEmpty || !works.isEmpty { bar(sorted.map(\.1.0), works.count) }
-        if !works.isEmpty, only.v == nil { localSection(works) }
-        if only.v == nil, !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), works.allSatisfy({ $0.kind == .working }) {
+        if !works.isEmpty, only == nil { localSection(works) }
+        if only == nil, !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), works.allSatisfy({ $0.kind == .working }) {
           Text("Nothing needs you right now.").font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).padding(.leading, z(4))
         }
         ForEach(Pile.allCases) { p in
           let rows = sorted.filter { $0.1.0 == p }
-          if !rows.isEmpty, only.v == nil || only.v == p {
+          if !rows.isEmpty, only == nil || only == p {
             VStack(alignment: .leading, spacing: z(6)) {
               if p == .waiting {
                 Button { withAnimation(.snappy(duration: 0.2)) { showWaiting.v.toggle() } } label: {
@@ -284,7 +286,7 @@ struct FinishLine: View {
               } else {
                 head(p.title, p.hint, rows.count, p.color)
               }
-              if p != .waiting || showWaiting.v || only.v == .waiting {
+              if p != .waiting || showWaiting.v || only == .waiting {
                 ForEach(rows, id: \.0.id) { pr, why in FinishRow(store: store, nav: nav, pr: pr, pile: p, why: why.1, writer: writers.byPR[pr.id]) }
               }
             }

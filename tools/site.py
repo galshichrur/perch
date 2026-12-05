@@ -557,7 +557,7 @@ POSTS = [
               "<b>MCP tools.</b> Small tools any agent can call, such as a check to run before it says done.",
               "<b>The pull request.</b> The one place where it all meets: the diff, the checks, the review and your decision."]),
       ("h2", "Where Perch fits"),
-      ("p", "Perch lives at that last step. It does not write code and it does not start work. It catches what your agents finish."),
+      ("p", "Perch lives at that last step. It does not write code. It catches what your agents finish."),
       ("img", "build-loop.webp", 1378, 334, "Four steps joined in a loop: You build, It checks itself, You decide, A fix goes back.", "The loop, as Perch draws it."),
       ("ul", ["<b>A check your agents call before they say done</b>, from any app they run in. It flags a deleted, skipped or weakened test, a change to how CI runs, and changes that are hard to undo, like migrations and secrets.",
               "<b>A proof card on every pull request</b>, so you see the evidence before you open a file.",
