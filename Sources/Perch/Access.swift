@@ -556,6 +556,9 @@ struct ConnectionsBody: View {
   @StateObject private var token = Box("")
   @StateObject private var channel = Box(UserDefaults.standard.string(forKey: "slackChannel") ?? "")
   @StateObject private var slackBad = Box(false)
+  /// Open when Send reviews back was turned on with no agent connected: it asks for one first.
+  @StateObject private var needsAgent = Box(CommandLine.arguments.contains("--needs-agent"))
+  @StateObject private var connecting = Box(false)
   let go: (SetupView.Tab) -> Void
   var changed: () -> Void = {}
 
@@ -566,18 +569,17 @@ struct ConnectionsBody: View {
         rule
         access(.slack, mark: .slack, more: true) { slackPanel }
       }
-      group("Agents", "The check goes into the agent's own tools. Nothing else on this Mac changes.") {
-        agents
+      // What Perch does for you comes first. Each runs on an agent of yours, so the agents follow, as what they need.
+      group("What Perch does", "Each one runs on an agent of yours, on this Mac.") {
+        sendBack
         rule
-        line(lead: ConnTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
-             who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off,
-             isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() }))
+        access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
+      }
+      group("Agents", "Connecting one adds Perch's check to its own tools. Nothing else on this Mac changes.") {
+        agents
       }
       group("Open in", "Where a press on a pull request's icon takes you. Right-click it for the others.") {
         OpenInRows()
-      }
-      group("AI", "Perch's own helper. It runs the tool you already pay for, signed in as you.") {
-        access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
       }
       group("This Mac", "") {
         access(.links, icon: "link")
@@ -642,6 +644,42 @@ struct ConnectionsBody: View {
     return line(lead: ConnTile(icon: icon, tint: a.tint, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) {
       if a == .folders, model.allowFolders() { return }
       go(tab)
+    }
+  }
+
+  /// Send reviews back. It needs a connected agent: turned on without one, it opens and asks to connect one first,
+  /// and the one button connects the agents and turns it on.
+  @ViewBuilder private var sendBack: some View {
+    let ready = way.agentsDone
+    let names = ListFormatter.localizedString(byJoining: way.supported.filter { way.agents[$0] == .on }.map(\.title))
+    line(lead: ConnTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
+         who: !way.back ? "Off" : ready ? "On" : "Needs an agent",
+         how: !way.back ? "a review that asks for changes goes to the agent that wrote the pull request" : ready ? (names.isEmpty ? "to the agent that wrote the pull request" : "through " + names) : "connect one below",
+         since: nil, state: !way.back ? .off : ready ? .on : .warn,
+         isOn: Binding(get: { way.back && (ready || !way.known) }, set: { on in
+           if on, way.known, !ready, !way.supported.isEmpty { needsAgent.v = true; return }
+           needsAgent.v = false; way.setBack(on); changed()
+         }))
+    if needsAgent.v, !ready {
+      HStack(spacing: z(12)) {
+        HStack(spacing: z(4)) { ForEach(way.supported) { k in AgentGlyph(kind: k, size: z(24)) } }
+        Text("Reviews go back to an agent, so connect one first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: z(8))
+        if connecting.v { ProgressView().controlSize(.small) }
+        else {
+          Button {
+            connecting.v = true
+            Task { await way.setUp(); connecting.v = false; if way.agentsDone { needsAgent.v = false; changed() } }
+          } label: {
+            Text("Connect and turn on").font(.system(size: Zoom.s * 12.5, weight: .bold)).foregroundStyle(.white)
+              .padding(.horizontal, z(14)).frame(height: z(28)).background(Capsule().fill(Status.approved.color))
+          }
+          .buttonStyle(Press())
+          .help("Connects " + ListFormatter.localizedString(byJoining: way.supported.map(\.title)))
+        }
+      }
+      .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14))
     }
   }
 
