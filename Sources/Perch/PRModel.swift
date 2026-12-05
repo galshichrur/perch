@@ -467,6 +467,10 @@ final class PRStore: ObservableObject {
 
   private var thumbURL: [Int: String] = [:]
   private var ghToken: String?
+  /// Pull requests whose review loop hit its cap, so the pill about it shows once.
+  var capped: Set<Int> = []
+  /// Merges waiting out their few seconds of undo.
+  var arming: [Int: Task<Void, Never>] = [:]
   @Published var merging: [Int: String] = [:]  // PR number to the step it is on
   /// Merged a moment ago: the button says so before the row goes.
   @Published var merged: Set<Int> = []
@@ -1106,6 +1110,14 @@ final class PRStore: ObservableObject {
 
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
     guard !relaying.contains(id) else { return }
+    // After a few trips the loop stops by itself: the pull request comes back to you, once, with a pill.
+    if auto, sentBack(id) >= Proof.rounds {
+      if !capped.contains(id) {
+        capped.insert(id)
+        Herald.post(.init(id: id, status: .blocked, image: nil, icon: "hand.raised.fill", words: "#\(Repos.number(of: id)) went back \(Proof.rounds) times. Your call"))
+      }
+      return
+    }
     guard let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first else {
       if !auto { flash("No chat in T3 Code opened #\(Repos.number(of: id))") }
       return
@@ -1159,6 +1171,59 @@ final class PRStore: ObservableObject {
   /// Squash-merges an approved PR. One that conflicts with its base has no Merge button: its conflicts are settled first.
   /// `anyway` is for the merge test on a throwaway repository, where nobody can approve.
   func merge(_ pr: PR, anyway: Bool = false) {
+    // A second press inside the few seconds before it merges takes it back.
+    if let wait = arming[pr.id] {
+      wait.cancel()
+      arming[pr.id] = nil
+      merging[pr.id] = nil
+      Feel.play(.step)
+      flash("#\(pr.number) stays open")
+      return
+    }
+    guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
+    // A test on a throwaway repository merges at once.
+    if anyway { mergeNow(pr, anyway: true); return }
+    // A change a revert cannot take back is never one click: say what it touches, then merge on a yes.
+    if let why = proof(pr.id)?.oneWay {
+      Task {
+        guard await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge #\(pr.number)?",
+                                   body: "It \(why). A revert may not undo that, so a look at the files first is worth it.", action: "Merge") else { return }
+        mergeNow(pr)
+      }
+      return
+    }
+    // A few seconds to change your mind: the button counts down and a press stops it.
+    Feel.play(.tap)
+    arming[pr.id] = Task { [weak self] in
+      for left in stride(from: Self.undoSeconds, to: 0, by: -1) {
+        self?.merging[pr.id] = "Undo \(left)"
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        if Task.isCancelled { return }
+      }
+      guard let self else { return }
+      self.arming[pr.id] = nil
+      self.merging[pr.id] = nil
+      // A push or a new review in those seconds counts: merge what is there now, if it still may.
+      let now = self.find(pr.id) ?? pr
+      if now.canMerge { self.mergeNow(now) } else { Feel.play(.failed); self.flash("#\(pr.number) changed, so it was not merged") }
+    }
+  }
+
+  /// A pull request that is done here, merged or closed, folds out of the list and its page closes.
+  func leave(_ id: Int) {
+    gone[id] = Date()
+    if opened?.id == id { opened = nil }
+    withAnimation(.easeInOut(duration: 0.32)) {
+      lastList.removeAll { $0.id == id }
+      // Made-up pull requests are not in the read list, so they leave the shown one directly.
+      prs = demo ? prs.filter { $0.id != id } : layout(lastList)
+    }
+  }
+
+  /// How long a merge waits for a change of mind.
+  static let undoSeconds = 5
+
+  private func mergeNow(_ pr: PR, anyway: Bool = false) {
     guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
     merging[pr.id] = "Merging"
     Feel.play(.tap)
@@ -1191,13 +1256,7 @@ final class PRStore: ObservableObject {
           cheer([pr])
           flash("Merged #\(pr.number)")
           try? await Task.sleep(nanoseconds: 1_400_000_000)
-          gone[pr.id] = Date()
-          if opened?.id == pr.id { opened = nil }
-          withAnimation(.easeInOut(duration: 0.32)) {
-            lastList.removeAll { $0.id == pr.id }
-            // Made-up pull requests are not in the read list, so they leave the shown one directly.
-            prs = demo ? prs.filter { $0.id != pr.id } : layout(lastList)
-          }
+          leave(pr.id)
           merged.remove(pr.id)
           // The rest of the stack may have moved onto main now. Read again once GitHub has caught up.
           if demo { return }

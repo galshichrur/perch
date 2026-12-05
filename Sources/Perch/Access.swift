@@ -98,9 +98,22 @@ enum Asking {
   private static func show(_ tile: AccessTile, title: String, body: String, allow: String, cancel: String, destructive: Bool, done: @escaping (Bool) -> Void) {
     finish(false)  // only one card at a time: an older question counts as "Not now"
     answer = done
-    let card = AskCard(tile: tile, title: title, text: body, allow: allow, cancel: cancel, destructive: destructive) { finish($0) }
-    let host = NSHostingView(rootView: card)
-    let size = NSSize(width: 340, height: ceil(host.fittingSize.height))
+    present(AskCard(tile: tile, title: title, text: body, allow: allow, cancel: cancel, destructive: destructive) { finish($0) }, width: 340)
+  }
+
+  /// Any card of the same kind, for a question with more to it than yes or no. True when it was answered with its
+  /// main button, which calls `Asking.finish(true)`. Esc and the other button are false.
+  static func card<V: View>(_ view: V, width: CGFloat) async -> Bool {
+    await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+      finish(false)
+      answer = { c.resume(returning: $0) }
+      present(view, width: width)
+    }
+  }
+
+  private static func present<V: View>(_ view: V, width: CGFloat) {
+    let host = NSHostingView(rootView: view)
+    let size = NSSize(width: width, height: ceil(host.fittingSize.height))
     host.sizingOptions = []
     let p = AskPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     p.titleVisibility = .hidden
@@ -131,7 +144,7 @@ enum Asking {
     Feel.play(.step)
   }
 
-  fileprivate static func finish(_ ok: Bool) {
+  static func finish(_ ok: Bool) {
     guard let a = answer else { return }
     answer = nil
     panel?.orderOut(nil)

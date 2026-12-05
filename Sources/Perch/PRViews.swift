@@ -13,6 +13,8 @@ struct PRRow: View, Equatable {
   let sent: Bool
   let fresh: Bool
   let chats: [Chat]
+  var flag: String? = nil     // a test removed, skipped or weakened, from the proof
+  var oneWay = false          // a revert may not undo it: Merge asks first
   var narrow = false
   var history = true  // every review dot, or only the last
   var open = false    // this is the pull request being read
@@ -25,7 +27,7 @@ struct PRRow: View, Equatable {
 
   static func == (a: PRRow, b: PRRow) -> Bool {
     a.pr == b.pr && a.first == b.first && a.last == b.last && a.thumb === b.thumb && a.merging == b.merging && a.merged == b.merged
-      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute
+      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute
   }
   @StateObject private var hoverBox = Box(false)
   private var hover: Bool { hoverBox.v }
@@ -38,6 +40,7 @@ struct PRRow: View, Equatable {
     else if let since = pr.pendingSince { parts.append(pr.rounds.isEmpty ? "Updated \(agoWords(since)), no review yet" : "Updated \(agoWords(since)), needs a new review") }
     else if pr.status == .waiting || pr.status == .blocked { parts.append(pr.note.isEmpty ? pr.status.label : pr.note) }
     if pr.ciFailed { parts.append("Checks failed") }
+    else if let flag { parts.append(flag) }
     else if pr.status == .approved, pr.held, pr.ask == nil { parts.append(pr.heldWhy) }
     if pr.conflicting { parts.append(pr.conflictFiles.map { $0.count == 1 ? "Conflict in \(($0[0] as NSString).lastPathComponent)" : "Conflicts in \($0.count) files" } ?? "Conflicts with \(pr.base)") }
     return parts.joined(separator: " · ")
@@ -75,6 +78,7 @@ struct PRRow: View, Equatable {
       if pr.ciFailed { Button("See the failed checks") { store.open(pr.id, tab: .checks) } }
       if pr.canMerge { Button("Squash and merge") { store.merge(pr) } }
       if pr.conflicting, pr.ask == nil { Button("Resolve conflicts") { store.openClash(pr) } }
+      if pr.ask == nil { Divider(); Button("Close…") { store.close(pr) } }
     }
   }
 
@@ -150,7 +154,7 @@ struct PRRow: View, Equatable {
         .background(Capsule().fill(Color.primary.opacity(0.09)))
         .contentShape(Capsule())
     }
-    .buttonStyle(.plain).disabled(merging != nil).help(help)
+    .buttonStyle(.plain).disabled(merging != nil && merging?.hasPrefix("Undo") != true).help(help)
   }
 
   private var full: some View {
@@ -238,8 +242,9 @@ struct PRRow: View, Equatable {
         MergedPill()
       } else if pr.canMerge || (merging != nil && !pr.inStack) {
         // While it merges the button stays where it is and says what it is doing, so nothing jumps.
-        pill(merging != nil ? nil : "arrow.triangle.merge", merging.map { $0 == "Merging" ? "Merging" : $0 } ?? "Merge", Status.approved.color,
-             help: "Squash and merge into main") { store.merge(pr) }
+        let undo = merging?.hasPrefix("Undo") == true
+        pill(undo ? "arrow.uturn.backward" : merging != nil ? nil : oneWay ? "lock.fill" : "arrow.triangle.merge", merging ?? "Merge", undo ? nil : Status.approved.color,
+             help: undo ? "Keep it open" : oneWay ? "Asks first: a revert may not undo this one" : "Squash and merge into main") { store.merge(pr) }
       } else if pr.conflicting, pr.ask == nil {
         pill("arrow.triangle.merge", "Resolve", Status.blocked.color, help: "See the conflicts and pick what to keep") { store.openClash(pr) }
       } else if let a = pr.ask {
@@ -485,8 +490,10 @@ struct PRList: View {
     let chats: [Chat] = (store.chats[p.id] ?? []).filter { c in !shared.contains { $0.id == c.id } }
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
     let open: Bool = nav.opened?.id == p.id
+    // Your own pull requests carry the proof's warning. On the review side the review itself is the look.
+    let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
     return PRRow(pr: p, first: first, last: last, thumb: store.thumbs[p.id], merging: store.merging[p.id], merged: store.merged.contains(p.id),
-                 sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats,
+                 sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
                  narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
   }
 

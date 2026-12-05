@@ -157,7 +157,7 @@ extension PRStore {
     if flow, id == 455 { body = "## Problem\nSettings stayed bright when the rest of the app was dark.\n\n## Change\n- Every settings screen follows the dark theme\n- A new dark palette, as asked for in the chat" }
     if flow, id == 453 { review = "Not approved. Fast typing sends one request for every key, and the list flickers.\n\n**Debounce the request** and keep the old results on screen until the new ones land." }
     if flow, id == 455 { review = "Not approved. Please bring back the old colors: the new dark palette is not the one in the design file." }
-    let diff = """
+    var diff = """
     diff --git a/Sources/Sync/Queue.swift b/Sources/Sync/Queue.swift
     index 1a2b3c4..5d6e7f8 100644
     --- a/Sources/Sync/Queue.swift
@@ -188,6 +188,14 @@ extension PRStore {
     +}
     +
     """.replacingOccurrences(of: "\n    ", with: "\n")
+    // Things the proof card reads: a change to the database on one, a test switched off and weakened on another.
+    if !diff.hasSuffix("\n") { diff += "\n" }
+    if id == 413 {
+      diff += "diff --git a/db/migrations/20261205_edit_queue.sql b/db/migrations/20261205_edit_queue.sql\nnew file mode 100644\n--- /dev/null\n+++ b/db/migrations/20261205_edit_queue.sql\n@@ -0,0 +1,3 @@\n+CREATE TABLE edit_queue (\n+  id INTEGER PRIMARY KEY, body TEXT NOT NULL\n+);\n"
+    }
+    if id == 415 {
+      diff += "diff --git a/Tests/SyncTests/FlushTests.swift b/Tests/SyncTests/FlushTests.swift\nindex 2b3c4d5..6e7f8a9 100644\n--- a/Tests/SyncTests/FlushTests.swift\n+++ b/Tests/SyncTests/FlushTests.swift\n@@ -20,8 +20,7 @@ final class FlushTests: XCTestCase {\n   func testRetrySendsInOrder() async throws {\n+    throw XCTSkip(\"Flaky on CI\")\n     await queue.flush()\n-    XCTAssertEqual(server.received, [a, b])\n-    XCTAssertTrue(queue.pending.isEmpty)\n-    XCTAssertEqual(server.calls, 2)\n   }\n"
+    }
     let rounds = pr?.rounds ?? []
     if id == 442 {
       func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
@@ -238,6 +246,10 @@ extension PRStore {
                       .init(id: "3", name: "preview deploy", state: "SKIPPED", url: "", seconds: nil)],
                      events: events, diff: diff, diffNote: nil, fetched: now)
     var dressed = d
+    if let pr, pr.ask == nil, !flow {
+      dressed.reviewers = [.init(login: "sam", avatar: "", state: pr.status == .approved ? "APPROVED" : pr.status == .blocked ? "CHANGES_REQUESTED" : "COMMENTED")]
+      if id == 412 { dressed.logs = "https://github.com/acme/atlas/pull/412" }
+    }
     dressDemoReview(&dressed, pr)
     parsed[id] = Parsed.make(dressed)
     details[id] = dressed

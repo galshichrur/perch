@@ -38,6 +38,8 @@ struct PRDetail: Codable, Equatable {
   var myLastOid: String?
   var myLastAt: Date?
   var reviewers: [Reviewer]?
+  /// The agent's session log, when its commits link one (an `Agent-Logs-Url:` line, as GitHub's own agent writes).
+  var logs: String?
 
   struct Reviewer: Codable, Equatable, Identifiable {
     var login: String
@@ -178,7 +180,7 @@ enum GitHub {
   comments(last:100){nodes{id author{login} body createdAt}}
   reviews(last:100){nodes{id author{login} state body submittedAt commit{oid}}}
   reviewThreads(first:100){nodes{id isResolved isOutdated path line startLine diffSide comments(first:40){nodes{id author{login} body createdAt diffHunk pullRequestReview{id}}}}}
-  commits(last:100){totalCount nodes{commit{oid messageHeadline committedDate author{name user{login}} statusCheckRollup{state}}}}
+  commits(last:100){totalCount nodes{commit{oid messageHeadline messageBody committedDate author{name user{login}} statusCheckRollup{state}}}}
   last:commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes{__typename ... on CheckRun{name conclusion status detailsUrl startedAt completedAt} ... on StatusContext{context state targetUrl}}}}}}}
   }}}
   """
@@ -252,6 +254,13 @@ enum GitHub {
                    author: (a?["user"] as? [String: Any])?["login"] as? String ?? a?["name"] as? String ?? "",
                    at: date(c["committedDate"]), state: (c["statusCheckRollup"] as? [String: Any])?["state"] as? String ?? "")
     }
+    // The newest commit that links its agent session wins.
+    let logs = nodes(pr, "commits").reversed().lazy.compactMap { n -> String? in
+      let body = (n["commit"] as? [String: Any])?["messageBody"] as? String ?? ""
+      guard let r = body.range(of: #"(?m)^Agent-Logs-Url:\s*(https://\S+)"#, options: .regularExpression) else { return nil }
+      let line = body[r]
+      return line.range(of: "https://").map { String(line[$0.lowerBound...]) }
+    }.first
     let rollup = ((nodes(pr, "last").first?["commit"] as? [String: Any])?["statusCheckRollup"] as? [String: Any]) ?? [:]
     var checks = nodes(rollup, "contexts").enumerated().map { i, c -> PRDetail.Check in
       if c["__typename"] as? String == "CheckRun" {
@@ -271,7 +280,7 @@ enum GitHub {
       head: pr["headRefName"] as? String ?? "", base: pr["baseRefName"] as? String ?? "",
       commitCount: (pr["commits"] as? [String: Any])?["totalCount"] as? Int ?? commits.count,
       commits: commits, checks: checks, events: events, diff: d.text, diffNote: d.note, fetched: Date(),
-      headOid: pr["headRefOid"] as? String, viewed: viewed, myLastOid: myLastOid, myLastAt: myLastAt, reviewers: reviewers)
+      headOid: pr["headRefOid"] as? String, viewed: viewed, myLastOid: myLastOid, myLastAt: myLastAt, reviewers: reviewers, logs: logs)
   }
 
   /// A query or a change, with GitHub's own words when it says no.

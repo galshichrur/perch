@@ -126,6 +126,7 @@ struct DetailBar: View {
       if let chats = store.chats[opened.id], !chats.isEmpty { ChatButton(chats: chats, size: 26, glass: true) }
       if let pr {
         bar("paperplane.fill", "Send the link to Slack") { store.sendToSlack(pr) }
+        if pr.ask == nil { bar("xmark", "Close the pull request") { store.close(pr) } }
       }
       bar("link", "Copy the link") {
         NSPasteboard.general.clearContents(); NSPasteboard.general.setString(url, forType: .string)
@@ -643,6 +644,9 @@ struct DetailHead: View {
     guard let pr, d?.state != "MERGED", d?.state != "CLOSED" else { return state.label }
     if pr.conflicting { return "Conflicts with \(pr.base)" }
     if pr.ciFailed { return "Checks failed" }
+    if pr.status == .blocked, store.sentBack(pr.id) >= Proof.rounds, store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] == nil {
+      return "Went back to its chat \(Proof.rounds) times. Your call"
+    }
     if !pr.note.isEmpty, pr.status == .waiting || pr.status == .blocked { return pr.note }
     if pr.canMerge { return "Approved. Ready to merge" }
     if pr.status == .approved, pr.held, pr.ask == nil { return pr.heldWhy }
@@ -667,6 +671,7 @@ struct DetailHead: View {
         }
         .padding(.top, z(2))
         if pr.kind == .stack { StackStrip(store: store, pr: pr) }
+        if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof).padding(.top, z(4)) }
       }
       more
     }
@@ -680,7 +685,10 @@ struct DetailHead: View {
     if store.merged.contains(pr.id) {
       MergedPill()
     } else if pr.canMerge || (store.merging[pr.id] != nil && !pr.inStack) {
-      BigButton(title: store.merging[pr.id] ?? "Merge", icon: "arrow.triangle.merge", color: Status.approved.color, busy: store.merging[pr.id] != nil) { store.merge(pr) }
+      let undo = store.merging[pr.id]?.hasPrefix("Undo") == true
+      let lock = store.proof(pr.id)?.oneWay != nil
+      BigButton(title: store.merging[pr.id] ?? "Merge", icon: undo ? "arrow.uturn.backward" : lock ? "lock.fill" : "arrow.triangle.merge",
+                color: undo ? nil : Status.approved.color, busy: store.merging[pr.id] != nil && !undo) { store.merge(pr) }
     } else if pr.conflicting, pr.ask == nil {
       BigButton(title: "Resolve conflicts", icon: "arrow.triangle.merge", color: Status.blocked.color) { store.openClash(pr) }
     } else if let a = pr.ask, a.yours {
@@ -691,6 +699,10 @@ struct DetailHead: View {
       if let at = store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] {
         Label("Sent to the chat \(agoWords(at))", systemImage: "checkmark.bubble.fill").font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
           .help("Perch handed this review to the chat that opened the pull request. The agent takes it from there.")
+      } else if store.sentBack(pr.id) >= Proof.rounds, !store.relaying.contains(pr.id) {
+        // The loop stopped by itself. The two ways on: one more try, or close it.
+        BigButton(title: "Send once more", icon: "bubble.left.and.text.bubble.right.fill", color: nil) { store.relay(pr) }
+        BigButton(title: "Close", icon: "xmark", color: nil) { store.close(pr) }
       } else {
         BigButton(title: store.relaying.contains(pr.id) ? "Sending" : "Send to the chat", icon: "bubble.left.and.text.bubble.right.fill", busy: store.relaying.contains(pr.id)) { store.relay(pr) }
       }
