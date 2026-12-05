@@ -318,7 +318,18 @@ enum PerchToolsInstall {
     switch k {
     case .claude: return (t, ["mcp", "add", "--scope", "user", "perch", "--", me, "--mcp"])
     case .codex: return (t, ["mcp", "add", "perch", "--", me, "--mcp"])
-    case .gemini: return (t, ["mcp", "add", "--scope", "user", "perch", "--", me, "--mcp"])
+    case .gemini: return (t, ["mcp", "add", "--scope", "user", "perch", me, "--", "--mcp"])  // its own order: the path first
+    default: return nil
+    }
+  }
+  /// Takes it out again. Claude Code finds it in whichever scope it was added to.
+  static func removal(_ k: AgentKind) -> (String, [String])? {
+    let t = Tools.find(k.tool)
+    guard Tools.has(t) else { return nil }
+    switch k {
+    case .claude: return (t, ["mcp", "remove", "perch"])
+    case .codex: return (t, ["mcp", "remove", "perch"])
+    case .gemini: return (t, ["mcp", "remove", "--scope", "user", "perch"])
     default: return nil
     }
   }

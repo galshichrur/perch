@@ -254,6 +254,7 @@ struct FinishLine: View {
     let sorted = all.map { ($0, store.pile($0)) }
     ScrollView {
       LazyVStack(alignment: .leading, spacing: z(18)) {
+        BuildStrip()
         if !local.items.isEmpty { localSection }
         if !all.isEmpty, sorted.allSatisfy({ $0.1.0 == .waiting }), local.items.allSatisfy({ $0.kind == .working }) {
           Text("Nothing needs you right now.").font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).padding(.leading, z(4))

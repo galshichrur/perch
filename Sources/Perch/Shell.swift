@@ -170,6 +170,33 @@ private struct SideServers: View {
   }
 }
 
+/// In the sidebar until building with agents is set up: how far along, and a click to the page that sets it up.
+private struct SetupRow: View {
+  @ObservedObject private var way = BuildWay.shared
+  @StateObject private var h = Box(false)
+  var body: some View {
+    if way.known, !way.complete {
+      Button { SetupView.open(.t3) } label: {
+        HStack(spacing: z(10)) {
+          ZStack {
+            Circle().stroke(Color.primary.opacity(0.12), lineWidth: 2.5)
+            Circle().trim(from: 0, to: CGFloat(way.done) / 3).stroke(Status.approved.color, style: StrokeStyle(lineWidth: 2.5, lineCap: .round)).rotationEffect(.degrees(-90))
+          }
+          .frame(width: z(16), height: z(16)).frame(width: z(20))
+          Text("Build setup").font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(Color.primary.opacity(0.8))
+          Spacer(minLength: z(4))
+          Text("\(way.done)/3").font(.system(size: Zoom.s * 12, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, z(10)).frame(height: z(36))
+        .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(h.v ? 0.05 : 0)))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(Press()).onHover { Hover.set(h, $0) }
+      .help("What your agents need so their work comes back checked")
+    }
+  }
+}
+
 struct Sidebar: View {
   @ObservedObject var runs: RunStore
   @ObservedObject var store: PRStore
@@ -183,6 +210,7 @@ struct Sidebar: View {
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil)
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil)
       row(.team, "person.2", "Team", store.team.count, nil)
+      SetupRow().padding(.top, z(14))
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }

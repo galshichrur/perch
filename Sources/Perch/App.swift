@@ -17,7 +17,7 @@ struct DeskRoot: View {
       }
       .opacity(nav.settings ? 0 : 1).allowsHitTesting(!nav.settings)
       if nav.settings {
-        SetupView(first: false, done: { nav.settings = false; runs.settingsChanged(); prs.settingsChanged() },
+        SetupView(first: false, done: { nav.settings = false; runs.settingsChanged(); prs.settingsChanged(); Task { await BuildWay.shared.refresh(force: true) } },
                   page: true, cancel: { nav.settings = false })
           .transition(.opacity)
       }
@@ -1083,6 +1083,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     // The picture viewer is built a moment after start, so the first click on a picture finds it made.
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { PhotoViewer.warm() }
     Herald.onOpen = { [weak self] id in self?.prs.open(id); self?.showWindow() }
+    Task { await BuildWay.shared.refresh(force: true) }
     // An agent Perch drives that asks for permission, or finishes, says so on the screen.
     AgentRuns.shared.onNeedsYou = { [weak self] r in
       guard let id = r.prID else { return }
@@ -1525,6 +1526,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     Task { @MainActor in
       await runs.read()
       await prs.refresh()
+      await BuildWay.shared.refresh(force: true)
       // `--open <number> [--tab Files]` takes the picture of that pull request's page.
       let args = CommandLine.arguments
       if let i = args.firstIndex(of: "--open"), args.count > i + 1, let n = Int(args[i + 1]) {
@@ -1552,6 +1554,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
            let cg = unsafeBitCast(sym, to: Grab.self)(.null, 8, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue() {
           try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
         } else { print("FAIL: no picture") }
+        exit(0)
+      }
+      // `--build` takes the picture of the build setup: the strip the Finish line shows, then the page in Settings.
+      if args.contains("--build") {
+        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage(relay: .constant(false)) }
+          .padding(z(36)).frame(width: 760).background(deskColor).font(.system(size: Zoom.s * 14)).toggleStyle(RowSwitch())
+        let h = NSHostingView(rootView: page)
+        let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 760, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = h
+        w.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        w.setContentSize(NSSize(width: 760, height: h.fittingSize.height))
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+        h.cacheDisplay(in: h.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
         exit(0)
       }
       // `--drop` takes the picture of the sheet that hangs from the menu bar, as tall as its list.

@@ -36,6 +36,13 @@ enum LoginItem {
 }
 
 struct SetupView: View {
+  /// The part to show the next time the page opens, when something else in the app sent you here.
+  static var wanted: Tab?
+  static func open(_ t: Tab) {
+    wanted = t
+    NotificationCenter.default.post(name: .openSettings, object: nil)
+    NotificationCenter.default.post(name: .settingsTab, object: nil)
+  }
   let first: Bool
   var done: () -> Void
   /// A page inside the app's window, in place of the small panel of the first start.
@@ -80,7 +87,7 @@ struct SetupView: View {
       case .runs: return "Local runs"
       case .slack: return "Slack"
       case .ai: return "AI"
-      case .t3: return "Agents"
+      case .t3: return "Build setup"
       case .sounds: return "Sounds and taps"
       }
     }
@@ -92,7 +99,7 @@ struct SetupView: View {
       case .runs: return "play"
       case .slack: return "paperplane"
       case .ai: return "sparkle"
-      case .t3: return "terminal"
+      case .t3: return "checkmark.shield"
       case .sounds: return "speaker.wave.2"
       }
     }
@@ -344,7 +351,7 @@ struct SetupView: View {
             case .runs: s4
             case .slack: s5
             case .ai: s6
-            case .t3: s7
+            case .t3: BuildPage(relay: $relay.v)
             case .sounds: s9
             }
           }
@@ -359,6 +366,8 @@ struct SetupView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(deskColor)
     .onAppear(perform: detect)
+    .onAppear { if let t = Self.wanted { tab.v = t; Self.wanted = nil } }
+    .onReceive(NotificationCenter.default.publisher(for: .settingsTab)) { _ in if let t = Self.wanted { tab.v = t; Self.wanted = nil } }
     .task { found.v = await Repos.suggest() }
     .task { newest.v = await Updater.latestVersion() ?? "" }
   }
@@ -584,7 +593,7 @@ private struct CardRows: _VariadicView_UnaryViewRoot {
 }
 
 /// A switch at the end of its row, with its words at the start.
-private struct RowSwitch: ToggleStyle {
+struct RowSwitch: ToggleStyle {
   func makeBody(configuration c: Configuration) -> some View {
     HStack {
       c.label
@@ -647,4 +656,8 @@ struct KeyCaps: View {
       }
     }
   }
+}
+
+extension Notification.Name {
+  static let settingsTab = Notification.Name("perch.settingsTab")
 }
