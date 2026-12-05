@@ -58,7 +58,6 @@ struct SetupView: View {
   @StateObject private var token = Box(Secret.get("slack-token") ?? "")
   @StateObject private var oldToken = Box(Secret.hasOld("slack-token"))  // one left in the keychain by an earlier version
   @StateObject private var login = Box(LoginItem.isOn || !Settings.isSetUp)
-  @StateObject private var relay = Box(Settings.relayReviews)
   @StateObject private var sounds = Box(Feel.sounds)
   @StateObject private var taps = Box(Feel.taps)
   @StateObject private var look = Box(Look.choice)
@@ -77,7 +76,7 @@ struct SetupView: View {
 
   /// The parts of Settings as a page in the app shows them, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, connections, repos, runs, slack, ai, t3, sounds
+    case general, connections, repos, runs, slack, ai, sounds
     var id: String { rawValue }
     var name: String {
       switch self {
@@ -87,7 +86,6 @@ struct SetupView: View {
       case .runs: return "Local runs"
       case .slack: return "Slack"
       case .ai: return "AI"
-      case .t3: return "Build setup"
       case .sounds: return "Sounds and taps"
       }
     }
@@ -99,7 +97,6 @@ struct SetupView: View {
       case .runs: return "play"
       case .slack: return "paperplane"
       case .ai: return "sparkle"
-      case .t3: return "checkmark.shield"
       case .sounds: return "speaker.wave.2"
       }
     }
@@ -236,7 +233,7 @@ struct SetupView: View {
     group("Agents", "terminal.fill", Color(red: 0.48, green: 0.52, blue: 0.98),
           note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. For Claude Code and Codex it installs a small adapter in its own folder, never on the Mac at large. It finds the session that wrote each pull request, and with the switch on, a review that still needs a change goes back to that session, which fixes it or says why it should stay. Perch never runs an agent you did not ask for.") {
       AgentsRows()
-      Toggle("Send a review back to the agent that wrote the pull request", isOn: $relay.v)
+      Toggle("Send a review back to the agent that wrote the pull request", isOn: Binding(get: { BuildWay.shared.back }, set: { BuildWay.shared.setBack($0) }))
     }
   }
 
@@ -351,7 +348,6 @@ struct SetupView: View {
             case .runs: s4
             case .slack: s5
             case .ai: s6
-            case .t3: BuildPage(relay: $relay.v)
             case .sounds: s9
             }
           }
@@ -524,7 +520,6 @@ struct SetupView: View {
   /// A change made on the Connections page takes effect at once. The boxes follow, so Save keeps it.
   private func pickUp() {
     login.v = LoginItem.isOn
-    relay.v = Settings.relayReviews
     assistant.v = Assistant.current
     links.v = Links.wanted
     token.v = Secret.get("slack-token") ?? ""
@@ -543,9 +538,10 @@ struct SetupView: View {
       return p
     })
     d.set(clean(channel.v), forKey: "slackChannel")
+    if clean(token.v) != (Secret.get("slack-token") ?? "") { if clean(token.v).isEmpty { Since.clear("slack") } else { Since.mark("slack") } }
     Secret.save("slack-token", clean(token.v))
     // Anything that reaches outside Perch is said first, in a small card, and only then done.
-    let (ai, link, startup, relayOn) = (assistant.v, links.v, login.v, relay.v)
+    let (ai, link, startup) = (assistant.v, links.v, login.v)
     let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
     Task { @MainActor in
       if let a = ai, a != Assistant.current {
@@ -568,12 +564,6 @@ struct SetupView: View {
                                   allow: "Turn on", once: false)
         LoginItem.set(ok)
       } else { LoginItem.set(startup) }
-      if relayOn, !Settings.relayReviews {
-        let ok = await Asking.ask(.t3, key: "t3.relay", title: "Send reviews back to the agent?",
-                                  body: "When a pull request an agent wrote gets a review that asks for a change, Perch hands it to that agent's session, which fixes it or says why not.",
-                                  allow: "Send reviews")
-        d.set(ok, forKey: "relayReviews")
-      } else { d.set(relayOn, forKey: "relayReviews") }
       await BuildWay.shared.refresh()
     }
     done()

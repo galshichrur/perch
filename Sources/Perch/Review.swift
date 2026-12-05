@@ -45,7 +45,7 @@ enum Ask: String, Codable {
   var yours: Bool { self == .new || self == .back }
 }
 
-enum Side: String { case finish, mine, review, team, agents }
+enum Side: String { case finish, mine, review, team, agents, build }
 
 extension PR {
   /// The color of the dot at the start of the row.

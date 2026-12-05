@@ -1,19 +1,18 @@
 // Every connection Perch makes and every permission it needs, in one place. Perch asks before it reaches out:
 // a small card says what it is about to do and why, and only then does macOS show its own question, if it has
-// one. The Connections page in Settings shows where each one stands, and fixes it in one click.
+// one. The Connections page in Settings shows who or what is connected, how and since when, with one button each.
 import AppKit
 import SwiftUI
 
 /// One connection or permission.
 enum Access: String, CaseIterable, Identifiable {
-  case github, ai, t3, slack, links, folders, login, updates
+  case github, ai, slack, links, folders, login, updates
   var id: String { rawValue }
 
   var name: String {
     switch self {
     case .github: return "GitHub"
     case .ai: return "AI"
-    case .t3: return "T3 Code"
     case .slack: return "Slack"
     case .links: return "Pull request links"
     case .folders: return "Project folders"
@@ -25,7 +24,6 @@ enum Access: String, CaseIterable, Identifiable {
     switch self {
     case .github: return "arrow.triangle.pull"
     case .ai: return "sparkle"
-    case .t3: return "bubble.left.fill"
     case .slack: return "paperplane.fill"
     case .links: return "link"
     case .folders: return "folder.fill"
@@ -37,7 +35,6 @@ enum Access: String, CaseIterable, Identifiable {
     switch self {
     case .github: return Color(red: 0.30, green: 0.60, blue: 1.00)
     case .ai: return Color(red: 0.85, green: 0.47, blue: 0.34)
-    case .t3: return Color(red: 0.48, green: 0.52, blue: 0.98)
     case .slack: return Color(red: 0.98, green: 0.47, blue: 0.68)
     case .links: return Color(red: 0.36, green: 0.55, blue: 0.94)
     case .folders: return Color(red: 0.22, green: 0.76, blue: 0.82)
@@ -224,115 +221,233 @@ enum Guarded {
   }
 }
 
+// MARK: - Since when
+
+/// When Perch made a connection. Only what Perch itself did has a date: a sign-in made somewhere else has none,
+/// and the page then says nothing rather than guess.
+enum Since {
+  static func mark(_ key: String) { UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "since." + key) }
+  static func clear(_ key: String) { UserDefaults.standard.removeObject(forKey: "since." + key) }
+  static func words(_ key: String) -> String? {
+    let t = UserDefaults.standard.double(forKey: "since." + key)
+    return t > 0 ? "since " + fmt.string(from: Date(timeIntervalSince1970: t)) : nil
+  }
+  private static let fmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d MMM"; return f }()
+}
+
+// MARK: - GitHub accounts
+
+/// A GitHub account the GitHub tool on this Mac is signed in to. One of them is the active one.
+struct GitHubAccount: Equatable, Identifiable {
+  var name: String
+  var active: Bool
+  var keychain: Bool
+  var id: String { name }
+
+  /// Every account signed in on this Mac, the active one first.
+  static func all() async -> [GitHubAccount] {
+    var out: [GitHubAccount] = []
+    let j = await run(Config.gh, ["auth", "status", "--hostname", "github.com", "--json", "hosts"], timeout: 20)
+    if let d = j.out.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+       let hosts = o["hosts"] as? [String: Any], let list = hosts["github.com"] as? [[String: Any]] {
+      for a in list where a["state"] as? String != "error" {
+        guard let n = a["login"] as? String, !n.isEmpty else { continue }
+        out.append(GitHubAccount(name: n, active: a["active"] as? Bool ?? false, keychain: a["tokenSource"] as? String == "keyring"))
+      }
+    } else {
+      // An older GitHub tool has no JSON here: read the words it prints.
+      let t = await run(Config.gh, ["auth", "status", "--hostname", "github.com"], timeout: 20, mergeErr: true)
+      out = parse(t.out)
+    }
+    return out.sorted { $0.active && !$1.active }
+  }
+
+  static func parse(_ text: String) -> [GitHubAccount] {
+    var out: [GitHubAccount] = []
+    for line in text.split(separator: "\n").map(String.init) {
+      if let r = line.range(of: #"Logged in to github\.com account (\S+)"#, options: .regularExpression) {
+        let name = String(line[r]).split(separator: " ").last.map(String.init) ?? ""
+        out.append(GitHubAccount(name: name, active: false, keychain: line.contains("keyring")))
+      } else if line.contains("Active account: true"), !out.isEmpty {
+        out[out.count - 1].active = true
+      }
+    }
+    // The oldest versions hold one account and do not say "active".
+    if out.count == 1 { out[0].active = true }
+    return out
+  }
+}
+
 // MARK: - The Connections page
 
 @MainActor
 final class Connections: ObservableObject {
-  struct Row { var line: String; var state: State; var action: String? = nil }
+  /// Where one connection stands: who or what is connected, how, and since when. `action` is its one button.
+  struct Row { var who: String; var how = ""; var since: String? = nil; var state: State; var action: String? = nil }
   enum State { case on, off, warn, checking }
 
   @Published var rows: [Access: Row] = [:]
+  @Published var accounts: [GitHubAccount] = []
   let onboard = Onboard()
   /// Told after a change here, so the rest of Settings shows it too and its Save does not undo it.
   var changed: () -> Void = {}
-  private var ghName = ""
+  var active: String { accounts.first(where: \.active)?.name ?? "" }
 
   func load() {
-    for a in Access.allCases where rows[a] == nil { rows[a] = Row(line: "Checking", state: .checking) }
-    rows[.ai] = ai(); rows[.t3] = t3(); rows[.links] = links(); rows[.folders] = folders(); rows[.updates] = Row(line: "Version \(Updater.current). New versions install on their own while Perch is out of sight", state: .on)
-    Task { rows[.github] = await github() }
+    if demo { loadDemo(); return }
+    for a in Access.allCases where rows[a] == nil { rows[a] = Row(who: "Checking", state: .checking) }
+    rows[.ai] = ai(); rows[.links] = links(); rows[.folders] = folders()
+    rows[.updates] = Row(who: "Version \(Updater.current)", how: "installs new versions on its own", state: .on, action: "Options")
+    Task { await loadGitHub() }
     Task { rows[.slack] = await slack() }
     Task { rows[.login] = await login() }
+    Task { await BuildWay.shared.refresh() }
   }
 
-  private func github() async -> Row {
-    guard Tools.has(Config.gh) else { return Row(line: "The GitHub tool is not on this Mac yet", state: .warn, action: "Install") }
-    let r = await run(Config.gh, ["api", "user", "-q", ".login"], timeout: 20)
-    let name = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    ghName = name
-    return r.ok && !name.isEmpty ? Row(line: "Signed in as \(name)", state: .on, action: "Sign out") : Row(line: "Not signed in", state: .warn, action: "Sign in")
+  private func loadDemo() {
+    accounts = [GitHubAccount(name: "you", active: true, keychain: true), GitHubAccount(name: "you-at-work", active: false, keychain: true)]
+    rows = [.github: Row(who: "you", how: "GitHub tool, Keychain", since: "since 3 Dec", state: .on),
+            .slack: Row(who: "Not connected", state: .off, action: "Connect"),
+            .ai: Row(who: "Claude", how: "your own sign-in", state: .on, action: "Turn off"),
+            .links: Row(who: "Off", how: "links open in your browser", state: .off, action: "Turn on"),
+            .folders: Row(who: "2 folders", state: .on, action: "Manage"),
+            .login: Row(who: "On", state: .on, action: "Turn off"),
+            .updates: Row(who: "Version \(Updater.current)", how: "installs new versions on its own", state: .on, action: "Options")]
+  }
+
+  private func loadGitHub() async {
+    guard Tools.has(Config.gh) else {
+      accounts = []
+      rows[.github] = Row(who: "Needs the GitHub tool", how: "a small free tool from GitHub", state: .warn, action: "Install")
+      return
+    }
+    accounts = await GitHubAccount.all()
+    guard let a = accounts.first(where: \.active) else {
+      rows[.github] = Row(who: "Not connected", state: .off, action: "Connect")
+      return
+    }
+    rows[.github] = Row(who: a.name, how: a.keychain ? "GitHub tool, Keychain" : "GitHub tool", since: Since.words("github." + a.name), state: .on)
   }
 
   private func ai() -> Row {
-    guard let a = Assistant.current else { return Row(line: "None picked. Perch uses GitHub's own review state", state: .off, action: "Choose") }
-    return Row(line: "\(a.name) on \(a.model), with your own sign-in", state: .on, action: "Turn off")
-  }
-
-  private func t3() -> Row {
-    guard T3.installed else { return Row(line: "Not on this Mac", state: .off, action: "Get T3 Code") }
-    guard T3.cli != nil else { return Row(line: "Found, but its t3 command is missing, so reviews cannot be sent to a chat", state: .warn, action: "Open T3 Code") }
-    return Settings.relayReviews ? Row(line: "Reviews go back to the agent that wrote the pull request", state: .on, action: "Turn off")
-                                 : Row(line: "Shows which chat wrote each pull request. Reviews can go back to that chat", state: .on, action: "Turn on")
+    guard let a = Assistant.current else { return Row(who: "Off", how: "Perch uses GitHub's own review state", state: .off, action: "Choose") }
+    return Row(who: "\(a.name) on \(a.model)", how: "your own sign-in", state: .on, action: "Turn off")
   }
 
   private func slack() async -> Row {
     let token = Secret.get("slack-token") ?? ""
-    guard !token.isEmpty, Slack.channel != nil else { return Row(line: "Not set up. Send a pull request to your review channel as you", state: .off, action: "Set up") }
+    guard !token.isEmpty, Slack.channel != nil else { return Row(who: "Not connected", state: .off, action: "Connect") }
     var req = URLRequest(url: URL(string: "https://slack.com/api/auth.test")!, timeoutInterval: 15)
     req.httpMethod = "POST"
     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     guard let (data, _) = try? await URLSession.shared.data(for: req),
           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return Row(line: "Slack did not answer. Perch tries again when you send", state: .warn, action: "Disconnect")
+      return Row(who: "Slack did not answer", how: "Perch tries again when you send", state: .warn, action: "Disconnect")
     }
-    if j["ok"] as? Bool == true { return Row(line: "Posts as \(j["user"] as? String ?? "you") in \(j["team"] as? String ?? "your workspace")", state: .on, action: "Disconnect") }
-    return Row(line: "The token no longer works. Paste a new one", state: .warn, action: "Fix")
+    if j["ok"] as? Bool == true {
+      return Row(who: "\(j["user"] as? String ?? "you") in \(j["team"] as? String ?? "your workspace")", how: "your own token",
+                 since: Since.words("slack"), state: .on, action: "Disconnect")
+    }
+    return Row(who: "The token stopped working", state: .warn, action: "Fix")
   }
 
   private func links() -> Row {
     let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
-    if Links.wanted && Links.active { return Row(line: "Your pull request links open here. Every other link goes to \(browser)", state: .on, action: "Turn off") }
-    return Row(line: "Links open in \(browser)", state: .off, action: "Turn on")
+    if Links.wanted && Links.active { return Row(who: "On", how: "other links go to \(browser)", state: .on, action: "Turn off") }
+    return Row(who: "Off", how: "links open in \(browser)", state: .off, action: "Turn on")
   }
 
   private func folders() -> Row {
     let all = Projects.load().map(\.folder)
-    guard !all.isEmpty else { return Row(line: "No project folders yet", state: .off, action: "Add") }
+    guard !all.isEmpty else { return Row(who: "None yet", state: .off, action: "Add") }
     let guarded = all.filter { Guarded.area(of: $0) != nil }
     let areas = Array(Set(guarded.compactMap(Guarded.area))).sorted()
     // A folder macOS guards is only looked into once you said yes, so this page never sets off its question.
     if !guarded.isEmpty, !Asking.allowed("folders." + areas.joined(separator: ",")) {
-      return Row(line: "\(guarded.count == 1 ? "One folder is" : "\(guarded.count) folders are") in \(areas.joined(separator: ", ")). Perch needs your OK to look there", state: .warn, action: "Allow")
+      return Row(who: "Needs your OK", how: "\(guarded.count == 1 ? "one folder is" : "\(guarded.count) folders are") in \(areas.joined(separator: ", "))", state: .warn, action: "Allow")
     }
     let missing = all.filter { !FileManager.default.fileExists(atPath: $0) }
-    if !missing.isEmpty { return Row(line: "\(missing.count == 1 ? "A folder was" : "\(missing.count) folders were") moved or deleted", state: .warn, action: "Fix") }
-    return Row(line: all.count == 1 ? "One folder" : "\(all.count) folders", state: .on, action: "Manage")
+    if !missing.isEmpty { return Row(who: missing.count == 1 ? "A folder is gone" : "\(missing.count) folders are gone", how: "moved or deleted", state: .warn, action: "Fix") }
+    return Row(who: all.count == 1 ? "1 folder" : "\(all.count) folders", state: .on, action: "Manage")
   }
 
   private func login() async -> Row {
-    guard LoginItem.isOn else { return Row(line: "Off. Open Perch yourself after you log in", state: .off, action: "Turn on") }
+    guard LoginItem.isOn else { return Row(who: "Off", state: .off, action: "Turn on") }
     // The file can be there while Login Items in System Settings has it switched off.
     let r = await run("/bin/launchctl", ["print", "gui/\(getuid())/\(LoginItem.label)"], timeout: 5)
-    return r.ok ? Row(line: "Perch opens when you log in, and comes back if it ever quits", state: .on, action: "Turn off")
-                : Row(line: "Switched off in System Settings, Login Items", state: .warn, action: "Open")
+    return r.ok ? Row(who: "On", state: .on, action: "Turn off")
+                : Row(who: "Switched off in System Settings", state: .warn, action: "Open")
   }
+
+  // MARK: GitHub
+
+  /// Signs in, or adds one more account. The card shows the code and waits. You copy it and open GitHub yourself.
+  func connectGitHub() {
+    Task {
+      let before = Set(accounts.map(\.name)), was = active
+      if !Tools.has(Config.gh) {
+        rows[.github] = Row(who: "Getting the GitHub tool", state: .checking)
+        guard await Onboard.fetchCLI() else {
+          rows[.github] = Row(who: "The download did not work", how: "check the connection", state: .warn, action: "Install")
+          return
+        }
+        Config.gh = Tools.find("gh")
+      }
+      onboard.signIn()
+      _ = await Asking.card(SignInCard(m: onboard, adding: !before.isEmpty), width: 400)
+      onboard.cancelSignIn()
+      await loadGitHub()
+      let now = active
+      if !now.isEmpty, now != was || !before.contains(now) {
+        if !before.contains(now) { Since.mark("github." + now); await loadGitHub() }
+        Feel.play(.approved); announce()
+      }
+    }
+  }
+
+  /// Makes another account on this Mac the active one. No sign-out, no browser.
+  func switchTo(_ name: String) {
+    guard name != active else { return }
+    for i in accounts.indices { accounts[i].active = accounts[i].name == name }
+    rows[.github] = Row(who: name, how: "GitHub tool", since: Since.words("github." + name), state: .on)
+    Feel.play(.step)
+    Task {
+      _ = await run(Config.gh, ["auth", "switch", "--hostname", "github.com", "--user", name], timeout: 20)
+      await loadGitHub(); announce()
+    }
+  }
+
+  func signOut() {
+    let name = active
+    guard !name.isEmpty else { return }
+    Task {
+      let rest = accounts.filter { $0.name != name }.map(\.name)
+      guard await Asking.confirm(AccessTile(access: .github, size: 40), title: "Sign \(name) out?",
+                                 body: "Every app that uses the GitHub tool on this Mac loses this account. " + (rest.isEmpty ? "Perch is empty until you connect again." : "Perch goes on as \(rest[0])."),
+                                 action: "Sign out") else { return }
+      // The page answers at once. The tool catches up behind it.
+      accounts.removeAll { $0.name == name }
+      if let i = accounts.indices.first { accounts[i].active = true }
+      rows[.github] = rest.isEmpty ? Row(who: "Not connected", state: .off, action: "Connect") : Row(who: rest[0], how: "GitHub tool", state: .on)
+      Feel.play(.step)
+      _ = await run(Config.gh, ["auth", "logout", "--hostname", "github.com", "--user", name], timeout: 20)
+      Since.clear("github." + name)
+      await loadGitHub(); announce()
+    }
+  }
+
+  private func announce() { changed(); NotificationCenter.default.post(name: .accountChanged, object: nil) }
+
+  // MARK: The one button of every other row
 
   func act(_ a: Access, go: @escaping (SetupView.Tab) -> Void) {
     let verb = rows[a]?.action ?? ""
     // Turning something off is one click, done at once. Only what deletes or signs out asks first.
     func off(_ work: () -> Void) { work(); Feel.play(.step); changed(); load() }
     switch (a, verb) {
-    case (.github, "Sign out"):
-      Task {
-        guard await Asking.confirm(AccessTile(access: .github, size: 40), title: "Sign out of GitHub?",
-                                   body: "This signs the GitHub tool out on this Mac, for every app that uses it. Perch is empty until you sign in again.",
-                                   action: "Sign out") else { return }
-        _ = await run(Config.gh, ["auth", "logout", "--hostname", "github.com"] + (ghName.isEmpty ? [] : ["--user", ghName]), timeout: 20)
-        Feel.play(.step); load()
-      }
-    case (.github, _):
-      if Tools.has(Config.gh) { onboard.signIn() } else { onboard.install() }
-      watchGitHub()
+    case (.github, _): connectGitHub()
     case (.ai, "Turn off"): off { Assistant.choose(nil) }
     case (.ai, _): go(.ai)
-    case (.t3, "Turn off"): off { UserDefaults.standard.set(false, forKey: "relayReviews") }
-    case (.t3, "Turn on"):
-      Task {
-        guard await Asking.ask(.t3, key: "t3.relay", title: "Send reviews back to T3 Code?",
-                               body: "When a pull request a T3 chat wrote gets a review, Perch posts it back into that chat.", allow: "Send reviews") else { return }
-        off { UserDefaults.standard.set(true, forKey: "relayReviews") }
-      }
-    case (.t3, _): if T3.installed { go(.t3) } else { openLink("https://t3.codes") }
     case (.slack, "Disconnect"):
       Task {
         guard await Asking.confirm(AccessTile(access: .slack, size: 40), title: "Disconnect Slack?",
@@ -340,6 +455,7 @@ final class Connections: ObservableObject {
                                    action: "Disconnect") else { return }
         off {
           Secret.save("slack-token", "")
+          Since.clear("slack")
           UserDefaults.standard.removeObject(forKey: "slackChannel")
           for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("allowed.slack.") { UserDefaults.standard.removeObject(forKey: k) }
         }
@@ -367,71 +483,220 @@ final class Connections: ObservableObject {
     case (.updates, _): go(.general)
     }
   }
-
-  /// After a sign-in or an install, the row follows along until GitHub answers.
-  private func watchGitHub() {
-    Task {
-      for _ in 0..<120 {
-        try? await Task.sleep(nanoseconds: 2_500_000_000)
-        let r = await github()
-        if r.state == .on || (r.action == "Sign in" && rows[.github]?.action == "Install") {
-          rows[.github] = r
-          if r.state == .on { Feel.play(.approved); return }
-          onboard.signIn()
-        }
-        if !onboard.busy.isEmpty { rows[.github] = Row(line: onboard.busy + (onboard.code.isEmpty ? "" : ". Your code \(onboard.code) is copied"), state: .checking) }
-      }
-    }
-  }
 }
 
-/// The Connections page: one card, one row each, what it is, where it stands, and the one thing to do.
+extension Notification.Name { static let accountChanged = Notification.Name("perch.accountChanged") }
+
+/// The Connections page. Three groups, one kind of row: what it is, who or what is connected and since when,
+/// and one button. Green means connected, a ring means not, amber means it needs you.
 struct ConnectionsBody: View {
   @StateObject private var model = Connections()
+  @ObservedObject private var way = BuildWay.shared
   let go: (SetupView.Tab) -> Void
   var changed: () -> Void = {}
 
   var body: some View {
-    VStack(alignment: .leading, spacing: z(10)) {
-      VStack(spacing: 0) {
-        ForEach(Array(Access.allCases.enumerated()), id: \.element) { i, a in
-          row(a)
-          if i < Access.allCases.count - 1 { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.leading, z(58)) }
+    VStack(alignment: .leading, spacing: z(22)) {
+      group("Accounts") { access(.github); rule; access(.slack) }
+      group("Agents") {
+        agents
+        rule
+        line(lead: AccessTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
+             who: way.back ? "On" : "Off", how: "to the agent that wrote the pull request", since: nil, state: way.back ? .on : .off) {
+          Toggle("", isOn: Binding(get: { way.back }, set: { way.setBack($0); changed() })).labelsHidden().toggleStyle(.switch)
+        }
+        rule
+        access(.ai)
+      } foot: {
+        HStack(spacing: z(7)) {
+          Text("Works in")
+          ForEach([Mark.t3, .orca, .terminal], id: \.self) { m in MarkView(mark: m, size: z(15)).foregroundStyle(Color.primary.opacity(0.75)).help(m.name) }
+          Text("and any app that runs these agents. No app to connect.")
         }
       }
-      .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
-      .overlay(RoundedRectangle(cornerRadius: z(12), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
-      Text("Perch asks before it connects to anything new.")
-        .font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary).padding(.horizontal, z(4))
+      group("This Mac") { access(.links); rule; access(.folders); rule; access(.login); rule; access(.updates) }
     }
     .onAppear { model.changed = changed; model.load() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.load() }
   }
 
-  private func row(_ a: Access) -> some View {
-    let r = model.rows[a] ?? Connections.Row(line: "Checking", state: .checking)
-    return HStack(spacing: z(14)) {
-      AccessTile(access: a, size: z(30))
-      VStack(alignment: .leading, spacing: z(2)) {
-        Text(a.name).font(.system(size: Zoom.s * 14, weight: .semibold))
-        Text(r.line).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: z(12))
-      mark(r.state)
-      if let act = r.action {
-        Button(act) { model.act(a, go: go) }.controlSize(.regular).fixedSize()
-      }
-    }
-    .padding(.horizontal, z(14)).padding(.vertical, z(12))
+  private var rule: some View { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.leading, z(58)) }
+
+  private func group<C: View>(_ title: String, @ViewBuilder _ content: () -> C) -> some View {
+    group(title, content, foot: { EmptyView() })
   }
 
-  @ViewBuilder private func mark(_ s: Connections.State) -> some View {
-    switch s {
-    case .checking: ProgressView().controlSize(.small)
-    case .on: Image(systemName: "checkmark.circle.fill").font(.system(size: Zoom.s * 15)).foregroundStyle(Status.approved.color)
-    case .warn: Image(systemName: "exclamationmark.circle.fill").font(.system(size: Zoom.s * 15)).foregroundStyle(Status.waiting.color)
-    case .off: Circle().strokeBorder(Color.primary.opacity(0.25), lineWidth: 1.5).frame(width: z(14), height: z(14))
+  private func group<C: View, F: View>(_ title: String, @ViewBuilder _ content: () -> C, @ViewBuilder foot: () -> F) -> some View {
+    VStack(alignment: .leading, spacing: z(8)) {
+      Text(title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(.secondary).padding(.horizontal, z(4))
+      VStack(spacing: 0, content: content)
+        .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
+        .overlay(RoundedRectangle(cornerRadius: z(12), style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
+      foot().font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).padding(.horizontal, z(4))
     }
+  }
+
+  @ViewBuilder private func lead(_ a: Access) -> some View {
+    switch a {
+    case .github: MarkView(mark: .github, size: z(30), tile: .primary)
+    case .slack: MarkView(mark: .slack, size: z(30), tile: a.tint)
+    default: AccessTile(access: a, size: z(30))
+    }
+  }
+
+  private func access(_ a: Access) -> some View {
+    let r = model.rows[a] ?? Connections.Row(who: "Checking", state: .checking)
+    return line(lead: lead(a), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state) {
+      if a == .github, r.state == .on {
+        Menu("Account") {
+          ForEach(model.accounts.filter { !$0.active }) { o in Button("Switch to \(o.name)") { model.switchTo(o.name) } }
+          Button("Add another account") { model.connectGitHub() }
+          Divider()
+          Button("Sign out \(model.active)", role: .destructive) { model.signOut() }
+        }
+        .fixedSize()
+      } else if let act = r.action {
+        if act == "Connect" || act == "Install" { Button(act) { model.act(a, go: go) }.buttonStyle(.borderedProminent).fixedSize() }
+        else { Button(act) { model.act(a, go: go) }.fixedSize() }
+      }
+    }
+  }
+
+  /// The coding agents on this Mac. Connected means Perch's check is among the agent's own tools.
+  @ViewBuilder private var agents: some View {
+    if way.known, way.kinds.isEmpty {
+      Text("No coding agent on this Mac yet.").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(z(14))
+    }
+    ForEach(Array(way.kinds.enumerated()), id: \.element) { i, k in
+      let link = way.agents[k], can = way.supported.contains(k)
+      line(lead: AgentGlyph(kind: k, size: z(30)), name: k.title,
+           who: !can ? "Ready" : link == .on ? "Connected" : link == .failed ? "That did not work" : link == .off ? "Not connected" : "Checking",
+           how: !can ? "gets the check in sessions Perch starts" : link == .on ? "Perch's check is in its tools" : "",
+           since: link == .on ? Since.words("agent." + k.rawValue) : nil,
+           state: !can || link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking) {
+        if can {
+          switch link {
+          case .on: Button("Disconnect") { Task { await way.disconnect(k) } }.fixedSize()
+          case .off, .failed: Button(link == .failed ? "Try again" : "Connect") { Task { await way.connect(k) } }.buttonStyle(.borderedProminent).fixedSize()
+          default: EmptyView()
+          }
+        }
+      }
+      if i < way.kinds.count - 1 { rule }
+    }
+  }
+
+  private func line<L: View, T: View>(lead: L, name: String, who: String, how: String, since: String?, state: Connections.State,
+                                      @ViewBuilder trailing: () -> T) -> some View {
+    let rest = [how, since ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    return HStack(spacing: z(14)) {
+      lead
+      VStack(alignment: .leading, spacing: z(3)) {
+        Text(name).font(.system(size: Zoom.s * 14, weight: .semibold))
+        HStack(spacing: z(6)) {
+          dot(state)
+          (Text(who).foregroundStyle(Color.primary.opacity(state == .off ? 0.55 : 0.85)) + Text(rest.isEmpty ? "" : " · " + rest).foregroundStyle(.secondary))
+            .font(.system(size: Zoom.s * 12.5)).lineLimit(1)
+        }
+      }
+      Spacer(minLength: z(12))
+      trailing().controlSize(.regular)
+    }
+    .padding(.horizontal, z(14)).frame(minHeight: z(58))
+    .accessibilityElement(children: .contain)
+  }
+
+  @ViewBuilder private func dot(_ s: Connections.State) -> some View {
+    switch s {
+    case .checking: ProgressView().controlSize(.mini).frame(width: z(8), height: z(8))
+    case .on: Circle().fill(Status.approved.color).frame(width: z(8), height: z(8))
+    case .warn: Circle().fill(Status.waiting.color).frame(width: z(8), height: z(8))
+    case .off: Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1.5).frame(width: z(8), height: z(8))
+    }
+  }
+}
+
+// MARK: - Signing in to GitHub
+
+/// The one-time code, always on screen, with the two things you do with it as buttons: copy it, open GitHub.
+/// Nothing is copied and no page opens until you press.
+struct SignInCode: View {
+  @ObservedObject var m: Onboard
+  @StateObject private var copied = Box(false)
+  static let page = "https://github.com/login/device"
+
+  var body: some View {
+    let chars = Array(m.code.isEmpty ? "    -    " : m.code)
+    VStack(alignment: .leading, spacing: 14) {
+      HStack(spacing: 5) {
+        ForEach(Array(chars.enumerated()), id: \.offset) { _, c in
+          if c == "-" {
+            Capsule().fill(Color.primary.opacity(0.3)).frame(width: 8, height: 2).padding(.horizontal, 2)
+          } else {
+            Text(String(c)).font(.system(size: 22, weight: .bold, design: .monospaced))
+              .frame(width: 32, height: 42)
+              .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.08)))
+          }
+        }
+      }
+      .textSelection(.enabled)
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(m.code.isEmpty ? "Getting your code" : "Your code: \(m.code)")
+      HStack(spacing: 8) {
+        step(1)
+        Button { m.copyCode(); copied.v = true } label: {
+          Label(copied.v ? "Copied" : "Copy code", systemImage: copied.v ? "checkmark" : "doc.on.doc")
+        }
+        step(2).padding(.leading, 6)
+        Button { openLink(Self.page) } label: { Label("Open GitHub", systemImage: "arrow.up.right") }
+          .buttonStyle(.borderedProminent)
+      }
+      .disabled(m.code.isEmpty)
+      HStack(spacing: 8) {
+        step(3)
+        Text("Paste it there and approve.").font(.system(size: 13))
+      }
+      HStack(spacing: 8) {
+        ProgressView().controlSize(.small)
+        Text(m.busy.isEmpty ? "Waiting for GitHub" : m.busy).font(.system(size: 12)).foregroundStyle(.secondary)
+      }
+    }
+    .onReceive(m.$code) { _ in copied.v = false }
+  }
+
+  private func step(_ n: Int) -> some View {
+    Text("\(n)").font(.system(size: 11, weight: .bold, design: .rounded)).foregroundStyle(.secondary)
+      .frame(width: 20, height: 20).background(Circle().fill(Color.primary.opacity(0.08)))
+  }
+}
+
+/// The sign-in as a card over Settings. It closes when GitHub answers, or on Cancel.
+struct SignInCard: View {
+  @ObservedObject var m: Onboard
+  var adding = false
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 12) {
+        MarkView(mark: .github, size: 40, tile: .primary)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(adding ? "Add a GitHub account" : "Connect GitHub").font(.system(size: 16, weight: .semibold))
+          Text(adding ? "GitHub adds the account that is signed in in your browser." : "Enter this code on GitHub's page.")
+            .font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+      }
+      SignInCode(m: m).padding(.top, 20)
+      HStack { Spacer(); Button("Cancel") { Asking.finish(false) }.keyboardShortcut(.cancelAction) }
+        .controlSize(.large).padding(.top, 18)
+    }
+    .padding(22)
+    .frame(width: 400)
+    .background(WindowGlass())
+    .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+    .ignoresSafeArea()
+    .onReceive(m.$signingIn.dropFirst()) { on in if !on { Asking.finish(true) } }
   }
 }
 

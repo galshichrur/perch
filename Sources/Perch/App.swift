@@ -150,7 +150,8 @@ struct Home: View {
       let wide = g.size.width >= z(1040)
       // The Agents page has three columns in a window this wide, which mostly means full screen, and one below it.
       let roomy = g.size.width >= z(1300)
-      let agents = nav.side == .agents
+      let build = nav.side == .build
+      let agents = nav.side == .agents || build
       // One layout value that changes shape keeps the list alive across the change: its scroll place and open sections stay.
       let shape = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
       shape {
@@ -160,10 +161,11 @@ struct Home: View {
           // The list stays alive under the Agents page, so it is where it was on the way back.
           ZStack(alignment: .top) {
             PRList(store: prs, nav: nav, review: nav.side == .review).opacity(agents ? 0 : 1).allowsHitTesting(!agents)
-            if agents { AgentsPage(store: prs, crews: prs.crews, pages: prs.pages, roomy: roomy) }
+            if build { ScrollView { BuildPage().padding(z(20)) } }
+            else if agents { AgentsPage(store: prs, crews: prs.crews, pages: prs.pages, roomy: roomy) }
           }
         }
-        .frame(maxWidth: agents && roomy ? .infinity : wide ? z(980) : .infinity)
+        .frame(maxWidth: agents && roomy && !build ? .infinity : wide ? z(980) : .infinity)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -438,11 +440,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   var dropList: CGFloat = 0
   var onboardDone: (() -> Void)?
   let prs = PRStore()
+  /// A change of GitHub account empties what is shown and reads it again as the new one.
+  private lazy var accountWatch: NSObjectProtocol = NotificationCenter.default.addObserver(forName: .accountChanged, object: nil, queue: .main) { [weak self] _ in
+    Task { @MainActor in await self?.prs.refresh() }
+  }
   let runs = RunStore()
   private var visible: Bool?
 
 
   func applicationDidFinishLaunching(_ n: Notification) {
+    _ = accountWatch
     NSApp.mainMenu = buildMenu()
     if CommandLine.arguments.count == 1 { installStatusItem(); installHotKey() }
     if demo { runs.loadDemo() }
@@ -1556,9 +1563,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else { print("FAIL: no picture") }
         exit(0)
       }
-      // `--build` takes the picture of the build setup: the strip the Finish line shows, then the page in Settings.
+      // `--signin` takes the picture of the card that signs in to GitHub, with a code on it.
+      if args.contains("--signin") {
+        let m = Onboard(still: true); m.code = "7F2A-9KD4"; m.busy = "Waiting for GitHub"
+        let h = NSHostingView(rootView: SignInCard(m: m, adding: args.contains("--adding")).padding(30).background(deskColor))
+        let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 460, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = h
+        w.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        w.setContentSize(h.fittingSize)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+        h.cacheDisplay(in: h.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+        exit(0)
+      }
+      // `--build` takes the picture of the build setup: the strip the Finish line shows, then the page.
       if args.contains("--build") {
-        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage(relay: .constant(BuildWay.shared.back)) }
+        let page = VStack(alignment: .leading, spacing: z(30)) { BuildStrip(); BuildPage() }
           .padding(z(36)).frame(width: 760).background(deskColor).font(.system(size: Zoom.s * 14)).toggleStyle(RowSwitch())
         let h = NSHostingView(rootView: page)
         let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 760, height: 1400), styleMask: [.borderless], backing: .buffered, defer: false)

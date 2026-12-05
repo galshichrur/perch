@@ -19,6 +19,8 @@ final class Onboard: ObservableObject {
   @Published var token = Secret.get("slack-token") ?? ""
   @Published var assistant = Assistant.current
   @Published var atLogin = true
+  /// True from the press on Sign in until GitHub answered or you cancelled.
+  @Published var signingIn = false
   private var watching = false
   private var proc: Process?
   let still: Bool  // true for a picture of a step: nothing moves, nothing sounds
@@ -93,37 +95,58 @@ final class Onboard: ObservableObject {
     return await run(to.path, ["--version"], timeout: 15).ok
   }
 
-  /// Signs in through the browser. GitHub shows a page that asks for a short code; the code is copied for the user.
+  /// Asks GitHub for a one-time code and waits while you enter it on GitHub's page. Perch shows the code and
+  /// keeps it on screen. It copies nothing and opens nothing until you press the button for it.
   func signIn() {
     guard proc == nil else { return }
-    busy = "Asking GitHub for a code"
+    busy = "Getting your code"; code = ""; signingIn = true
     let p = Process(), pipe = Pipe()
     p.executableURL = URL(fileURLWithPath: Config.gh)
     p.arguments = ["auth", "login", "--web", "-h", "github.com", "-p", "https"]
+    // The GitHub tool must not open the browser on its own: you open it, once you have the code.
+    var env = ProcessInfo.processInfo.environment
+    env["GH_BROWSER"] = "/usr/bin/true"
+    p.environment = env
     p.standardOutput = pipe; p.standardError = pipe
     p.standardInput = FileHandle.nullDevice
-    pipe.fileHandleForReading.readabilityHandler = { h in
+    pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
       let text = String(decoding: h.availableData, as: UTF8.self)
       guard let r = text.range(of: #"[A-Z0-9]{4}-[A-Z0-9]{4}"#, options: .regularExpression) else { return }
       let found = String(text[r])
       Task { @MainActor [weak self] in
-        guard let self, self.code.isEmpty else { return }
+        guard let self, self.code.isEmpty, self.signingIn else { return }
         self.code = found
-        self.busy = "Waiting for you in the browser"
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(found, forType: .string)
-        openLink("https://github.com/login/device")
+        self.busy = "Waiting for GitHub"
       }
     }
-    p.terminationHandler = { _ in
+    p.terminationHandler = { [weak self] done in
       Task { @MainActor [weak self] in
         pipe.fileHandleForReading.readabilityHandler = nil
-        self?.proc = nil
-        if self?.login.isEmpty == true { self?.busy = "" }
-        _ = await run(Config.gh, ["auth", "setup-git"], timeout: 15)
-        await self?.check()
+        guard let self else { return }
+        self.proc = nil
+        let ok = done.terminationStatus == 0 && self.signingIn
+        self.busy = ""; self.code = ""
+        if ok {
+          _ = await run(Config.gh, ["auth", "setup-git"], timeout: 15)
+          await self.check()
+        }
+        self.signingIn = false
       }
     }
-    do { try p.run(); proc = p } catch { busy = "" }
+    do { try p.run(); proc = p } catch { busy = ""; signingIn = false }
+  }
+
+  /// Stops a sign-in that is under way. Nothing changes on GitHub or on this Mac.
+  func cancelSignIn() {
+    guard signingIn else { return }
+    signingIn = false; code = ""; busy = ""
+    proc?.terminate()
+  }
+
+  func copyCode() {
+    guard !code.isEmpty else { return }
+    NSPasteboard.general.clearContents(); NSPasteboard.general.setString(code, forType: .string)
+    sound("Pop", 0.3)
   }
 
   /// The repositories where this person has open pull requests, most first, then the ones they pushed to last.
@@ -291,15 +314,13 @@ struct OnboardView: View {
       check(!m.login.isEmpty, "Your account", m.login.isEmpty ? "Sign in once, in the browser" : "Signed in as \(m.login)")
       if m.hasCLI, m.login.isEmpty {
         VStack(alignment: .leading, spacing: 10) {
-          if m.code.isEmpty {
+          if !m.signingIn {
             HStack(spacing: 8) {
               big("Sign in to GitHub", "person.crop.circle.fill") { m.signIn() }.disabled(!m.busy.isEmpty)
               if !m.busy.isEmpty { ProgressView().controlSize(.small) }
             }
           } else {
-            Text(m.code).font(.system(size: 30, weight: .bold, design: .monospaced)).tracking(3).textSelection(.enabled)
-            Text("This code is copied. Paste it on the GitHub page that just opened.").font(.system(size: 12.5)).foregroundStyle(.secondary)
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text(m.busy).font(.system(size: 12)).foregroundStyle(.secondary) }
+            SignInCode(m: m)
           }
         }
         .padding(.leading, 46)

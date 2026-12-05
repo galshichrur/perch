@@ -12,27 +12,13 @@ extension AgentKind {
     case .opencode: return Color(white: 0.6)
     }
   }
-  var letter: String {
-    switch self {
-    case .claude: return "C"
-    case .codex: return "X"
-    case .gemini: return "G"
-    case .copilot: return "P"
-    case .opencode: return "O"
-    }
-  }
 }
 
+/// An agent's own mark on a soft square of its color.
 struct AgentGlyph: View {
   let kind: AgentKind
   var size: CGFloat = 18
-  var body: some View {
-    Text(kind.letter)
-      .font(.system(size: size * 0.55, weight: .heavy, design: .rounded))
-      .foregroundStyle(.black.opacity(0.8))
-      .frame(width: size, height: size)
-      .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(kind.color))
-  }
+  var body: some View { MarkView(mark: kind.mark, size: size, tile: kind == .codex || kind == .opencode ? .primary : kind.color) }
 }
 
 /// Who wrote the pull request, found on this Mac. A tap sends the newest review back to that session.
