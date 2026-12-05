@@ -201,6 +201,8 @@ struct DetailView: View {
   }
   private var repo: String { Repos.repo(of: id) }
   private var sha: String { store.details[id]?.headOid ?? "" }
+  /// What the drawn lines were read from: the head commit, and whether only the changes since your review show.
+  private var drawnFrom: String { sha + (rv.showsSince(id, pr, store.details[id]) ? "|since" : "") }
   private var local: String { checkout.v?.root ?? "" }
   private var treeKey: String { ProjectTree.key(repo, sha) }
   /// Reads the project's list of files, once the copy on this Mac was looked for, so git answers when it can.
@@ -317,7 +319,8 @@ struct DetailView: View {
   private func key(_ e: NSEvent, _ proxy: ScrollViewProxy) -> Bool {
     guard let w = home.window, e.window === w, w.isKeyWindow else { return false }
     // Command P finds a file of the project, as in every editor.
-    if e.modifierFlags.intersection([.command, .option, .control]) == .command, e.charactersIgnoringModifiers == "p", store.details[id] != nil {
+    // Only where the list of files can stand: on a narrow page there is nothing to type in, so the key is left alone.
+    if e.modifierFlags.intersection([.command, .option, .control]) == .command, e.charactersIgnoringModifiers == "p", store.details[id] != nil, width.v >= z(900) {
       tab.v = .files; findFile.v += 1; return true
     }
     guard !typing(w) else { return false }
@@ -345,7 +348,7 @@ struct DetailView: View {
     case "u" where tab.v == .files && canSplit: rv.split.toggle()
     case "n" where tab.v == .files: step(1, files, proxy)
     case "p" where tab.v == .files: step(-1, files, proxy)
-    case "t" where tab.v == .files: findFile.v += 1
+    case "t" where rail: findFile.v += 1
     default: return false
     }
     return true
@@ -376,7 +379,7 @@ struct DetailView: View {
     if browse.v != nil { browse.v = nil }
     var all: [(file: Int, key: String)] = []
     for (i, f) in files.enumerated() {
-      let dr = DrawnCache.shared.get(id, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
+      let dr = DrawnCache.shared.get(id, drawnFrom, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
       for l in dr.lines where dr.starts.contains(l.id) { all.append((i, "chg:\(f.path):\(l.id)")) }
     }
     guard !all.isEmpty else { return }
@@ -696,7 +699,7 @@ struct DetailView: View {
   }
 
   @ViewBuilder private func code(_ f: DiffFile, _ i: Int, _ p: Parsed, split: Bool, threads: [PRDetail.Thread], drafts: [Draft], box: Spot?) -> some View {
-    let dr = DrawnCache.shared.get(id, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
+    let dr = DrawnCache.shared.get(id, drawnFrom, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
     if split {
       ForEach(dr.pairs) { pair in
         if let l = pair.left, l.kind == 4 {
@@ -867,8 +870,7 @@ struct DetailHead: View {
         Label("Sent back \(agoWords(at))", systemImage: "checkmark.bubble.fill").font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
           .help("Perch handed this review to the agent that wrote the pull request. It takes it from there.")
       } else if store.sentBack(pr.id) >= Proof.rounds, !store.relaying.contains(pr.id) {
-        // The loop stopped by itself. The two ways on: one more try, or close it.
-        BigButton(title: "Send once more", icon: "bubble.left.and.text.bubble.right.fill", color: nil) { store.relay(pr) }
+        // The loop stopped by itself: it is yours now, to take over or close.
         BigButton(title: "Close", icon: "xmark", color: nil) { store.close(pr) }
       } else {
         BigButton(title: store.relaying.contains(pr.id) ? "Sending" : "Send back to the agent", icon: "bubble.left.and.text.bubble.right.fill", busy: store.relaying.contains(pr.id)) { store.relay(pr) }

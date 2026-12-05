@@ -41,6 +41,7 @@ extension PRStore {
   /// Where a pull request belongs on the finish line, and the short reason.
   func pile(_ pr: PR) -> (Pile, String) {
     if let ask = pr.ask { return ask.yours ? (.look, "Asks for your review") : (.waiting, "Waiting on another reviewer") }
+    if AgentRuns.shared.run(for: pr.id)?.busy == true { return (.waiting, "The agent is on it") }
     let proof = self.proof(pr.id)
     let stale = (ISO8601DateFormatter().date(from: pr.updatedAt).map { Date().timeIntervalSince($0) > 14 * 86400 }) ?? false
     if merging[pr.id] != nil || pr.canMerge {
@@ -53,11 +54,11 @@ extension PRStore {
       if stale { return (.close, "Quiet for two weeks") }
       if pr.conflicting { return (.back, "Conflicts with \(pr.base)") }
       if pr.ciFailed { return (.back, "Checks failed: \(pr.failedChecks)") }
+      if relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] != nil { return (.waiting, "Sent back. Its agent has it") }
       return (.back, pr.note.isEmpty ? "Changes asked" : pr.note)
     }
     if stale { return (.close, "Quiet for two weeks") }
     if pr.isDraft { return (.waiting, "Draft") }
-    if AgentRuns.shared.run(for: pr.id)?.busy == true { return (.waiting, "The agent is on it") }
     return (.waiting, pr.note.isEmpty ? (pr.status == .approved ? pr.heldWhy : "Waiting for review") : pr.note)
   }
 }
@@ -122,13 +123,22 @@ final class LocalWorks: ObservableObject {
         guard let repo = await MainActor.run(body: { Repos.named(LocalWorks.slug(Scan.origin(of: root))) }) else { continue }
         let base = LocalWorks.git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) .nonEmpty ?? "origin/main"
         let main = String(base.split(separator: "/").last ?? "main")
-        for f in [root] + Scan.worktrees(of: root) {
-          let b = Scan.branch(of: f)
-          guard !b.isEmpty, b != main, !seen.contains(repo + "|" + b), !open.contains("\(repo.lowercased())|\(b)") else { continue }
+        // Every local branch with a commit in the last two weeks, checked out or not: switching back to main
+        // does not hide a branch that still has work on it.
+        var checkout: [String: String] = [:]
+        for f in [root] + Scan.worktrees(of: root) { let b = Scan.branch(of: f); if !b.isEmpty, checkout[b] == nil { checkout[b] = f } }
+        let weeks = Date().addingTimeInterval(-14 * 86400).timeIntervalSince1970
+        let refs = LocalWorks.git(root, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)\t%(committerdate:unix)", "refs/heads"]).split(separator: "\n")
+        for r in refs {
+          let p = r.split(separator: "\t").map(String.init)
+          guard p.count == 2, let at = TimeInterval(p[1]), at > weeks else { continue }
+          let b = p[0]
+          guard b != main, !seen.contains(repo + "|" + b), !open.contains("\(repo.lowercased())|\(b)") else { continue }
           seen.insert(repo + "|" + b)
-          let ahead = Int(LocalWorks.git(f, ["rev-list", "--count", "\(base)..HEAD"])) ?? 0
+          let f = checkout[b] ?? root
+          let ahead = Int(LocalWorks.git(root, ["rev-list", "--count", "\(base)..\(b)"])) ?? 0
           guard ahead > 0 else { continue }
-          let head = LocalWorks.git(f, ["rev-parse", "HEAD"])
+          let head = LocalWorks.git(root, ["rev-parse", b])
           let key = "\(repo)|\(b)|\(head)"
           var has = known[key] ?? learned[key]
           if has == nil {
@@ -137,18 +147,22 @@ final class LocalWorks: ObservableObject {
             if let has { learned[key] = has }
           }
           guard has == false else { continue }
-          let dirty = LocalWorks.git(f, ["status", "--porcelain"]).split(separator: "\n").count
+          let dirty = checkout[b] == nil ? 0 : LocalWorks.git(f, ["status", "--porcelain"]).split(separator: "\n").count
           let w = LocalWork(kind: dirty > 0 ? .working : .ready, repo: repo, folder: f, branch: b,
-                            title: LocalWorks.git(f, ["log", "-1", "--format=%s"]), ahead: ahead, dirty: dirty)
+                            title: LocalWorks.git(root, ["log", "-1", "--format=%s", b]), ahead: ahead, dirty: dirty)
           if !hidden.contains(w.id) { out.append(w) }
         }
         // Commits that went to main in the last two days with no pull request.
-        let lines = LocalWorks.git(root, ["log", base, "--first-parent", "--since=2.days", "--format=%H\t%ct\t%an\t%s", "-n", "12"]).split(separator: "\n")
-        for l in lines {
+        // Commits on the local main that are not pushed yet have no pull request by definition.
+        let fmt = "--format=%H\t%ct\t%an\t%s"
+        let local = LocalWorks.git(root, ["log", "\(base)..\(main)", "--first-parent", fmt, "-n", "12"]).split(separator: "\n")
+        let pushed = LocalWorks.git(root, ["log", base, "--first-parent", "--since=2.days", fmt, "-n", "12"]).split(separator: "\n")
+        let unpushed = Set(local.compactMap { $0.split(separator: "\t").first.map(String.init) })
+        for l in local + pushed {
           let p = l.split(separator: "\t", maxSplits: 3).map(String.init)
           guard p.count == 4 else { continue }
           let key = "\(repo)|\(p[0])"
-          var has = known[key] ?? learned[key]
+          var has = unpushed.contains(p[0]) ? false : known[key] ?? learned[key]
           if has == nil {
             let r = await run(Config.gh, ["api", "repos/\(repo)/commits/\(p[0])/pulls", "--jq", "length"], timeout: 30)
             has = r.ok ? (Int(r.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 : nil
@@ -179,13 +193,19 @@ final class LocalWorks: ObservableObject {
       defer { landing.remove(w.id) }
       let pushed = await run("/usr/bin/git", ["-C", w.folder, "push", "-u", "origin", w.branch], timeout: 120, mergeErr: true)
       guard pushed.ok else { store.flash("Could not push \(w.branch)"); Feel.play(.failed); return }
-      let report = await Task.detached { PerchMCP.check(w.folder) }.value
-      let files = await Task.detached { DiffFile.parse(LocalWorks.git(w.folder, ["diff", "--no-color", "origin/HEAD...HEAD"])) }.value
-      let proof = Proof.fromDiff(files)
-      let body = LocalWorks.git(w.folder, ["log", "--format=- %s", "origin/HEAD..HEAD"]) + "\n\n### Perch's check\n\n```\n" + report + "\n```\n"
+      // Checked is exactly what was pushed: the branch, against the one base the pull request goes to.
+      let (files, base) = await Task.detached { () -> ([DiffFile]?, String) in
+        let base = PerchMCP.base(w.folder)
+        return (PerchMCP.committed(w.folder, ref: w.branch, base: base), base)
+      }.value
+      let report = files.map { PerchMCP.report($0, base: base, loose: 0) } ?? "Perch could not read the change against \(base)."
+      let proof = Proof.fromDiff(files ?? [])
+      let body = LocalWorks.git(w.folder, ["log", "--format=- %s", "\(base)..\(w.branch)"]) + "\n\n### Perch's check\n\n```\n" + report + "\n```\n"
       let made = await run(Config.gh, ["pr", "create", "--repo", w.repo, "--head", w.branch, "--title", w.title, "--body", body], timeout: 60, mergeErr: true, cwd: w.folder)
       guard made.ok else { store.flash("Could not open the pull request: " + String(made.out.prefix(80)), for: 5); Feel.play(.failed); return }
-      let clean = proof.oneWay == nil && !proof.facts.contains { $0.kind == .bad || ($0.kind == .warn && $0.id.hasPrefix("test-")) }
+      // Lands by itself only on a check that ran, with no test weakened, no change to how checks run, no one-way door.
+      let clean = files != nil && proof.oneWay == nil
+        && !proof.facts.contains { $0.kind == .bad || ($0.kind == .warn && ($0.id.hasPrefix("test-") || $0.id == "ci")) }
       var auto = false
       if clean { auto = await run(Config.gh, ["pr", "merge", w.branch, "--repo", w.repo, "--auto", "--squash"], timeout: 60).ok }
       items.removeAll { $0.id == w.id }
@@ -348,6 +368,8 @@ private struct FinishRow: View {
       pill(pr.ask != nil ? "Review" : "Open", Ask.new.color, filled: false) { store.open(pr.id, tab: .files) }
     case .back:
       if pr.conflicting { pill("Fix conflicts", Status.blocked.color, filled: false) { nav.clash = pr.id } }
+      // A review sends back the reviewer's words, which a failed check does not have: its output is on the page.
+      else if pr.ciFailed && pr.status != .blocked { pill("See checks", Status.blocked.color, filled: false) { store.open(pr.id, tab: .checks) } }
       else { pill("Send back", Status.blocked.color, filled: false) { store.relay(pr) }.disabled(store.relaying.contains(pr.id)) }
     case .close:
       pill("Close", .gray, filled: false) { store.close(pr) }

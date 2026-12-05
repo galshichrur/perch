@@ -374,6 +374,8 @@ final class PRStore: ObservableObject {
   /// The chat Perch started for a pull request because the chat that opened it was busy: pull request id to chat id.
   var fixers: [String: String] = UserDefaults.standard.dictionary(forKey: "fixers") as? [String: String] ?? [:]
   @Published var relaying: Set<Int> = []        // pull requests whose review is on its way to the chat right now
+  private var noSession: Set<String> = []                // "<PR>|<review key>" whose writer session could not be reached
+  private var queued = Set(UserDefaults.standard.stringArray(forKey: "relayQueued") ?? [])  // reviews that came while sending back was on
   @Published var toast: String?
   @Published var thumbs: [Int: NSImage] = [:]
   /// The color of each stack and group: picked by the app the first time it shows up, or by the user.
@@ -1075,6 +1077,7 @@ final class PRStore: ObservableObject {
       }
       // A fresh review that still needs a change from the author: hand it to the chat, once, if the user asked.
       if Settings.relayReviews, v.status == .blocked, relayed["\(n)|\(key)"] == nil {
+        queue("\(n)|\(key)")
         relaySend(n, key: key, note: v.note, bodyKnown: newest.body, auto: true)
       }
     }
@@ -1109,32 +1112,32 @@ final class PRStore: ObservableObject {
 
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
     guard !relaying.contains(id) else { return }
-    // After a few trips the loop stops by itself. The review's own pill already said it is back with you.
-    if auto, sentBack(id) >= Proof.rounds { return }
+    let number = Repos.number(of: id), repo = Repos.repo(of: id), tag = "\(id)|\(key)"
+    // After a few trips the loop stops, for a tap too. The review's own pill already said it is back with you.
+    if sentBack(id) >= Proof.rounds {
+      if !auto { flash("#\(number) went back \(Proof.rounds) times. Take it over or close it", for: 4) }
+      return
+    }
     // The session that wrote it comes first, whichever app ran it: it gets the review with all its context.
-    if !demo, let s = Writers.shared.byPR[id], !(chats[id]?.contains { $0.working } ?? false) {
+    // A session that could not be reached for this review is skipped, and the next way is tried.
+    if !demo, !noSession.contains(tag), let s = Writers.shared.byPR[id], !(chats[id]?.contains { $0.working } ?? false) {
       sendToSession(s, id: id, key: key, note: note, bodyKnown: bodyKnown, auto: auto)
       return
     }
     guard let chat = chats[id]?.first(where: { !$0.archived }) ?? chats[id]?.first else {
-      if !auto { sendElsewhere(id, note: note, bodyKnown: bodyKnown) }
+      if !auto { sendElsewhere(id, key: key, note: note, bodyKnown: bodyKnown) }
       return
     }
     relaying.insert(id)
-    let number = Repos.number(of: id), repo = Repos.repo(of: id), tag = "\(id)|\(key)"
     func done(_ ok: Bool, _ where_: String? = nil) {
       relaying.remove(id)
       if ok {
-        if !key.isEmpty {
-          relayed[tag] = Date()
-          Journal.note(.relayed)
-          if let d = try? JSONEncoder().encode(relayed) { try? d.write(to: relayURL) }
-        }
+        markSent(id, key: key)
         if !auto { Feel.play(.sent) }
         if !auto || where_ != nil { flash(where_.map { "Sent the review of #\(number) to \($0)" } ?? "Sent the review to the chat: \(chat.title)", for: 4) }
       } else if !auto {
-        Feel.play(.failed)
-        flash("Could not reach the chat in T3 Code")
+        // The chat did not take it: a cloud agent's comment or the clipboard still gets it there.
+        sendElsewhere(id, key: key, note: note, bodyKnown: bodyKnown)
       }
     }
     if demo { done(true); return }
@@ -1167,27 +1170,35 @@ final class PRStore: ObservableObject {
   }
 
   /// A review that could not go back when it came (its agent was busy, or not found yet) goes once it can.
-  /// Only reviews from the last day: turning the switch on does not send old ones.
+  /// Only reviews that came while the switch was on, in the last day: turning it on does not send old ones.
   private func retryRelays(_ list: [PR]) {
     guard Settings.relayReviews else { return }
     let day = Date().addingTimeInterval(-86400)
     for pr in list where pr.ask == nil && pr.status == .blocked {
-      guard let r = pr.rounds.last, r.status == .blocked, r.at > day, relayed["\(pr.id)|\(r.key)"] == nil,
+      guard let r = pr.rounds.last, r.status == .blocked, r.at > day, queued.contains("\(pr.id)|\(r.key)"), relayed["\(pr.id)|\(r.key)"] == nil,
             Writers.shared.byPR[pr.id] != nil || chats[pr.id] != nil else { continue }
       relaySend(pr.id, key: r.key, note: r.note, bodyKnown: nil, auto: true)
     }
   }
 
+  /// Remembers a review that came while sending reviews back was on, so it may go later if it cannot go now.
+  private func queue(_ tag: String) {
+    guard queued.insert(tag).inserted else { return }
+    UserDefaults.standard.set(Array(queued), forKey: "relayQueued")
+  }
+
   /// Records that the review with this key went back, so the poll does not send it twice and the round counts.
   private func markSent(_ id: Int, key: String) {
     guard !key.isEmpty else { return }
+    if queued.remove("\(id)|\(key)") != nil { UserDefaults.standard.set(Array(queued), forKey: "relayQueued") }
     relayed["\(id)|\(key)"] = Date()
     Journal.note(.relayed)
     if let d = try? JSONEncoder().encode(relayed) { try? d.write(to: relayURL) }
   }
 
   /// Hands the review to the agent session that wrote the pull request, over ACP. A session another app is
-  /// driving right now is left alone: the poll tries again once it is quiet.
+  /// driving right now is left alone: the poll tries again once it is quiet. When the session cannot be reached,
+  /// the review goes the next way: the chat, a cloud agent's comment, or the clipboard.
   private func sendToSession(_ s: AgentSession, id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
     let number = Repos.number(of: id), repo = Repos.repo(of: id)
     if s.live {
@@ -1200,29 +1211,38 @@ final class PRStore: ObservableObject {
     }
     relaying.insert(id)
     Task {
-      var body = bodyKnown ?? ""
-      if body.isEmpty { body = await reviewerItems(id).last?.body ?? note }
+      let body = await reviewBody(id, bodyKnown, note)
+      let ok = await AgentRuns.shared.reach(kind: s.kind, title: "Review of #\(number)", prID: id, cwd: s.cwd, session: s.id,
+                                            prompt: Relay.prompt(number: number, repo: repo, note: note, body: body))
       relaying.remove(id)
-      AgentRuns.shared.start(kind: s.kind, title: "Review of #\(number)", prID: id, cwd: s.cwd, session: s.id,
-                             prompt: Relay.prompt(number: number, repo: repo, note: note, body: body))
+      guard ok else {
+        noSession.insert("\(id)|\(key)")
+        relaySend(id, key: key, note: note, bodyKnown: body, auto: auto)
+        return
+      }
       markSent(id, key: key)
       if !auto { Feel.play(.sent) }
       flash("Sent the review of #\(number) to the \(s.kind.title) session that wrote it", for: 4)
     }
   }
 
+  /// The reviewer's words to send, read from GitHub when the caller does not have them.
+  private func reviewBody(_ id: Int, _ known: String?, _ note: String) async -> String {
+    if let known, !known.isEmpty { return known }
+    return await reviewerItems(id).last?.body ?? note
+  }
+
   /// No session and no chat on this Mac: a cloud agent gets it as a comment that names it, anything else gets the
   /// review on the clipboard to paste where the agent runs.
-  private func sendElsewhere(_ id: Int, note: String, bodyKnown: String?) {
+  private func sendElsewhere(_ id: Int, key: String, note: String, bodyKnown: String?) {
     let number = Repos.number(of: id), repo = Repos.repo(of: id)
     Task {
-      var body = bodyKnown ?? ""
-      if body.isEmpty { body = await reviewerItems(id).last?.body ?? note }
+      let body = await reviewBody(id, bodyKnown, note)
       if let who = details[id]?.author, let handle = Writers.cloudHandle(who) {
         let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let ok = await comment(id, "\(handle) please address the review above" + (said.isEmpty ? "." : ":\n\n" + said))
         flash(ok ? "Asked \(handle) on #\(number)" : "Could not comment on #\(number)", for: 4)
-        if ok { Feel.play(.sent) }
+        if ok { markSent(id, key: key); Feel.play(.sent) }
         return
       }
       NSPasteboard.general.clearContents()

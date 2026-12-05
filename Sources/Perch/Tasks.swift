@@ -537,19 +537,27 @@ final class Board: ObservableObject {
       let branch = "perch/" + Brief.slug(j.title) + "-" + String(j.id.prefix(4)).lowercased()
       let folder = Config.supportDir.appendingPathComponent("worktrees/\((j.root as NSString).lastPathComponent)/\(Brief.slug(j.title))-\(String(j.id.prefix(4)).lowercased())").path
       try? FileManager.default.createDirectory(atPath: (folder as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-      let made = await run("/usr/bin/git", ["-C", j.root, "worktree", "add", "-b", branch, folder, base], timeout: 60, mergeErr: true)
-      guard made.ok else {
-        sending.remove(id)
-        change(id) { move(&$0, .planned, "Could not make a worktree: " + String(made.out.prefix(80))) }
-        Feel.play(.failed)
-        return
+      // A worktree left by a start that failed is used again, with its branch.
+      if !FileManager.default.fileExists(atPath: folder) {
+        let made = await run("/usr/bin/git", ["-C", j.root, "worktree", "add", "-b", branch, folder, base], timeout: 60, mergeErr: true)
+        guard made.ok else {
+          sending.remove(id)
+          change(id) { move(&$0, .planned, "Could not make a worktree: " + String(made.out.prefix(80))) }
+          Feel.play(.failed)
+          return
+        }
       }
       let repo = Repos.named(Scan.origin(of: j.root)) ?? ""
       let text = Brief.message(j, notes: notes, branch: branch, base: base)
       change(id) { $0.thread = "acp:"; $0.branch = branch; $0.engine = e; $0.folder = folder; move(&$0, .working, "Starting \(kind.title)") }
       sending.remove(id)
-      AgentRuns.shared.start(kind: kind, title: j.title, prID: nil, cwd: folder, session: nil, prompt: text) { [weak self] sid in
-        self?.change(id) { $0.thread = "acp:" + sid }
+      AgentRuns.shared.start(kind: kind, title: j.title, prID: nil, cwd: folder, session: nil, prompt: text) { sid in
+        guard let sid else {
+          // It never started: the task can be sent again, into the same worktree.
+          self.change(id) { $0.thread = nil; self.move(&$0, .planned, "\(kind.title) did not start. Send it again") }
+          return
+        }
+        self.change(id) { $0.thread = "acp:" + sid }
         if !repo.isEmpty { Writers.shared.started(AgentSession(kind: kind, id: sid, cwd: folder, title: j.title, updated: Date()), repo: repo, branch: branch) }
       }
       Feel.play(.sent)

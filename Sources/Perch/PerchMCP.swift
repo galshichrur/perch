@@ -60,13 +60,26 @@ enum PerchMCP {
   static func check(_ folder: String) -> String {
     let root = git(folder, ["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !root.isEmpty else { return "Not a git folder: \(folder)" }
-    let head = git(root, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
-    let base = head.isEmpty ? "origin/main" : head
+    let base = base(root)
     let fork = git(root, ["merge-base", "HEAD", base]).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !fork.isEmpty else { return "Could not find where this branch left \(base)." }
     let files = DiffFile.parse(git(root, ["diff", "--no-color", "--no-ext-diff", fork]))
     let loose = git(root, ["ls-files", "--others", "--exclude-standard"]).split(separator: "\n").count
     return report(files, base: base, loose: loose)
+  }
+
+  /// The branch a change is measured against: the remote's main branch, or origin/main when it names none.
+  static func base(_ folder: String) -> String {
+    let head = git(folder, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+    return head.isEmpty ? "origin/main" : head
+  }
+
+  /// The committed change on `ref` since it left `base`. Nil when git cannot tell, so a failure never reads as clean.
+  static func committed(_ folder: String, ref: String, base: String) -> [DiffFile]? {
+    let fork = git(folder, ["merge-base", ref, base]).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !fork.isEmpty else { return nil }
+    let files = DiffFile.parse(git(folder, ["diff", "--no-color", "--no-ext-diff", fork, ref]))
+    return files.isEmpty ? nil : files
   }
 
   static func report(_ files: [DiffFile], base: String, loose: Int) -> String {

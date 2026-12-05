@@ -574,9 +574,9 @@ struct Drawn {
 @MainActor final class DrawnCache {
   static let shared = DrawnCache()
   private var items: [String: (key: String, drawn: Drawn)] = [:]
-  func get(_ id: Int, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown]) -> Drawn {
+  func get(_ id: Int, _ from: String, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown]) -> Drawn {
     let slot = "\(id)|\(f.path)"
-    let key = "\(f.lines.count)|\(f.lines.last?.id ?? 0)|\(text?.count ?? -1)|\(shown.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.top):\($0.value.bottom)" }.joined(separator: ","))"
+    let key = "\(from)|\(f.lines.count)|\(f.lines.last?.id ?? 0)|\(text?.count ?? -1)|\(shown.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.top):\($0.value.bottom)" }.joined(separator: ","))"
     if let hit = items[slot], hit.key == key { return hit.drawn }
     let lines = (text == nil && shown.isEmpty && !f.lines.contains { $0.kind == 3 }) ? f.lines : f.expanded(text, shown, lang: Syntax.lang(f.path))
     var starts: Set<Int> = []

@@ -164,7 +164,9 @@ struct AgentsRows: View {
         }
       }
       if !PerchToolsInstall.supported.isEmpty, PerchToolsInstall.supported.contains(where: { hasTools.v[$0] != true }) {
-        Button(adding.v ? "Adding" : "Give every agent Perch's check") {
+        // Only the agents whose own tools Perch can add to are named: the others get the check in sessions Perch starts.
+        let names = ListFormatter.localizedString(byJoining: PerchToolsInstall.supported.map(\.title))
+        Button(adding.v ? "Adding" : "Give \(names) Perch's check") {
           adding.v = true
           Task {
             _ = await PerchToolsInstall.addAll()
@@ -174,7 +176,7 @@ struct AgentsRows: View {
           }
         }
         .disabled(adding.v)
-        .help("Adds perch_check to each agent's own tools, so it can check its change before it opens a pull request, in any app")
+        .help("Adds perch_check to the tools of \(names), so each can check its change before it opens a pull request, in any app")
       }
     }
     .task { await refresh() }

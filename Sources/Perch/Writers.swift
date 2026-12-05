@@ -14,8 +14,11 @@ final class Writers: ObservableObject {
   @Published private(set) var scanning = false
   /// Sessions Perch started itself, by "repo|branch". They win over anything found.
   private var own: [String: AgentSession] = [:]
+  /// Writers found before, by "repo|branch": a branch no longer checked out keeps the writer it had.
+  private var seen: [String: AgentSession] = [:]
   private var last = Date.distantPast
   private let ownURL = Config.supportDir.appendingPathComponent("writers-v1.json")
+  private let seenURL = Config.supportDir.appendingPathComponent("writers-seen-v1.json")
 
   private init() {
     if demo {
@@ -26,6 +29,7 @@ final class Writers: ObservableObject {
       return
     }
     if let d = try? Data(contentsOf: ownURL), let o = try? JSONDecoder().decode([String: AgentSession].self, from: d) { own = o }
+    if let d = try? Data(contentsOf: seenURL), let o = try? JSONDecoder().decode([String: AgentSession].self, from: d) { seen = o }
   }
 
   /// Remembers a session Perch started for a branch, so its pull request finds it later.
@@ -44,7 +48,7 @@ final class Writers: ObservableObject {
     guard !kinds.isEmpty else { return }
     scanning = true
     last = Date()
-    let owned = own
+    let owned = own, before = seen
     // Each pull request's folders, read here on the main thread where the project list lives.
     var places: [(id: Int, repo: String, head: String, folders: [String], main: String)] = []
     for pr in mine {
@@ -55,15 +59,21 @@ final class Writers: ObservableObject {
     }
     Task.detached(priority: .utility) {
       var found: [Int: AgentSession] = [:]
+      var learned: [String: AgentSession] = [:]
       for p in places { if let s = owned["\(p.repo.lowercased())|\(p.head)"] { found[p.id] = s } }
       let open = places.filter { found[$0.id] == nil && !$0.folders.isEmpty }
       if !open.isEmpty {
         let hits = await Writers.find(open.map { ($0.id, $0.main, $0.head, $0.folders) }, kinds: kinds)
-        for (id, s) in hits { found[id] = s }
+        for p in open { if let s = hits[p.id] { found[p.id] = s; learned["\(p.repo.lowercased())|\(p.head)"] = s } }
       }
-      let all = found
+      for p in places where found[p.id] == nil { found[p.id] = before["\(p.repo.lowercased())|\(p.head)"] }
+      let all = found, more = learned
       await MainActor.run {
         if self.byPR != all { self.byPR = all }
+        if !more.isEmpty {
+          self.seen.merge(more) { $1 }
+          if let d = try? JSONEncoder().encode(self.seen) { try? d.write(to: self.seenURL) }
+        }
         self.scanning = false
       }
     }
@@ -149,11 +159,15 @@ final class AgentRun: ObservableObject, Identifiable {
 
   var busy: Bool { state == .starting || state == .working }
 
-  /// Picks the session up (or starts one when there is none) and sends the prompt. Returns the session's id once
-  /// the agent took the prompt, nil when it could not start.
-  func begin(_ prompt: String, onSession: ((String) -> Void)? = nil) {
+  /// Picks the session up (or starts one when there is none) and sends the prompt. `onStart` hears once: the
+  /// session's id when the agent took the prompt, or nil when it could not start or was stopped first.
+  func begin(_ prompt: String, onStart: ((String?) -> Void)? = nil) {
+    var told = false
+    func report(_ sid: String?) { if !told { told = true; onStart?(sid) } }
     Task {
-      guard let c = await ACPConn.open(kind, cwd: cwd) else { state = .failed("\(kind.title) did not start"); return }
+      let opened = await ACPConn.open(kind, cwd: cwd)
+      guard state != .stopped else { opened?.close(); report(nil); return }
+      guard let c = opened else { state = .failed("\(kind.title) did not start"); report(nil); return }
       conn = c
       c.onUpdate = { [weak self] u in Task { @MainActor in self?.update(u) } }
       c.onAsk = { [weak self] params in
@@ -168,15 +182,21 @@ final class AgentRun: ObservableObject, Identifiable {
       let sid: String
       if let have = sessionId {
         guard await c.reopen(AgentSession(kind: kind, id: have, cwd: cwd, title: title, updated: Date()), mcp: PerchTools.servers) else {
-          state = .failed("Could not pick up the session"); c.close(); return
+          if state != .stopped { state = .failed("Could not pick up the session") }
+          c.close(); report(nil); return
         }
         sid = have
       } else {
-        guard let new = await c.newSession(cwd: cwd, mcp: PerchTools.servers) else { state = .failed("Could not start a session"); c.close(); return }
+        guard let new = await c.newSession(cwd: cwd, mcp: PerchTools.servers) else {
+          if state != .stopped { state = .failed("Could not start a session") }
+          c.close(); report(nil); return
+        }
         sid = new
         sessionId = new
       }
-      onSession?(sid)
+      // Stop pressed while it was starting: the prompt never goes.
+      guard state != .stopped else { c.close(); report(nil); return }
+      report(sid)
       state = .working
       let stop = await c.prompt(sid, prompt)
       if state == .stopped { c.close(); return }
@@ -233,14 +253,21 @@ final class AgentRuns: ObservableObject {
   var working: [AgentRun] { all.filter(\.busy) }
 
   @discardableResult
-  func start(kind: AgentKind, title: String, prID: Int?, cwd: String, session: String?, prompt: String, onSession: ((String) -> Void)? = nil) -> AgentRun {
+  func start(kind: AgentKind, title: String, prID: Int?, cwd: String, session: String?, prompt: String, onStart: ((String?) -> Void)? = nil) -> AgentRun {
     let r = AgentRun(kind: kind, title: title, prID: prID, cwd: cwd, sessionId: session)
     all.insert(r, at: 0)
-    r.begin(prompt, onSession: onSession)
+    r.begin(prompt, onStart: onStart)
     let cut = Date().addingTimeInterval(-6 * 3600)
     all.removeAll { !$0.busy && $0.started < cut }
     objectWillChange.send()
     return r
+  }
+
+  /// Starts a turn and waits until the agent took the prompt. False when it could not start.
+  func reach(kind: AgentKind, title: String, prID: Int?, cwd: String, session: String?, prompt: String) async -> Bool {
+    await withCheckedContinuation { (k: CheckedContinuation<Bool, Never>) in
+      start(kind: kind, title: title, prID: prID, cwd: cwd, session: session, prompt: prompt) { k.resume(returning: $0 != nil) }
+    }
   }
 
   func needsYou(_ r: AgentRun) { objectWillChange.send(); onNeedsYou?(r) }
