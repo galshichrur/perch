@@ -8,7 +8,7 @@
 # Needs the Xcode Command Line Tools (xcode-select --install). No Xcode.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-2.2.3}"
+VERSION="${VERSION:-2.3.0}"
 APP="dist/Perch.app"
 
 UNIVERSAL=0
