@@ -84,7 +84,7 @@ a.card:hover{transform:translateY(-2px)}
 .get pre{background:var(--card);display:inline-block;max-width:100%;margin-top:1.5rem;border-radius:999px;padding:.8rem 1.5rem}
 .get .fine{font-size:.875rem;margin-top:1rem;color:var(--dim)}
 .get .fine a{color:var(--soft);text-decoration:underline;text-underline-offset:.2em}
-@keyframes rise{from{opacity:0;translate:0 var(--rise,10px)}}
+@keyframes rise{from{opacity:0;translate:0 var(--rise,10px)}to{opacity:1;translate:0 0}}
 .head h1{--rise:12px;animation:rise .6s cubic-bezier(.23,1,.32,1) both}
 .head .lead{--rise:8px;animation:rise .5s cubic-bezier(.23,1,.32,1) 80ms both}
 .stamp{color:var(--dim);font-size:.9375rem;margin-top:3rem;padding-top:1.5rem;border-top:1px solid var(--line)}

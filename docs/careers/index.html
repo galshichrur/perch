@@ -27,15 +27,21 @@
 <meta name="apple-mobile-web-app-title" content="Perch">
 <meta name="application-name" content="Perch">
 <meta name="theme-color" content="#1c1c1f">
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="https://perchgit.com/llms.txt">
+<link rel="alternate" type="application/rss+xml" title="Perch Blog &amp; Releases" href="https://perchgit.com/feed.xml">
 <link rel="preload" href="../fonts/OpenRunde-Semibold.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="../site.css?v=e6bfe6a6">
+<link rel="preload" href="../fonts/OpenRunde-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css?v=f6720e78">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://perchgit.com/careers/","url":"https://perchgit.com/careers/","name":"Careers: Perch","description":"Perch is a small open source Mac app. This page says who we look for. Applications are not open yet.","isPartOf":{"@id":"https://perchgit.com/#site"},"about":{"@id":"https://perchgit.com/#app"},"dateModified":"2026-12-07"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Perch","item":"https://perchgit.com/"},{"@type":"ListItem","position":2,"name":"Work on Perch","item":"https://perchgit.com/careers/"}]}]}</script>
-<script defer src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
+<script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/install.sh"}}]},"eagerness":"moderate"}]}</script>
+<link rel="preconnect" href="https://cloud.umami.is" crossorigin>
+<script defer id="umami-js" src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
 <script>(function(){
+function init(){
 var page=location.pathname,q=[];
+function flush(){if(!window.umami||!q.length)return;q.forEach(function(x){umami.track(x[0],x[1])});q=[]}
 function t(n,d){d=d||{};d.page=page;window.umami?umami.track(n,d):q.push([n,d])}
-var w=setInterval(function(){if(window.umami){clearInterval(w);q.forEach(function(x){umami.track(x[0],x[1])});q=[]}},500);
-setTimeout(function(){clearInterval(w)},15000);
+var us=document.getElementById("umami-js");if(us)us.addEventListener("load",flush,{once:true});
 var u=new URLSearchParams(location.search),src=u.get("ref")||u.get("utm_source");
 if(src)t("Arrived from",{source:src.toLowerCase().slice(0,30),campaign:(u.get("utm_campaign")||"").slice(0,40)});
 if(document.title.indexOf("Page not found")===0)t("Missing page",{path:page,from:document.referrer.slice(0,120)});
@@ -54,6 +60,7 @@ document.addEventListener("click",function(e){
 document.addEventListener("copy",function(){var x=String(getSelection()).trim();if(x)t("Copy text",{text:x.slice(0,60),command:x.indexOf("install.sh")>-1})});
 document.addEventListener("toggle",function(e){var el=e.target;if(el.tagName==="DETAILS"&&el.open){var s=el.querySelector("summary");t("FAQ open",{question:(s?s.textContent:"").trim().slice(0,80)})}},true);
 function ready(){
+flush();
 document.querySelectorAll("video").forEach(function(v){var half=false;
   v.addEventListener("play",function(){t("Film play",{at:Math.round(v.currentTime)})});
   v.addEventListener("timeupdate",function(){if(!half&&v.duration&&v.currentTime/v.duration>.5){half=true;t("Film half")}});
@@ -62,11 +69,13 @@ if("IntersectionObserver"in window){var seen={};var o=new IntersectionObserver(f
   var id=x.target.id||x.target.tagName.toLowerCase();if(x.isIntersecting&&!seen[id]){seen[id]=1;o.unobserve(x.target);t(id==="footer"?"Read to end":"Section seen",{section:id})}})},{rootMargin:"0px 0px -50% 0px"});
   document.querySelectorAll("section[id]").forEach(function(s){o.observe(s)});var f=document.querySelector("footer");if(f)o.observe(f)}}
 document.readyState==="loading"?document.addEventListener("DOMContentLoaded",ready):ready();
+}
+if(document.prerendering)document.addEventListener("prerenderingchange",init,{once:true});else init();
 })()</script>
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" alt="">Perch</a>
+  <a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" decoding="async" alt="">Perch</a>
   <nav><a href="../blog/">Blog</a><a href="../changelog/">Changelog</a><a href="../careers/">Careers</a></nav>
   <div class="acts"><a class="gh" href="https://github.com/galshichrur/perch" aria-label="Perch on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.630 0-12 5.373-12 12 0 5.303 3.438 9.800 8.205 11.385.600.113.820-.258.820-.577 0-.285-.010-1.040-.015-2.040-3.338.724-4.042-1.610-4.042-1.610C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.300-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3-.405 1.020.006 2.040.138 3 .405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a class="btn" href="../install/">Install</a></div>
 </header>
@@ -84,14 +93,14 @@ document.readyState==="loading"?document.addEventListener("DOMContentLoaded",rea
   </div>
 </article>
 <section class="get">
-  <img src="../img/icon-128.png" width="64" height="64" alt="">
+  <img src="../img/icon-128.png" width="64" height="64" loading="lazy" decoding="async" alt="">
   <h2>Get Perch</h2>
   <button class="cmdbar" type="button" data-copy="curl -fsSL https://perchgit.com/install.sh | sh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg><code>curl -fsSL https://perchgit.com/install.sh | sh</code><span>Copy</span></button>
   <p class="fine">Version 2.3.0. Free and open source. <a href="../install/">Other ways to install</a></p>
 </section>
 </main>
 <footer>
-  <div><a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
+  <div><a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" loading="lazy" decoding="async" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
   <div><h3>Guides</h3><ul><li><a href="../github-menu-bar-app/">Menu bar app</a></li><li><a href="../code-review/">Code review</a></li><li><a href="../stacked-pull-requests/">Stacked PRs</a></li><li><a href="../dev-servers/">Dev servers</a></li><li><a href="../ai/">AI tools</a></li><li><a href="../install/">Install</a></li><li><a href="../alternatives/">Alternatives</a></li><li><a href="../changelog/">Changelog</a></li></ul></div>
   <div><h3>Perch</h3><ul><li><a href="../blog/">Blog</a></li><li><a href="../careers/">Careers</a></li><li><a href="../privacy/">Privacy</a></li><li><a href="../terms/">Terms</a></li></ul></div>
   <div><h3>Open source</h3><ul><li><a href="https://github.com/galshichrur/perch">Source on GitHub</a></li><li><a href="https://github.com/galshichrur/perch/releases">Releases</a></li><li><a href="https://github.com/galshichrur/perch/issues">Report a bug</a></li><li><a href="https://github.com/galshichrur/perch/blob/main/LICENSE">MIT license</a></li></ul></div>

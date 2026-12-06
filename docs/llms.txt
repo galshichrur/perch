@@ -1,8 +1,11 @@
 # Perch
 
-> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), sends a review that asks for changes back to the coding agent session that wrote the pull request, opens and lands pull requests for finished local work and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: 2.3.0. License: MIT. Price: free.
+> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, sends reviews asking for changes back to the coding agent session over ACP, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: 2.3.0. License: MIT. Price: $0 (free).
 
-Install: `curl -fsSL https://perchgit.com/install.sh | sh`
+- Install: `curl -fsSL https://perchgit.com/install.sh | sh`
+- Full machine-readable handbook: [https://perchgit.com/llms-full.txt](https://perchgit.com/llms-full.txt)
+- Pricing & license: [https://perchgit.com/pricing.md](https://perchgit.com/pricing.md)
+- RSS feed: [https://perchgit.com/feed.xml](https://perchgit.com/feed.xml)
 
 ## Guides
 - [GitHub pull requests in your Mac menu bar](https://perchgit.com/github-menu-bar-app/): Perch puts your GitHub pull requests in the Mac menu bar. Three dots show what is approved, waiting or blocked. Free and open source, macOS 14 or later.
@@ -14,13 +17,20 @@ Install: `curl -fsSL https://perchgit.com/install.sh | sh`
 - [Mac menu bar apps for GitHub, compared](https://perchgit.com/alternatives/): An honest look at four free Mac menu bar apps for GitHub: Perch, Gitify, Trailer and PullBar. What each one is for, and when to pick which.
 - [Changelog](https://perchgit.com/changelog/): every release, newest first
 
+## Blog
+- [I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.](https://perchgit.com/blog/gemini-4-neon-347x-faster/) (2026-12-07): I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.
+- [How to build with AI agents, the short version](https://perchgit.com/blog/how-to-build-with-agents/) (2026-12-05): Accept all, babysit or run a swarm? The people who build these tools agree on a fourth way. Here it is in five rules, with the tools for each part.
+- [The checks were green. The pull request was still wrong.](https://perchgit.com/blog/green-is-not-proof/) (2026-12-05): Perch 2.0.2 reads every pull request for what a green check hides, gives you five seconds to take a merge back, and closes the loop with the agent that wrote it.
+- [No, AI did not break encryption this week](https://perchgit.com/blog/post-quantum-in-plain-words/) (2026-12-05): A short, calm read of this week's post-quantum news: what happened, what it means, and why Perch users have nothing to do.
+- [Perch 1.6: an app, a quick look and a menu bar sheet](https://perchgit.com/blog/perch-1-6/) (2026-12-03): Perch 1.6 splits one window into three views that each do one job: the app, a quick look on Option-Space, and a small sheet under the menu bar.
+
 ## Facts
-- Platform: macOS 14 or later, Apple silicon and Intel. Not available for Windows or Linux.
-- Works with github.com. GitHub Enterprise is not supported yet.
-- Shows the repositories the user picks, each as its own section of one list.
-- Optional AI: Claude Code, Codex or Gemini (through Antigravity), using the tool already signed in on the Mac. No API key is asked for.
-- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP (the Agent Client Protocol). Perch also gives agents an MCP tool, perch_check, that checks a branch before it becomes a pull request.
-- Perch has no server. It talks to GitHub with the user's own sign-in.
+- Platform: macOS 14 or later, universal binary (Apple silicon and Intel). Not available for Windows or Linux.
+- Architecture: 100% native Swift (AppKit + SwiftUI), zero Electron, zero third-party packages. ~0% idle CPU, 120 fps scrolling on 200-PR queues.
+- GitHub support: github.com via your local GitHub CLI sign-in. GitHub Enterprise is not supported yet.
+- Optional AI: Claude Code, Codex, or Gemini (through Antigravity) using the tool already signed in on your Mac. No API key required.
+- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through ACP (Agent Client Protocol), plus the `perch_check` MCP tool.
+- Privacy: Perch has no server and no account. All GitHub requests go directly from your Mac using your own sign-in.
 
 ## Source
 - [Source code](https://github.com/galshichrur/perch)

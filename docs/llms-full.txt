@@ -1,0 +1,392 @@
+# Perch — Complete Reference (v2.3.0)
+
+Last updated: 2026-12-07
+Website: https://perchgit.com/
+Repository: https://github.com/galshichrur/perch
+License: MIT (free and open source)
+Price: $0 forever (no account, no subscription, no API key required)
+Platform: macOS 14 or later (Apple silicon and Intel)
+Install command: `curl -fsSL https://perchgit.com/install.sh | sh`
+Direct download: https://github.com/galshichrur/perch/releases/latest/download/Perch.zip
+
+## Summary
+Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, sends requested changes back to the coding agent session over ACP (Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode), opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
+
+## Verified Performance (v2.3.0)
+- Incremental release rebuilds: 1.17 s (347x faster than 406 s SwiftPM whole-module builds)
+- Idle CPU (200 open PRs): 0.075% (~0% idle CPU, 77 MB resident memory)
+- 200-PR list scroll frame time: 6.88 ms p95 (locked 120 fps via native AppKit NSTableView + CoreText)
+- 500 KB Markdown parsing: 22.9 ms (24.6x faster)
+- 10,000-line diff scroll: 2 dropped frames
+
+## Frequently Asked Questions
+
+### Is it really free?
+Yes. Perch is free and open source under the MIT license. The code is on GitHub.
+
+### Which Macs does it run on?
+macOS 14 or later, on Apple silicon and Intel.
+
+### What does it need?
+The GitHub CLI, signed in. The welcome checks for it, helps you install it and signs you in.
+
+### Which coding agents does it work with?
+Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP. For Claude Code and Codex, Perch finds the session that wrote a pull request even when you started it in another app, like T3 Code, Zed or a terminal. For the others, it finds the sessions Perch started. Agents that work in the cloud, like Copilot's coding agent, get your review as a comment on the pull request.
+
+### Can I review other people's pull requests?
+Yes. The Review side lists every pull request that waits for your review, and you can approve or request changes in the app.
+
+### Do I need an AI tool?
+No. If Claude Code, Codex or Gemini is on your Mac, Perch uses it to read each review and to give stacks and pull requests short names. Without one, Perch uses GitHub's own review state and your pull request titles.
+
+### macOS says "Apple could not verify Perch". What now?
+That happens to a copy downloaded in the browser, because Perch is signed but not yet notarized by Apple. Click Done, then open System Settings, Privacy & Security, scroll down and click Open Anyway. Or skip the warning: install with the Terminal command on this page.
+
+### How does it update?
+By itself. Perch checks for a new release, verifies it has the same signature, and swaps itself in while its window is out of sight.
+
+### Does it work with GitHub Enterprise?
+Not yet. Perch works with github.com.
+
+
+## Guides
+
+### GitHub pull requests in your Mac menu bar (https://perchgit.com/github-menu-bar-app/)
+Perch is a free, open source Mac app that lives in the menu bar. One click shows every pull request you opened and every one that waits for your review.
+
+#### What you see
+
+Each pull request is one row with one dot. Green means approved. Amber means only the reviewer's yes is missing. Red means the reviewer asked for a change. Next to it are the reviews so far as smaller dots, oldest first, so the whole back and forth reads at a glance.
+
+- The real title of the pull request, with one short line under it on what it does
+- Stacked pull requests in the order they land, with a line that ties them together
+- Failed checks and merge conflicts, in words, on the row
+- A Merge button when a pull request is approved and ready
+
+#### How it stays out of the way
+
+- It has no Dock icon. Three small dots sit in the menu bar.
+- One click on the dots opens the window. One more click closes it.
+- Option-Space opens it from any app.
+- A small pill drops in under the menu bar when a review arrives. An approval gets confetti.
+- It uses 0% CPU while idle.
+
+#### How fast it knows
+
+Every 4 seconds Perch asks GitHub one small question: has the list changed? While nothing changed, GitHub answers with an empty reply that does not count against your rate limit. When something did change, Perch reads the list again. A new review shows within a few seconds.
+
+#### What it needs
+
+- macOS 14 or later, on Apple silicon or Intel
+- The GitHub CLI, signed in. The first start checks for it and helps you install it.
+- One or more repositories on github.com. GitHub Enterprise is not supported yet.
+
+
+
+### Review pull requests without opening GitHub (https://perchgit.com/code-review/)
+Perch has a side for reviewers. It lists the pull requests of other people that wait for you, and you read, comment and approve in the same window.
+
+#### Whose turn it is
+
+A review queue goes wrong when you cannot tell what is waiting on you. Perch gives every pull request one of four states:
+
+| State | What it means |
+
+| --- | --- |
+
+| New | You were asked for a review and have not looked yet. |
+
+| Back to you | You reviewed it, and the author changed it or asked again. |
+
+| Waiting on author | You reviewed it and the author has not moved. |
+
+| Approved by you | You said yes. It stays in the list until it merges. |
+
+The switch above the list shows how many are yours to look at right now. Requests made to a team you belong to count as well.
+
+#### Know what a pull request is before you open it
+
+- The real title, who wrote it, and how many lines it adds and removes
+- One short line on what it does, written by the AI tool on your Mac from the description
+- Stacks stay in the order they land, so you review from the base up
+- Your own earlier reviews as dots: green for a yes, red when you asked for changes
+
+#### Review in the app
+
+Click a row and the whole pull request opens in Perch: the description with its pictures and tables, every comment under the code it is about, the checks, the commits and the full diff. Perch reads the pages ahead of time, so they open at once.
+
+Write what you think, then press Approve, Request changes or Comment. Any file opens in VS Code, Cursor, Zed or Xcode at the first changed line when you want to look closer.
+
+#### Hear about it when it comes back
+
+When a pull request becomes yours to look at, a small pill drops in under the menu bar, whatever app you are in. Click it and the pull request opens.
+
+
+
+### Stacked pull requests, in order, merged in one click (https://perchgit.com/stacked-pull-requests/)
+A stack is a chain of small pull requests, each built on the one before. Perch shows the chain as one card and merges all of it together.
+
+#### What a stack of pull requests is
+
+Stacked pull requests split one large change into several small ones. The first targets main. The second targets the branch of the first, and so on. Each one is small enough to review well, and they land in order, from the base up.
+
+#### How Perch shows a stack
+
+- One card per stack, with a name and a color of its own
+- Rows numbered in the order they land: 1 goes in first
+- A line down the side that ties the rows together
+- The state of every pull request as a dot, and its reviews next to it
+- On a pull request's page, a strip with its place in the stack and one click to its neighbors
+
+Loose pull requests that are about the same thing are put in a group with a name, so related work stays together even without a stack.
+
+#### Why Perch merges the whole stack at once
+
+Merging only the first pull request of a stack has a cost. GitHub then moves the rest onto the new main and pushes them again. On a repository that dismisses approvals after a push, every remaining pull request loses its approval and needs a new review.
+
+So Perch waits. When every pull request in the stack is approved, the card shows one button: Merge all. One click squashes and merges the stack from the base up, all of it or none of it. If only part of the stack is approved, merging that part sits in a menu with a warning, not on a button.
+
+#### What it uses
+
+Perch merges stacks with GitHub's own stack tool, the gh stack extension for the GitHub CLI. Install it once:
+
+```
+gh extension install github/gh-stack
+```
+
+Without the extension Perch still shows stacks in order. It merges pull requests one at a time and tells you when that would cost approvals.
+
+
+
+### Every dev server on your Mac, in one place (https://perchgit.com/dev-servers/)
+Perch finds the dev servers that are running on your Mac, tells you which project and branch each one belongs to, and stops any of them in one click.
+
+#### What is running on which port
+
+After a day of work a Mac collects dev servers: one per branch, one per worktree, a few you forgot. Perch lists them all. Each row shows the project, the branch or worktree, and the port, such as :3000 or :5173.
+
+- Servers that belong to your projects sit under that project
+- Any other dev server it finds is listed under Other servers
+- One click on the cross stops a server and frees the port
+
+#### Start a project your way
+
+Add a project folder in Settings and give it one or more ways to run: the web app, the desktop app, anything with a command. The Run button then offers them.
+
+- Pick the branch to run from. Perch fetches the latest first.
+- A progress bar shows the steps while it starts: fetching, installing, starting
+- The row turns green when the server answers on its port
+
+#### Why it sits next to your pull requests
+
+Review and running go together. You read a pull request, then you want to see it work. With both in one window, the branch you just read is one click from running.
+
+
+
+### Perch works with Claude Code, Codex and Gemini (https://perchgit.com/ai/)
+Perch has no model of its own and never asks for a key. It asks the AI command line tool that is already signed in on your Mac.
+
+| Tool | Made by | Command Perch runs |
+
+| --- | --- | --- |
+
+| Claude Code | Anthropic | claude |
+
+| Codex | OpenAI | codex |
+
+| Gemini | Google, through Antigravity | agy |
+
+Perch finds the tools on your Mac at first start. You pick one in Settings and can change it at any time. Each tool is asked for its fast model, so answers come back in seconds.
+
+#### What the AI does
+
+- It names things. Every stack and every group of related pull requests gets a name of one to three words.
+- It writes one line. Under each real title, a few plain words on what the pull request does, taken from its description.
+- It reads the review. It tells a review that asks for a change from one where only the yes is missing, and puts what is left to do on the row.
+
+The three dots in the menu bar move while the AI is working, so you always know when Perch is using it.
+
+#### What the AI does not do
+
+- It does not review your code.
+- It does not write comments or approve anything.
+- It does not change a pull request or a branch.
+
+#### Without an AI tool
+
+Perch still works. The colors then follow GitHub's own review state: approved is green, changes requested is red. Rows keep their real titles, and stacks are still shown in order.
+
+#### Your coding agent
+
+Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. When a review asks for changes, it goes back to the session that wrote the pull request, with its whole context. If T3 Code is on your Mac, each pull request can also open the chat that made it.
+
+
+
+### Install Perch on your Mac (https://perchgit.com/install/)
+One command in Terminal installs Perch and opens it. The first start then walks you through the rest in about a minute.
+
+#### Install from Terminal
+
+Open Terminal, paste this line and press Return:
+
+```
+curl -fsSL https://perchgit.com/install.sh | sh
+```
+
+It downloads the latest release, puts Perch in your Applications folder and opens it. This is the way to use, because a copy installed like this is not stopped by macOS.
+
+#### First start
+
+- Connect GitHub. Perch looks for the GitHub CLI, helps you install it if it is missing, and signs you in with a code in the browser.
+- Pick your repositories. Perch lists the repositories where you have open pull requests. Tick every one you work in.
+- Pick your AI tool. Claude Code, Codex or Gemini, if one is on your Mac. You can skip this.
+- Done. Three dots appear in the menu bar.
+
+#### macOS says "Apple could not verify Perch"
+
+You see this when you download the zip in a browser. Perch is signed, but it is not yet notarized by Apple, so macOS stops a downloaded copy the first time. To open it:
+
+- Click Done on the message.
+- Open System Settings and go to Privacy & Security.
+- Scroll down. Next to the line about Perch, click Open Anyway.
+- Confirm with your password or Touch ID.
+
+You do this once. Or skip it: remove the copy and install with the Terminal command above.
+
+#### Download the zip
+
+If you prefer a file: download Perch.zip, open it and drag Perch to Applications.
+
+#### What Perch needs
+
+- macOS 14 or later.
+- An Apple silicon or Intel Mac
+- The GitHub CLI, signed in to github.com
+
+#### Updates and removal
+
+Perch updates itself. It checks for a new release, verifies that it has the same signature, and swaps itself in while its window is out of sight. Settings shows your version and the last check.
+
+To remove Perch, quit it from the menu bar dots and drag it from Applications to the Trash.
+
+
+
+### Mac menu bar apps for GitHub, compared (https://perchgit.com/alternatives/)
+Several free Mac apps put GitHub in your menu bar. They are built for different jobs. This page says what each one is for, and when another app is the better pick than Perch.
+
+The notes on other apps come from their own pages and were checked in November 2026. If something here is out of date, tell us and we will fix it.
+
+| App | Built for | Price |
+
+| --- | --- | --- |
+
+| Perch | Your own pull requests and your review queue, read and merged inside the app, plus your local dev servers | Free, open source |
+
+| Gitify | GitHub notifications of every kind, in the menu bar | Free, open source |
+
+| Trailer | Pull requests and issues across many watched repositories | Free, open source |
+
+| PullBar | Lists of pull requests by category or by a GitHub search | Free, with a paid Pro version |
+
+#### Pick Gitify if you live in notifications
+
+Gitify shows your GitHub notifications: issues, releases, discussions, mentions and more, not only pull requests. It also supports other code hosts. If your day is driven by the notification inbox, Gitify covers more ground than Perch.
+
+#### Pick Trailer if you track issues too or use GitHub Enterprise
+
+Trailer tracks pull requests and issues across the repositories you watch, and it works with GitHub Enterprise. Perch shows the repositories you tick, on github.com only, and pull requests only.
+
+#### Pick PullBar if you want your own search queries
+
+PullBar groups pull requests into categories you define, including any GitHub search. Perch decides the groups for you: your own pull requests, and the ones that wait for your review.
+
+#### Pick Perch if you want to finish the job in the app
+
+- The whole pull request opens inside Perch: description, comments, checks, commits and the diff.
+- You review and merge there: Approve, Request changes, Merge, and a whole stack in one click.
+- Stacks are first class: shown in order and merged together, so approvals are not lost.
+- It says whose turn it is, in words, using the AI tool already on your Mac.
+- Your dev servers are in the same window.
+
+#### Where Perch falls short today
+
+- github.com only, no GitHub Enterprise
+- Pull requests only, no issues or other notifications
+- Not yet notarized by Apple, so the Terminal install is the smooth way in
+
+
+
+## Recent Releases
+
+### Perch 2.3.0 (2026-12-06)
+- **120 fps PR lists and huge diffs.** The main list and Quick Look now draw directly through AppKit and Core Text, cutting 200-PR scroll latency up to 13x and 10,000-line diff dropped frames from 443 to 2.
+- **Faster launch and PR pages.** Startup defers background work past the first painted frame (up to 4.6x faster cold launch on large repos), Markdown parses over 24x faster, and PR detail tabs open 2x–3.5x faster.
+- **Instant Photo Viewer and lighter images.** Rewritten directly on AppKit and Core Animation (0.9 ms warm reopen, 3.4x faster cold open) with off-main-thread decoding and downscaled strip thumbnails.
+- **Direct GitHub HTTP/2 and near-zero idle footprint.** Pull request refreshes talk directly over HTTP/2 instead of spawning `gh` subprocesses, use adaptive background polling, and keep idle CPU under 0.1% with ~3x less memory on large PR lists.
+- **Faster local checks and dev builds.** Local repo checks run over 32x faster via direct `.git` reads and batched SQLite queries, and `./build.sh` now compiles incremental native release builds in ~1.2s (`--universal` for universal archives).
+
+
+### Perch 2.2.3 (2026-12-06)
+- **No more stuck window.** When Perch opens your pull request links, it hands every other link to your browser. With two copies of Perch on the Mac, a link could go round between Perch and macOS, and Perch kept jumping to the front until you quit it. Perch now always sends those links straight to your browser, and a link that comes back is not passed on again.
+- **Simpler Slack setup.** The Get a token button is gone. The steps in Settings link to api.slack.com/apps and say where to find the token.
+
+
+### Perch 2.2.2 (2026-12-06)
+A faster Files tab, and a window that keeps its room.
+
+## Changed
+
+- **Scrolling the Files tab is smoother.** Code is now drawn in runs of lines, not as one piece per line, and each line is laid out once and kept. On a pull request with about 8,000 changed lines, a scroll step takes about a quarter less time, and the Conversation tab scrolls about twice as fast.
+
+## Fixed
+
+- **The window no longer shrinks to almost nothing.** It now stops at 1200 by 740, or at the size of a smaller screen. A window saved smaller opens at that size.
+
+
+### Perch 2.2.1 (2026-12-06)
+Open any pull request where its work lives, and move around Perch from the keyboard.
+
+## New
+
+- **Open in your app.** Every pull request has one small button with the icon of the app it opens in. T3 Code opens the chat that wrote it. cmux and Terminal resume the agent's own session in the pull request's folder. Orca and the editors open the folder. It is on every row, on stacks, on the Finish line, in the quick look and on the pull request's page. Right-click it for the other apps.
+- **Pick your app.** Settings, Connections, Open in lists the apps on your Mac. One press makes one the default.
+- **Shortcuts.** ⌘1 to ⌘5 open the pages, ⌥⌘1 to ⌥⌘9 pick a repository, ⌘[ goes back, ⌘O opens the pull request on screen in your app.
+- **Hold ⌘ to see them.** Each shortcut shows beside the thing it opens. ⌘/ opens the full list in Settings, Shortcuts.
+- **Turn off an agent.** Perch can stop using an agent completely. Copilot is off by default.
+
+## Changed
+
+- **What Perch does comes first.** Send reviews back and Summaries have their own group in Connections, above the agents they run on. Turning on Send reviews back with no agent connected asks you to connect one, with one button.
+- Picking a repository moved from ⌘1 to ⌘9 to ⌥⌘1 to ⌥⌘9, so ⌘1 to ⌘5 can open the pages.
+
+## Fixed
+
+- Maximizing, restoring or moving the window to a smaller screen no longer cuts off the sidebar and the page.
+
+
+### Perch 2.2.0 (2026-12-05)
+A big step: Perch is simpler to set up and gives you more control.
+
+## New
+
+- **One Connections page.** Every row is built the same way: a mark, a name, who or what is connected, and one switch. Green means connected. GitHub, Slack and Summaries open in place for their details, so the Slack and AI tabs are gone from Settings.
+- **Switch GitHub accounts in one step.** Every account on your Mac is listed under GitHub. Press one to use it. No sign-out in between. You can add an account or sign one out from the same place.
+- **A sign-in that shows you the code.** The one-time code stays on screen, with Copy code and Open GitHub as buttons. Perch copies nothing and opens nothing until you press.
+- **Pick a repository on the Finish line.** Choose one repository and everything else is hidden. A bar under the title shows how many are in each pile; press one to see it alone.
+- **More on each Finish line row.** Who opened it, lines added and removed, and how long since it last moved.
+- **Fix conflicts goes to the agent that wrote the pull request**, in whatever app it runs.
+- **Real marks.** Agents and apps are drawn with their own logos.
+
+## Changed
+
+- **No app to connect.** T3 Code is no longer a connection. Perch talks to the agents themselves, so the same loop works in any app that runs them.
+- **Setup is one switch.** The first minute with Perch connects your agents and sends review fixes back to them. If you skipped it, the Finish line shows one line with one Connect button. The Build setup page is gone.
+- **Setup stays on your Mac.** Perch never opens a pull request and never writes to a repository to set itself up.
+- **Moving around is instant.** Pages, tabs, Settings and filters change at once, with no fade.
+
+## Fixed
+
+- The one-time GitHub code is found even when it arrives in two parts.
+- Closing the welcome window stops a sign-in that was still waiting.
+- The build no longer packages an old copy of the app after a failed compile.
+

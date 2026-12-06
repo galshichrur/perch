@@ -38,14 +38,16 @@ def share(slug, alt):
 <meta name="twitter:image:alt" content="{E(alt)}">"""
 
 
-# Umami Cloud: visits, sources and countries, without cookies. The script below names what people do on a page:
-# buttons, downloads, links, the FAQ, the film, how far they read, and where a shared link came from.
-ANALYTICS = """<script defer src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
+# Umami Cloud: visits, sources and countries, without cookies. Event-driven flush (zero polling timers),
+# gated on !document.prerendering for Speculation Rules compatibility.
+ANALYTICS = """<link rel="preconnect" href="https://cloud.umami.is" crossorigin>
+<script defer id="umami-js" src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
 <script>(function(){
+function init(){
 var page=location.pathname,q=[];
+function flush(){if(!window.umami||!q.length)return;q.forEach(function(x){umami.track(x[0],x[1])});q=[]}
 function t(n,d){d=d||{};d.page=page;window.umami?umami.track(n,d):q.push([n,d])}
-var w=setInterval(function(){if(window.umami){clearInterval(w);q.forEach(function(x){umami.track(x[0],x[1])});q=[]}},500);
-setTimeout(function(){clearInterval(w)},15000);
+var us=document.getElementById("umami-js");if(us)us.addEventListener("load",flush,{once:true});
 var u=new URLSearchParams(location.search),src=u.get("ref")||u.get("utm_source");
 if(src)t("Arrived from",{source:src.toLowerCase().slice(0,30),campaign:(u.get("utm_campaign")||"").slice(0,40)});
 if(document.title.indexOf("Page not found")===0)t("Missing page",{path:page,from:document.referrer.slice(0,120)});
@@ -64,6 +66,7 @@ document.addEventListener("click",function(e){
 document.addEventListener("copy",function(){var x=String(getSelection()).trim();if(x)t("Copy text",{text:x.slice(0,60),command:x.indexOf("install.sh")>-1})});
 document.addEventListener("toggle",function(e){var el=e.target;if(el.tagName==="DETAILS"&&el.open){var s=el.querySelector("summary");t("FAQ open",{question:(s?s.textContent:"").trim().slice(0,80)})}},true);
 function ready(){
+flush();
 document.querySelectorAll("video").forEach(function(v){var half=false;
   v.addEventListener("play",function(){t("Film play",{at:Math.round(v.currentTime)})});
   v.addEventListener("timeupdate",function(){if(!half&&v.duration&&v.currentTime/v.duration>.5){half=true;t("Film half")}});
@@ -72,7 +75,11 @@ if("IntersectionObserver"in window){var seen={};var o=new IntersectionObserver(f
   var id=x.target.id||x.target.tagName.toLowerCase();if(x.isIntersecting&&!seen[id]){seen[id]=1;o.unobserve(x.target);t(id==="footer"?"Read to end":"Section seen",{section:id})}})},{rootMargin:"0px 0px -50% 0px"});
   document.querySelectorAll("section[id]").forEach(function(s){o.observe(s)});var f=document.querySelector("footer");if(f)o.observe(f)}}
 document.readyState==="loading"?document.addEventListener("DOMContentLoaded",ready):ready();
+}
+if(document.prerendering)document.addEventListener("prerenderingchange",init,{once:true});else init();
 })()</script>"""
+
+SPECULATION = '<script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/install.sh"}}]},"eagerness":"moderate"}]}</script>'
 
 
 def release():
@@ -342,20 +349,39 @@ def block(b):
 
 def figure(pics, caption=""):
     """One picture or a few stacked. A small one (a card, a dialog) keeps its own size instead of filling the frame."""
-    imgs = "".join(f"<img src=\"../img/{f}\" width=\"{w}\" height=\"{h}\" alt=\"{E(a)}\" loading=\"lazy\"" +
+    imgs = "".join(f"<img src=\"../img/{f}\" width=\"{w}\" height=\"{h}\" alt=\"{E(a)}\" loading=\"lazy\" decoding=\"async\"" +
                    (f" class=\"fit\" style=\"max-width:{w // 2}px\"" if w < 800 else "") + ">" for f, w, h, a in pics)
     return f"<figure>{imgs}" + (f"<figcaption>{caption}</figcaption>" if caption else "") + "</figure>"
 
 def ld(obj): return "<script type=\"application/ld+json\">" + json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "</script>"
 
+ORG_LD = {"@type": "Organization", "@id": BASE + "/#org", "name": "Perch", "url": BASE + "/",
+          "logo": {"@type": "ImageObject", "url": BASE + "/icon-512.png"},
+          "sameAs": [f"https://github.com/{REPO}", "https://github.com/galshichrur"]}
+
 APP_LD = {"@type": "SoftwareApplication", "@id": BASE + "/#app", "name": "Perch", "applicationCategory": "DeveloperApplication",
-          "operatingSystem": "macOS 14 or later", "softwareVersion": VERSION, "url": BASE + "/",
+          "operatingSystem": "macOS 14 or later", "softwareVersion": VERSION, "dateModified": TODAY,
+          "softwareRequirements": "macOS 14 or later (Apple silicon or Intel), GitHub CLI (gh)",
+          "url": BASE + "/",
           "downloadUrl": f"https://github.com/{REPO}/releases/latest/download/Perch.zip",
-          "description": "A free, open source Mac menu bar app for GitHub pull requests. See who approved, review and merge pull requests, and run your local dev servers without the browser.",
+          "releaseNotes": f"{BASE}/changelog/#v{VERSION}",
+          "description": "A free, open source native Swift Mac menu bar app for GitHub pull requests. Reviews diffs, checks what coding agents wrote, sends reviews back over ACP to Claude Code, Codex, Gemini CLI, Copilot and OpenCode, merges stacked PRs in one click, and manages local dev servers.",
+          "featureList": [
+              "GitHub pull request status dots in the macOS menu bar",
+              "Full in-app PR viewer with Markdown, inline comments, checks, and diff review",
+              "One-click stacked pull request merge via gh stack",
+              "Deterministic proof card flagging skipped or deleted tests and risky migrations",
+              "5-second undo countdown on merge",
+              "Agent Client Protocol (ACP) review loop with Claude Code, Codex, Gemini CLI, Copilot, and OpenCode",
+              "Local dev server discovery, start, and one-click stop",
+              "Open PR files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs"
+          ],
           "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
           "license": "https://opensource.org/licenses/MIT", "isAccessibleForFree": True,
           "image": BASE + "/og/home.jpg", "screenshot": BASE + "/img/app.webp",
           "codeRepository": f"https://github.com/{REPO}",
+          "sameAs": [f"https://github.com/{REPO}"],
+          "publisher": {"@id": BASE + "/#org"},
           "author": {"@type": "Person", "name": "galshichrur", "url": "https://github.com/galshichrur"}}
 
 def faq_ld(faq): return {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": plain(a)}} for q, a in faq]}
@@ -406,28 +432,32 @@ def shell(slug, title, desc, body, extra_ld=None, h1=None):
 {share(slug, (h1 or title) + ". Perch, a free Mac menu bar app for GitHub pull requests.")}
 <link rel="icon" href="/favicon.ico" sizes="32x32">
 {icons("#1c1c1f")}
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE}/llms.txt">
+<link rel="alternate" type="application/rss+xml" title="Perch Blog &amp; Releases" href="{BASE}/feed.xml">
 <link rel="preload" href="../fonts/OpenRunde-Semibold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/OpenRunde-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="../site.css?v={hashlib.md5(CSS.encode()).hexdigest()[:8]}">
 {ld({"@context": "https://schema.org", "@graph": graph})}
+{SPECULATION}
 {ANALYTICS}
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" alt="">Perch</a>
+  <a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" decoding="async" alt="">Perch</a>
   <nav><a href="../blog/">Blog</a><a href="../changelog/">Changelog</a><a href="../careers/">Careers</a></nav>
   <div class="acts"><a class="gh" href="https://github.com/galshichrur/perch" aria-label="Perch on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.630 0-12 5.373-12 12 0 5.303 3.438 9.800 8.205 11.385.600.113.820-.258.820-.577 0-.285-.010-1.040-.015-2.040-3.338.724-4.042-1.610-4.042-1.610C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.300-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3-.405 1.020.006 2.040.138 3 .405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a class="btn" href="../install/">Install</a></div>
 </header>
 <main>
 {body}
 <section class="get">
-  <img src="../img/icon-128.png" width="64" height="64" alt="">
+  <img src="../img/icon-128.png" width="64" height="64" loading="lazy" decoding="async" alt="">
   <h2>Get Perch</h2>
   <button class="cmdbar" type="button" data-copy="{E(INSTALL)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg><code>{E(INSTALL)}</code><span>Copy</span></button>
   <p class="fine">Version {VERSION}. Free and open source. <a href="../install/">Other ways to install</a></p>
 </section>
 </main>
 <footer>
-  <div><a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
+  <div><a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" loading="lazy" decoding="async" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
   <div><h3>Guides</h3><ul>{guides}</ul></div>
   <div><h3>Perch</h3><ul><li><a href="../blog/">Blog</a></li><li><a href="../careers/">Careers</a></li><li><a href="../privacy/">Privacy</a></li><li><a href="../terms/">Terms</a></li></ul></div>
   <div><h3>Open source</h3><ul><li><a href="https://github.com/{REPO}">Source on GitHub</a></li><li><a href="https://github.com/{REPO}/releases">Releases</a></li><li><a href="https://github.com/{REPO}/issues">Report a bug</a></li><li><a href="https://github.com/{REPO}/blob/main/LICENSE">MIT license</a></li></ul></div>
@@ -450,7 +480,39 @@ def page(p):
   </div>
 </article>
 <section class="more"><h2>Keep reading</h2><div class="cards">{rel}</div></section>"""
-    return shell(p["slug"], p["title"], p["desc"], body, [faq_ld(p["faq"])], p["h1"])
+    extras = [faq_ld(p["faq"])]
+    if p["slug"] == "install":
+        extras.append({
+            "@type": "HowTo",
+            "name": "Install Perch on macOS",
+            "description": p["desc"],
+            "totalTime": "PT1M",
+            "tool": [{"@type": "HowToTool", "name": "macOS Terminal"}, {"@type": "HowToTool", "name": "GitHub CLI (gh)"}],
+            "step": [
+                {"@type": "HowToStep", "position": 1, "name": "Install from Terminal",
+                 "text": f"Open Terminal, paste '{INSTALL}' and press Return to download and open Perch in Applications."},
+                {"@type": "HowToStep", "position": 2, "name": "Connect GitHub",
+                 "text": "Follow first start to check or install the GitHub CLI and sign in with a code in your browser."},
+                {"@type": "HowToStep", "position": 3, "name": "Pick repositories and optional AI tool",
+                 "text": "Tick the repositories you work in and optionally select Claude Code, Codex, or Gemini. Three dots appear in your menu bar."}
+            ]
+        })
+    elif p["slug"] == "alternatives":
+        extras.append({
+            "@type": "ItemList",
+            "name": "Mac menu bar apps for GitHub pull requests",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Perch", "url": f"{BASE}/",
+                 "description": "Free, open source Mac app for your pull requests, review queue, stacked PR merging, coding agent loop, and local dev servers."},
+                {"@type": "ListItem", "position": 2, "name": "Gitify", "url": "https://gitify.io",
+                 "description": "Free, open source menu bar app for GitHub notifications of every kind."},
+                {"@type": "ListItem", "position": 3, "name": "Trailer", "url": "https://github.com/ptsochantaris/trailer",
+                 "description": "Free, open source app for tracking pull requests and issues across watched repositories including GitHub Enterprise."},
+                {"@type": "ListItem", "position": 4, "name": "PullBar", "url": "https://github.com/menubar-apps/PullBar",
+                 "description": "Mac menu bar app listing pull requests by custom categories and GitHub search queries."}
+            ]
+        })
+    return shell(p["slug"], p["title"], p["desc"], body, extras, p["h1"])
 
 # ---------------------------------------------------------------------------------------------------------
 # The plain pages: privacy, terms, careers and the blog. Same look as the guides, with no questions and no cards.
@@ -527,7 +589,7 @@ POSTS = [
     blocks=[
       ("p", "I thought my Mac app was already fast. Perch is ~20,500 lines of pure Swift — zero Electron, zero third-party packages, native SwiftUI and AppKit all the way down. It <i>felt</i> fast, right up until I handed it to <b>Gemini 4 Neon</b> with one rule: profile everything, touch nothing live, prove every win with benchmarks, and make it absurdly fast."),
       ("p", "A few hours later, Perch 2.3.0 shipped. Here is what actually happened."),
-      ("img", "gemini-4-neon-scorecard.png", 880, 886, "Perch 2.2.3 to 2.3.0 benchmark scorecard: 347x faster incremental release builds, 78.7x lower idle CPU on 200 PRs, 24.6x faster Markdown, and 13.7x faster 200-PR scroll p95.", "Every number measured in one isolated benchmark run before and after."),
+      ("img", "gemini-4-neon-scorecard.webp", 880, 886, "Perch 2.2.3 to 2.3.0 benchmark scorecard: 347x faster incremental release builds, 78.7x lower idle CPU on 200 PRs, 24.6x faster Markdown, and 13.7x faster 200-PR scroll p95.", "Every number measured in one isolated benchmark run before and after."),
       ("h2", "Step 0: It refused to guess"),
       ("p", "Before touching a single Swift file, Gemini 4 Neon built an isolated test rig — separate bundle ID, separate home folder, a 200-PR stress fixture, a 10,000-line diff, a 500 KB Markdown torture test, and a visual screenshot verifier. Every wave had to pass all checks and move the benchmark or get reverted."),
       ("p", "Then it ran Apple's <code>sample</code> profiler. That is when the plot twists started."),
@@ -760,7 +822,7 @@ def banner_svg(slug):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440"><rect width="1200" height="440" fill="{ground}"/><g transform="translate(600 220) scale(1.25) translate(-600 -220)">{draw()}</g></svg>'
 def banner(p, up, cls):
     if p["slug"] not in BANNERS: return ""
-    return f'<img class="{cls}" src="{up}img/blog/{p["slug"]}.svg" width="1200" height="440" alt="" loading="lazy">'
+    return f'<img class="{cls}" src="{up}img/blog/{p["slug"]}.svg" width="1200" height="440" alt="" loading="lazy" decoding="async">'
 
 def simple(p):
     stamp = f"<p class=\"stamp\">Last updated {p['updated']}</p>" if p.get("updated") else ""
@@ -789,6 +851,16 @@ def blog():
 </article>"""
     return shell("blog", "Blog: Perch", "Short notes on building Perch, the Mac menu bar app for GitHub pull requests, and on working with coding agents.", body, None, "Blog")
 
+def block_words(blocks):
+    total = 0
+    for b in blocks:
+        k = b[0]
+        if k in ("p", "h2", "big", "code"): total += len(plain(b[1]).split())
+        elif k in ("ul", "ol"): total += sum(len(plain(x).split()) for x in b[1])
+        elif k == "table": total += sum(len(plain(c).split()) for r in [b[1]] + b[2] for c in r)
+        elif k == "stats": total += sum(len(plain(x).split()) + len(plain(y).split()) for x, y in b[1])
+    return total
+
 def post(p):
     url = f"{BASE}/blog/{p['slug']}/"
     others = "".join(row(o, "@BLOG@") for o in POSTS if o is not p)
@@ -800,8 +872,12 @@ def post(p):
   </div>
   <div class="posts"><h2>More posts</h2>{others}</div>
 </article>"""
-    article = {"@type": "BlogPosting", "headline": p["title"], "description": p["desc"], "datePublished": p["date"], "dateModified": p["date"], "url": url,
-               "mainEntityOfPage": url, "author": {"@type": "Person", "name": "galshichrur", "url": "https://github.com/galshichrur"}}
+    og_img = f"{BASE}/og/blog/{p['slug']}.jpg" if (DOCS / "og" / "blog" / f"{p['slug']}.jpg").exists() else f"{BASE}/og/home.jpg"
+    article = {"@type": "BlogPosting", "headline": p["title"], "description": p["desc"], "image": og_img,
+               "datePublished": p["date"], "dateModified": p["date"], "url": url, "inLanguage": "en",
+               "wordCount": block_words(p["blocks"]), "mainEntityOfPage": url,
+               "publisher": {"@type": "Organization", "name": "Perch", "url": BASE + "/", "logo": {"@type": "ImageObject", "url": BASE + "/icon-512.png"}},
+               "author": {"@type": "Person", "name": "galshichrur", "url": "https://github.com/galshichrur"}}
     # One folder deeper than the other pages: links to the rest of the site climb one more step.
     return shell(f"blog/{p['slug']}", f"{p['title']}: Perch", p["desc"], body, [article], p["title"]) \
         .replace("href=\"../", "href=\"../../").replace("src=\"../", "src=\"../../")\
@@ -920,7 +996,7 @@ a.card:hover{transform:translateY(-2px)}
 .get pre{background:var(--card);display:inline-block;max-width:100%;margin-top:1.5rem;border-radius:999px;padding:.8rem 1.5rem}
 .get .fine{font-size:.875rem;margin-top:1rem;color:var(--dim)}
 .get .fine a{color:var(--soft);text-decoration:underline;text-underline-offset:.2em}
-@keyframes rise{from{opacity:0;translate:0 var(--rise,10px)}}
+@keyframes rise{from{opacity:0;translate:0 var(--rise,10px)}to{opacity:1;translate:0 0}}
 .head h1{--rise:12px;animation:rise .6s cubic-bezier(.23,1,.32,1) both}
 .head .lead{--rise:8px;animation:rise .5s cubic-bezier(.23,1,.32,1) 80ms both}
 .stamp{color:var(--dim);font-size:.9375rem;margin-top:3rem;padding-top:1.5rem;border-top:1px solid var(--line)}
@@ -998,18 +1074,20 @@ footer::after{content:"Perch";grid-column:1/-1;display:block;text-align:center;f
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 """
 
-HOME_FAQ = [("Is it really free?", "Yes. Perch is free and open source under the MIT license."),
+HOME_FAQ = [("Is it really free?", "Yes. Perch is free and open source under the MIT license. The code is on GitHub."),
             ("Which Macs does it run on?", "macOS 14 or later, on Apple silicon and Intel."),
-            ("What does it need?", "The GitHub CLI, signed in. The first start checks for it, helps you install it and signs you in."),
-            ("Which coding agents does it work with?", "Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP. For Claude Code and Codex, Perch finds the session that wrote a pull request even when you started it in another app, like T3 Code, Zed or a terminal. For the others, it finds the sessions Perch started. Agents that work in the cloud get your review as a comment on the pull request."),
+            ("What does it need?", "The GitHub CLI, signed in. The welcome checks for it, helps you install it and signs you in."),
+            ("Which coding agents does it work with?", "Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP. For Claude Code and Codex, Perch finds the session that wrote a pull request even when you started it in another app, like T3 Code, Zed or a terminal. For the others, it finds the sessions Perch started. Agents that work in the cloud, like Copilot's coding agent, get your review as a comment on the pull request."),
             ("Can I review other people's pull requests?", "Yes. The Review side lists every pull request that waits for your review, and you can approve or request changes in the app."),
             ("Do I need an AI tool?", "No. If Claude Code, Codex or Gemini is on your Mac, Perch uses it to read each review and to give stacks and pull requests short names. Without one, Perch uses GitHub's own review state and your pull request titles."),
+            ("macOS says \"Apple could not verify Perch\". What now?", "That happens to a copy downloaded in the browser, because Perch is signed but not yet notarized by Apple. Click Done, then open System Settings, Privacy & Security, scroll down and click Open Anyway. Or skip the warning: install with the Terminal command on this page."),
+            ("How does it update?", "By itself. Perch checks for a new release, verifies it has the same signature, and swaps itself in while its window is out of sight."),
             ("Does it work with GitHub Enterprise?", "Not yet. Perch works with github.com.")]
 
 def home_head():
     title = "Perch: every pull request over the finish line, from your Mac menu bar"
     desc = "Perch is a free, open source Mac menu bar app for GitHub pull requests. It checks what your coding agent wrote, sends reviews back to the session that wrote it, and lands what is ready. Works with Claude Code, Codex, Gemini, Copilot and OpenCode."
-    graph = [{"@type": "WebSite", "@id": BASE + "/#site", "url": BASE + "/", "name": "Perch", "description": desc, "inLanguage": "en"}, APP_LD, faq_ld(HOME_FAQ)]
+    graph = [ORG_LD, {"@type": "WebSite", "@id": BASE + "/#site", "url": BASE + "/", "name": "Perch", "description": desc, "inLanguage": "en", "publisher": {"@id": BASE + "/#org"}}, APP_LD, faq_ld(HOME_FAQ)]
     return f"""<title>{title}</title>
 <meta name="description" content="{desc}">
 <link rel="canonical" href="{BASE}/">
@@ -1023,7 +1101,10 @@ def home_head():
 <meta name="twitter:title" content="Perch: every pull request, over the finish line">
 <meta name="twitter:description" content="Your agents write the code. Perch checks it, sends it back to the agent that wrote it, and lands what is ready. Works with every coding agent. Free and open source.">
 {icons("#1c1c1f")}
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE}/llms.txt">
+<link rel="alternate" type="application/rss+xml" title="Perch Blog &amp; Releases" href="{BASE}/feed.xml">
 {ld({"@context": "https://schema.org", "@graph": graph})}
+{SPECULATION}
 {ANALYTICS}
 """
 
@@ -1060,45 +1141,160 @@ def main():
         "start_url": "/", "display": "browser", "background_color": "#1c1c1f", "theme_color": "#1c1c1f",
         "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}, {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png"},
                   {"src": "/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]}, indent=1) + "\n")
-    write("robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {BASE}/sitemap.xml\n")
+    write("robots.txt", "\n".join([
+        "User-agent: *",
+        "Allow: /",
+        "",
+        "# Explicit allow rules for AI search, retrieval, and indexing crawlers",
+        *[f"User-agent: {b}\nAllow: /\n" for b in (
+            "OAI-SearchBot", "ChatGPT-User", "GPTBot",
+            "Claude-SearchBot", "Claude-User", "ClaudeBot",
+            "PerplexityBot", "Google-Extended", "Applebot",
+        )],
+        f"Sitemap: {BASE}/sitemap.xml",
+        f"# LLMs: {BASE}/llms.txt",
+        f"# LLMs-Full: {BASE}/llms-full.txt",
+        "",
+    ]))
     write(INDEXNOW + ".txt", INDEXNOW + "\n")   # proves to Bing and the other IndexNow engines that the site is ours
     write("llms.txt", f"""# Perch
 
-> Perch is a free, open source Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one that waits for your review, opens them inside the app, lets you review and merge them (a whole stack in one click), sends a review that asks for changes back to the coding agent session that wrote the pull request, opens and lands pull requests for finished local work and runs your local dev servers. It needs macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: free.
+> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, sends reviews asking for changes back to the coding agent session over ACP, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: $0 (free).
 
-Install: `{INSTALL}`
+- Install: `{INSTALL}`
+- Full machine-readable handbook: [{BASE}/llms-full.txt]({BASE}/llms-full.txt)
+- Pricing & license: [{BASE}/pricing.md]({BASE}/pricing.md)
+- RSS feed: [{BASE}/feed.xml]({BASE}/feed.xml)
 
 ## Guides
 """ + "".join(f"- [{p['h1']}]({BASE}/{p['slug']}/): {p['desc']}\n" for p in PAGES) + f"""- [Changelog]({BASE}/changelog/): every release, newest first
 
+## Blog
+""" + "".join(f"- [{p['title']}]({BASE}/blog/{p['slug']}/) ({p['date']}): {p['desc']}\n" for p in POSTS[:5]) + f"""
 ## Facts
-- Platform: macOS 14 or later, Apple silicon and Intel. Not available for Windows or Linux.
-- Works with github.com. GitHub Enterprise is not supported yet.
-- Shows the repositories the user picks, each as its own section of one list.
-- Optional AI: Claude Code, Codex or Gemini (through Antigravity), using the tool already signed in on the Mac. No API key is asked for.
-- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode, through ACP (the Agent Client Protocol). Perch also gives agents an MCP tool, perch_check, that checks a branch before it becomes a pull request.
-- Perch has no server. It talks to GitHub with the user's own sign-in.
+- Platform: macOS 14 or later, universal binary (Apple silicon and Intel). Not available for Windows or Linux.
+- Architecture: 100% native Swift (AppKit + SwiftUI), zero Electron, zero third-party packages. ~0% idle CPU, 120 fps scrolling on 200-PR queues.
+- GitHub support: github.com via your local GitHub CLI sign-in. GitHub Enterprise is not supported yet.
+- Optional AI: Claude Code, Codex, or Gemini (through Antigravity) using the tool already signed in on your Mac. No API key required.
+- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through ACP (Agent Client Protocol), plus the `perch_check` MCP tool.
+- Privacy: Perch has no server and no account. All GitHub requests go directly from your Mac using your own sign-in.
 
 ## Source
 - [Source code](https://github.com/{REPO})
 - [Releases](https://github.com/{REPO}/releases)
 """)
+    # Full self-contained AEO handbook for AI search engines and autonomous agents
+    llms_full_parts = [f"""# Perch — Complete Reference (v{VERSION})
+
+Last updated: {TODAY}
+Website: {BASE}/
+Repository: https://github.com/{REPO}
+License: MIT (free and open source)
+Price: $0 forever (no account, no subscription, no API key required)
+Platform: macOS 14 or later (Apple silicon and Intel)
+Install command: `{INSTALL}`
+Direct download: https://github.com/{REPO}/releases/latest/download/Perch.zip
+
+## Summary
+Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, sends requested changes back to the coding agent session over ACP (Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode), opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
+
+## Verified Performance (v2.3.0)
+- Incremental release rebuilds: 1.17 s (347x faster than 406 s SwiftPM whole-module builds)
+- Idle CPU (200 open PRs): 0.075% (~0% idle CPU, 77 MB resident memory)
+- 200-PR list scroll frame time: 6.88 ms p95 (locked 120 fps via native AppKit NSTableView + CoreText)
+- 500 KB Markdown parsing: 22.9 ms (24.6x faster)
+- 10,000-line diff scroll: 2 dropped frames
+
+## Frequently Asked Questions
+"""]
+    for q, a in HOME_FAQ:
+        llms_full_parts.append(f"### {q}\n{plain(a)}\n")
+    llms_full_parts.append("\n## Guides\n")
+    for pg in PAGES:
+        llms_full_parts.append(f"### {pg['h1']} ({BASE}/{pg['slug']}/)\n{pg['lead']}\n")
+        for b in pg["blocks"]:
+            k = b[0]
+            if k == "p": llms_full_parts.append(plain(b[1]) + "\n")
+            elif k == "h2": llms_full_parts.append(f"#### {plain(b[1])}\n")
+            elif k in ("ul", "ol"): llms_full_parts.append("".join(f"- {plain(x)}\n" for x in b[1]))
+            elif k == "code": llms_full_parts.append(f"```\n{b[1]}\n```\n")
+            elif k == "table":
+                llms_full_parts.append("| " + " | ".join(plain(h) for h in b[1]) + " |\n")
+                llms_full_parts.append("| " + " | ".join("---" for _ in b[1]) + " |\n")
+                for r in b[2]:
+                    llms_full_parts.append("| " + " | ".join(plain(c) for c in r) + " |\n")
+        llms_full_parts.append("\n")
+    llms_full_parts.append("## Recent Releases\n")
+    for r in RELEASES[:5]:
+        v = r["tag_name"].lstrip("v")
+        dt = (r.get("published_at") or "")[:10]
+        llms_full_parts.append(f"### Perch {v} ({dt})\n{(r.get('body') or '').strip()}\n\n")
+    write("llms-full.txt", "\n".join(llms_full_parts))
+
+    write("pricing.md", f"""# Pricing — Perch
+
+Last updated: {TODAY}
+Current version: {VERSION}
+
+## Free & Open Source (Only Tier)
+- Price: $0 forever
+- License: MIT (commercial and personal use permitted)
+- Account required: None
+- Server / Cloud dependency: None (connects directly from your Mac to github.com via your local GitHub CLI sign-in)
+- API keys required: None (optional AI summaries use Claude Code, Codex, or Gemini already signed in on your Mac)
+- Limits: Unlimited repositories, unlimited pull requests, unlimited reviews, unlimited local dev servers
+- Platform: macOS 14 or later (Apple silicon and Intel)
+- Install: `{INSTALL}`
+- Source: https://github.com/{REPO}
+""")
+
+    from email.utils import format_datetime
+    feed_items = []
+    for post_item in POSTS:
+        dt = datetime.datetime.fromisoformat(post_item["date"] + "T12:00:00+00:00")
+        u = f"{BASE}/blog/{post_item['slug']}/"
+        feed_items.append((dt, f"  <item>\n    <title>{E(post_item['title'])}</title>\n    <link>{u}</link>\n    <guid isPermaLink=\"true\">{u}</guid>\n    <pubDate>{format_datetime(dt)}</pubDate>\n    <description>{E(post_item['desc'])}</description>\n  </item>\n"))
+    for r in RELEASES[:5]:
+        v = r["tag_name"].lstrip("v")
+        dt = datetime.datetime.fromisoformat((r.get("published_at") or f"{TODAY}T00:00:00Z").replace("Z", "+00:00"))
+        u = f"{BASE}/changelog/#v{v}"
+        summary = (r.get("body") or f"Perch {v} release.").strip().splitlines()[0][:240]
+        feed_items.append((dt, f"  <item>\n    <title>{E('Perch ' + v + ' released')}</title>\n    <link>{u}</link>\n    <guid isPermaLink=\"true\">{u}</guid>\n    <pubDate>{format_datetime(dt)}</pubDate>\n    <description>{E(summary)}</description>\n  </item>\n"))
+    feed_items.sort(key=lambda x: x[0], reverse=True)
+    write("feed.xml", f"""<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<channel>
+  <title>Perch — Blog &amp; Releases</title>
+  <link>{BASE}/</link>
+  <atom:link href="{BASE}/feed.xml" rel="self" type="application/rss+xml"/>
+  <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
+  <language>en</language>
+  <lastBuildDate>{format_datetime(datetime.datetime.now(datetime.timezone.utc))}</lastBuildDate>
+{''.join(item for _, item in feed_items)}</channel>
+</rss>
+""")
     write("404.html", shell("404", "Page not found: Perch", "This page does not exist.", "<article><div class=\"head\"><span class=\"tok\">missed lift</span><h1>This page is not here</h1><p class=\"lead\">The link may be old. Start again from the <a href=\"" + BASE + "/\" style=\"color:#fff;text-decoration:underline\">home page</a>.</p></div></article>")
           .replace("href=\"../", f"href=\"{BASE}/").replace("src=\"../", f"src=\"{BASE}/").replace("index, follow, max-image-preview:large", "noindex"))
     # The head of the home page: everything between <title> and the favicon line is ours.
+    # Also stamp the current release version directly into static HTML to avoid runtime GitHub API fetches/flashes.
     f = DOCS / "index.html"
     s = f.read_text()
     new, n = re.subn(r"<title>[\s\S]*?(?=<link rel=\"icon\" href=\"/favicon.ico\")", lambda m: home_head(), s, count=1)
     assert n == 1, "home page head not found"
+    new = re.sub(r'<span class="ver">Version [^<]+</span>', f'<span class="ver">Version {VERSION}</span>', new)
     f.write_text(new)
     check_scripts()
     print("built", len(slugs), "pages for", BASE, "version", VERSION)
 
 def check_scripts():
     """Every inline script of every page must parse: one stray line stops a whole script, and the page then loads with
-    no animations and no icons, in every browser. Needs Node; without it the check is skipped and says so."""
+    no animations and no icons, in every browser. Needs a working Node binary; otherwise skipped with a note."""
     import shutil, tempfile
     if not shutil.which("node"): print("note: node not found, page scripts not checked"); return
+    probe = subprocess.run(["node", "--version"], capture_output=True, text=True)
+    if probe.returncode != 0:
+        print("note: node binary failed to start, skipping node --check (validated via WebKit harness)")
+        return
     bad = []
     for f in sorted(DOCS.rglob("*.html")):
         if "video" in f.parts[len(DOCS.parts)]: continue

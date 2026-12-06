@@ -52,3 +52,44 @@
 | Heading Skips / Missing Img Dims | `1` / `0` |
 | AEO (`llms-full` / AI bots / `feed.xml` / head links) | `no / no / no` (`0/20`) |
 | **SEO + AEO Audit Score** | **`53 / 100`** (`6` schemas) |
+
+---
+
+## Final Optimization Summary (Guided by `animation-performance`, `core-web-vitals`, `seo-audit`, `schema`, and `ai-seo` Skills)
+
+### What Changed
+1. **First-Scene Speed & Zero Pre-Animation Flicker (`docs/index.html`):**
+   - **Zero Reveal Flash-Then-Hide (`1 -> 0`):** Moved `.rv` statically into below-the-fold HTML markup (born hidden before paint when `.js` is active; visible without JS or reduced motion). Kept peeking `#with .lap` at `opacity: 1` from Frame 0 (transitioning only its conic border light `--lo: 0 -> 1` on scroll) so the bottom peek never flashes then disappears.
+   - **Zero Hero Double-Render Wipe (`1 -> 0`):** Mounted `.shot .w` once immediately before any off-screen work, skipping `build()` on iteration 1 of the hero loop.
+   - **Zero Version Flash (`1 -> 0`, stale `2 -> 0`):** Removed runtime `fetch("https://api.github.com/...")`; `tools/site.py` now stamps `Version {VERSION}` at build time.
+   - **Lazy Below-the-Fold Hydration (`2,341 -> 906` DOM nodes):** Deferred all 7 below-the-fold `[data-app]` mockups, `#with` particle canvases, `#line` char splitting, and `.mk2` data-URI masks until approaching the viewport via `IntersectionObserver`. Paused off-screen infinite animations (`.desk`, `#look`, `#with .lap`) and added `content-visibility: auto` on independent below-the-fold sections.
+   - **Critical Preloads & Crisp Keyframes:** Added `<link rel="preload">` for `img/wall.webp` (`fetchpriority="high"`) and all three `OpenRunde-*.woff2` weights, explicit `to` keyframes on `rise`/`popin`, and event-driven Umami flush (removing the 15s `setInterval` timer) gated on `!document.prerendering` for Speculation Rules.
+2. **CSS Cleanup & Media Optimization (`docs/index.html`, `docs/img/`):**
+   - Fixed the stray CSS syntax error after `.px` (`1 -> 0`) and pruned 123 provably dead CSS selector rules + comments (`81.8 KB -> 67.6 KB` inline CSS).
+   - Converted `docs/img/gemini-4-neon-scorecard.png` (`83 KB`) -> `docs/img/gemini-4-neon-scorecard.webp` (`32 KB`, **2.6x smaller**), and re-encoded `menubar.webp` (`188 KB -> 164 KB`) and `streams.webp` (`105 KB -> 100 KB`).
+3. **SEO, JSON-LD Schema & AEO (`tools/site.py`, `docs/`):**
+   - Fixed homepage footer heading skip (`h5 -> h3`) and skip-link target (`#dots -> #top`).
+   - Synced all `9/9` visible homepage FAQs into `FAQPage` JSON-LD; added `Organization`, enriched `SoftwareApplication` (`featureList`, `softwareRequirements`, `releaseNotes`, `dateModified`, `sameAs`), `HowTo` on `/install/`, `ItemList` on `/alternatives/`, and required `image` + `publisher` + `wordCount` on every `BlogPosting`.
+   - Generated `docs/llms-full.txt`, `docs/pricing.md`, `docs/feed.xml`, expanded `docs/llms.txt` and `docs/robots.txt` (preserving wildcard `User-agent: *` plus explicit AI search crawler allows), and linked `llms.txt` + `feed.xml` in `<head>` of all 20 indexable HTML pages.
+   - Added Speculation Rules (`moderate` eagerness) and subpage `OpenRunde-Regular.woff2` preloads.
+
+---
+
+## Final Before vs. After Scorecard (5 Desktop Iterations + Mobile + Blog, Real WebKit)
+
+| Metric | Baseline (`dde10ba`) | Final (`perf/hyper-web`) | Delta |
+|---|---:|---:|---|
+| **Home FCP (desktop 1440×900, med / p95)** | `368.00 ms` / `485.00 ms` | **`186.00 ms` / `253.00 ms`** | **1.98x faster** (`-49%`) |
+| **Home LCP (desktop 1440×900, med / p95)** | `420.00 ms` / `524.00 ms` | **`320.00 ms` / `392.00 ms`** | **1.31x faster** (`-24%`) |
+| **Home DOMContentLoaded / Load** | `234.00 ms` / `405.00 ms` | **`160.00 ms` / `176.00 ms`** | **2.30x faster Load** |
+| **Home Fonts Ready / Hero App Mounted** | `406.00 ms` / `218.00 ms` | **`176.00 ms` / `145.00 ms`** | **2.31x faster Fonts** |
+| **Mobile FCP / LCP (390×844)** | `269.00 ms` / `316.00 ms` | **`159.00 ms` / `196.00 ms`** | **1.69x / 1.61x faster** |
+| **Home CLS (desktop / mobile)** | `0.0000` / `0.0000` | **`0.0000` / `0.0000`** | **Zero shift** |
+| **Reveal Flickers / Hero Wipes / Ver Flashes** | `1 / 1 / 1` | **`0 / 0 / 0`** | **100% eliminated** |
+| **Initial DOM Nodes (DCL / Load)** | `2,341` / `2,341` | **`906` / `906`** | **2.58x fewer** |
+| **Inline CSS (`docs/index.html`)** | `81.8 KB` (`1` syntax error) | **`67.6 KB`** (`0` errors) | **`-14.2 KB`, 0 errors** |
+| **Blog Scorecard Image** | `83 KB` PNG | **`32 KB` WebP** | **2.6x smaller** |
+| **Home FAQ Visible / Schema / Stale Ver** | `9 / 7` (`stale: 2`) | **`9 / 9` (`stale: 0`)** | **100% parity** |
+| **Heading Skips / Broken Links / JS Errors** | `1 / 0 / 0` | **`0 / 0 / 0`** | **Clean** |
+| **AEO (`llms-full` / AI bots / `feed.xml` / head)** | `no / no / no` (`0/20`) | **`yes / yes / yes` (`20/20`)** | **Full AEO stack** |
+| **SEO + AEO Audit Score** | `53 / 100` (`6` schemas) | **`100 / 100` (`9` schemas)** | **`+47 pts`** |
