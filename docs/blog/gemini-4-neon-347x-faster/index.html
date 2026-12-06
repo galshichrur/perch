@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.: Perch</title>
+<meta name="description" content="I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.">
+<link rel="canonical" href="https://perchgit.com/blog/gemini-4-neon-347x-faster/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Perch">
+<meta property="og:title" content="I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.: Perch">
+<meta property="og:description" content="I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.">
+<meta property="og:url" content="https://perchgit.com/blog/gemini-4-neon-347x-faster/">
+<meta property="og:image" content="https://perchgit.com/og/blog/gemini-4-neon-347x-faster.jpg?v=2">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.. Perch, a free Mac menu bar app for GitHub pull requests.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://perchgit.com/og/blog/gemini-4-neon-347x-faster.jpg?v=2">
+<meta name="twitter:image:alt" content="I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.. Perch, a free Mac menu bar app for GitHub pull requests.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Perch">
+<meta name="application-name" content="Perch">
+<meta name="theme-color" content="#1c1c1f">
+<link rel="preload" href="../../fonts/OpenRunde-Semibold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../../site.css?v=e6bfe6a6">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://perchgit.com/blog/gemini-4-neon-347x-faster/","url":"https://perchgit.com/blog/gemini-4-neon-347x-faster/","name":"I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.: Perch","description":"I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.","isPartOf":{"@id":"https://perchgit.com/#site"},"about":{"@id":"https://perchgit.com/#app"},"dateModified":"2026-12-07"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Perch","item":"https://perchgit.com/"},{"@type":"ListItem","position":2,"name":"I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.","item":"https://perchgit.com/blog/gemini-4-neon-347x-faster/"}]},{"@type":"BlogPosting","headline":"I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.","description":"I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.","datePublished":"2026-12-07","dateModified":"2026-12-07","url":"https://perchgit.com/blog/gemini-4-neon-347x-faster/","mainEntityOfPage":"https://perchgit.com/blog/gemini-4-neon-347x-faster/","author":{"@type":"Person","name":"galshichrur","url":"https://github.com/galshichrur"}}]}</script>
+<script defer src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
+<script>(function(){
+var page=location.pathname,q=[];
+function t(n,d){d=d||{};d.page=page;window.umami?umami.track(n,d):q.push([n,d])}
+var w=setInterval(function(){if(window.umami){clearInterval(w);q.forEach(function(x){umami.track(x[0],x[1])});q=[]}},500);
+setTimeout(function(){clearInterval(w)},15000);
+var u=new URLSearchParams(location.search),src=u.get("ref")||u.get("utm_source");
+if(src)t("Arrived from",{source:src.toLowerCase().slice(0,30),campaign:(u.get("utm_campaign")||"").slice(0,40)});
+if(document.title.indexOf("Page not found")===0)t("Missing page",{path:page,from:document.referrer.slice(0,120)});
+document.addEventListener("click",function(e){
+  var a=e.target.closest&&e.target.closest("a,button");if(!a)return;
+  var h=a.href||"",l=(a.textContent||"").trim().slice(0,40),inFoot=!!a.closest("footer"),spot=inFoot?"footer":(a.closest("section,header,article")||{}).id||(a.closest("header")?"header":"");
+  var d={label:l,spot:spot};
+  if(a.classList.contains("copycmd"))t("Copy install command",d);
+  else if(h.indexOf("Perch.zip")>-1)t("Download zip",d);
+  else if(h.indexOf("install.sh")>-1)t("Open install script",d);
+  else if(h.indexOf("github.com/")>-1){d.to=h.replace("https://github.com/","").slice(0,60);t("GitHub",d)}
+  else if(h&&a.hostname&&a.hostname!==location.hostname){d.to=a.hostname;t("Outbound",d)}
+  else if(h&&a.hostname===location.hostname&&a.pathname!==location.pathname){d.to=a.pathname;t("Page link",d)}
+  else if(h&&a.hash){d.to=a.hash;t("Jump",d)}
+},true);
+document.addEventListener("copy",function(){var x=String(getSelection()).trim();if(x)t("Copy text",{text:x.slice(0,60),command:x.indexOf("install.sh")>-1})});
+document.addEventListener("toggle",function(e){var el=e.target;if(el.tagName==="DETAILS"&&el.open){var s=el.querySelector("summary");t("FAQ open",{question:(s?s.textContent:"").trim().slice(0,80)})}},true);
+function ready(){
+document.querySelectorAll("video").forEach(function(v){var half=false;
+  v.addEventListener("play",function(){t("Film play",{at:Math.round(v.currentTime)})});
+  v.addEventListener("timeupdate",function(){if(!half&&v.duration&&v.currentTime/v.duration>.5){half=true;t("Film half")}});
+  v.addEventListener("ended",function(){t("Film end")})});
+if("IntersectionObserver"in window){var seen={};var o=new IntersectionObserver(function(es){es.forEach(function(x){
+  var id=x.target.id||x.target.tagName.toLowerCase();if(x.isIntersecting&&!seen[id]){seen[id]=1;o.unobserve(x.target);t(id==="footer"?"Read to end":"Section seen",{section:id})}})},{rootMargin:"0px 0px -50% 0px"});
+  document.querySelectorAll("section[id]").forEach(function(s){o.observe(s)});var f=document.querySelector("footer");if(f)o.observe(f)}}
+document.readyState==="loading"?document.addEventListener("DOMContentLoaded",ready):ready();
+})()</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../../"><img src="../../img/icon-128.png" width="24" height="24" alt="">Perch</a>
+  <nav><a href="../../blog/">Blog</a><a href="../../changelog/">Changelog</a><a href="../../careers/">Careers</a></nav>
+  <div class="acts"><a class="gh" href="https://github.com/galshichrur/perch" aria-label="Perch on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.630 0-12 5.373-12 12 0 5.303 3.438 9.800 8.205 11.385.600.113.820-.258.820-.577 0-.285-.010-1.040-.015-2.040-3.338.724-4.042-1.610-4.042-1.610C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.300-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3-.405 1.020.006 2.040.138 3 .405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a class="btn" href="../../install/">Install</a></div>
+</header>
+<main>
+<article>
+  <div class="head"><a class="crumb" href="../">Blog</a><h1>I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.</h1><time datetime="2026-12-07">7 December 2026</time></div>
+  <div class="prose article cover-pic"><img class="banner" src="../../img/blog/gemini-4-neon-347x-faster.svg" width="1200" height="440" alt="" loading="lazy"></div>
+  <div class="prose plain article">
+<p>I thought my Mac app was already fast. Perch is ~20,500 lines of pure Swift — zero Electron, zero third-party packages, native SwiftUI and AppKit all the way down. It <i>felt</i> fast, right up until I handed it to <b>Gemini 4 Neon</b> with one rule: profile everything, touch nothing live, prove every win with benchmarks, and make it absurdly fast.</p>
+<p>A few hours later, Perch 2.3.0 shipped. Here is what actually happened.</p>
+<figure><img src="../../img/gemini-4-neon-scorecard.png" width="880" height="886" alt="Perch 2.2.3 to 2.3.0 benchmark scorecard: 347x faster incremental release builds, 78.7x lower idle CPU on 200 PRs, 24.6x faster Markdown, and 13.7x faster 200-PR scroll p95." loading="lazy"><figcaption>Every number measured in one isolated benchmark run before and after.</figcaption></figure>
+<h2 id="step-0-it-refused-to-guess">Step 0: It refused to guess</h2>
+<p>Before touching a single Swift file, Gemini 4 Neon built an isolated test rig — separate bundle ID, separate home folder, a 200-PR stress fixture, a 10,000-line diff, a 500 KB Markdown torture test, and a visual screenshot verifier. Every wave had to pass all checks and move the benchmark or get reverted.</p>
+<p>Then it ran Apple's <code>sample</code> profiler. That is when the plot twists started.</p>
+<h2 id="plot-twist-1-one-line-edits-took-6-minutes-and-46-seconds">Plot twist #1: One-line edits took 6 minutes and 46 seconds</h2>
+<p>Our release build was burning <b>406 seconds</b> inside SwiftPM's single-threaded whole-module optimizer every time one file changed. Gemini 4 Neon wrote a 74-line incremental <code>swiftc</code> driver with a per-file dependency map.</p>
+<p>One-line release rebuilds dropped from <b>6m 46s to 1.17 seconds</b> (<b>347x faster</b>). That alone unlocked every experiment that followed.</p>
+<h2 id="plot-twist-2-four-contains-calls-cost-72-milliseconds">Plot twist #2: Four .contains() calls cost 72 milliseconds</h2>
+<p>Our Markdown parser crawled at 0.95 MB/s. The bottleneck was not regexes — it was Swift's <code>String.contains()</code> running full ICU Unicode canonical equivalence four times across half a megabyte of text.</p>
+<p>Swapping in a single raw UTF-8 byte scan plus a native span renderer took 500 KB of Markdown from <b>562 ms down to 22.9 ms</b> (<b>24.6x faster</b>).</p>
+<h2 id="plot-twist-3-swiftui-could-not-hold-120-fps-so-it-dropped-to-metal">Plot twist #3: SwiftUI could not hold 120 fps — so it dropped to metal</h2>
+<p>Scrolling a 200-PR list spiked to <b>94 ms per frame</b> (roughly 10 fps), and even <code>LazyVStack</code> could not save it. So Gemini 4 Neon rewrote the two hottest surfaces directly in AppKit:</p>
+<ul><li><b>PR list → NSTableView + zero-subview CoreText cells.</b> 200-PR p95 frame time fell from <b>94.1 ms to 6.88 ms</b> (locked 120 fps), and 200-PR cold launch dropped from <b>1.67 seconds to 363 ms</b>.</li><li><b>Photo Viewer → raw CALayer + AVPlayerLayer.</b> Cold open dropped 3.4x, and warm reopen hit <b>0.90 ms</b>.</li><li><b>10,000-line diff scroll.</b> CoreText glyph caching plus removing a hidden SwiftUI <code>.shadow()</code> / <code>.glassEffect()</code> compositor trap cut dropped frames from <b>443 down to 2</b>.</li></ul>
+<h2 id="plot-twist-4-the-78x-idle-cpu-bug-nobody-saw">Plot twist #4: The 78x idle CPU bug nobody saw</h2>
+<p>Even sitting completely still on 200 PRs, Perch was burning <b>5.9% CPU</b> and <b>218 MB</b> of memory. Profiling caught a background loop firing 7 <code>gh</code> CLI forks per refresh and hammering a hardcoded endpoint every 4 seconds.</p>
+<p>Switching to direct HTTP/2, capping eager background prefetch to the top 12 PRs, and using adaptive polling dropped 200-PR idle CPU from <b>5.90% to 0.075%</b> (<b>78.7x lower</b>) and memory down to <b>77 MB</b>.</p>
+<h2 id="the-takeaway">The takeaway</h2>
+<p>Native Swift is not automatically fast — and AI is not magic when you just say "make it faster." What worked with Gemini 4 Neon was giving it a real profiler, hard millisecond budgets, and an automated keep-or-revert loop.</p>
+<p>Every single number above shipped straight into <a href="../../changelog/#v2.3.0">Perch 2.3.0</a>. <a href="../../install/">Install Perch</a> or read the full profiling log on <a href="https://github.com/galshichrur/perch/blob/main/PERF_LOG.md">GitHub</a>.</p>
+  </div>
+  <div class="posts"><h2>More posts</h2><a class="post" href="../how-to-build-with-agents/"><img class="thumb" src="../../img/blog/how-to-build-with-agents.svg" width="1200" height="440" alt="" loading="lazy"><div><b>How to build with AI agents, the short version</b><span>Accept all, babysit or run a swarm? The people who build these tools agree on a fourth way. Here it is in five rules, with the tools for each part.</span><time datetime="2026-12-05">5 December 2026</time></div></a><a class="post" href="../green-is-not-proof/"><img class="thumb" src="../../img/blog/green-is-not-proof.svg" width="1200" height="440" alt="" loading="lazy"><div><b>The checks were green. The pull request was still wrong.</b><span>Perch 2.0.2 reads every pull request for what a green check hides, gives you five seconds to take a merge back, and closes the loop with the agent that wrote it.</span><time datetime="2026-12-05">5 December 2026</time></div></a><a class="post" href="../post-quantum-in-plain-words/"><img class="thumb" src="../../img/blog/post-quantum-in-plain-words.svg" width="1200" height="440" alt="" loading="lazy"><div><b>No, AI did not break encryption this week</b><span>A short, calm read of this week&#x27;s post-quantum news: what happened, what it means, and why Perch users have nothing to do.</span><time datetime="2026-12-05">5 December 2026</time></div></a><a class="post" href="../perch-1-6/"><img class="thumb" src="../../img/blog/perch-1-6.svg" width="1200" height="440" alt="" loading="lazy"><div><b>Perch 1.6: an app, a quick look and a menu bar sheet</b><span>Perch 1.6 splits one window into three views that each do one job: the app, a quick look on Option-Space, and a small sheet under the menu bar.</span><time datetime="2026-12-03">3 December 2026</time></div></a><a class="post" href="../out-of-stealth/"><img class="thumb" src="../../img/blog/out-of-stealth.svg" width="1200" height="440" alt="" loading="lazy"><div><b>Perch is now out of stealth</b><span>Perch was built quietly, by one person, for one person. Today it is out: a free, open source Mac app for your GitHub pull requests.</span><time datetime="2026-12-03">3 December 2026</time></div></a><a class="post" href="../why-i-built-perch/"><img class="thumb" src="../../img/blog/why-i-built-perch.svg" width="1200" height="440" alt="" loading="lazy"><div><b>Why I built Perch</b><span>Coding agents opened pull requests faster than I could follow them. Perch is the small Mac app I built to keep up.</span><time datetime="2026-12-01">1 December 2026</time></div></a></div>
+</article>
+<section class="get">
+  <img src="../../img/icon-128.png" width="64" height="64" alt="">
+  <h2>Get Perch</h2>
+  <button class="cmdbar" type="button" data-copy="curl -fsSL https://perchgit.com/install.sh | sh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg><code>curl -fsSL https://perchgit.com/install.sh | sh</code><span>Copy</span></button>
+  <p class="fine">Version 2.3.0. Free and open source. <a href="../../install/">Other ways to install</a></p>
+</section>
+</main>
+<footer>
+  <div><a class="brand" href="../../"><img src="../../img/icon-128.png" width="24" height="24" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
+  <div><h3>Guides</h3><ul><li><a href="../../github-menu-bar-app/">Menu bar app</a></li><li><a href="../../code-review/">Code review</a></li><li><a href="../../stacked-pull-requests/">Stacked PRs</a></li><li><a href="../../dev-servers/">Dev servers</a></li><li><a href="../../ai/">AI tools</a></li><li><a href="../../install/">Install</a></li><li><a href="../../alternatives/">Alternatives</a></li><li><a href="../../changelog/">Changelog</a></li></ul></div>
+  <div><h3>Perch</h3><ul><li><a href="../../blog/">Blog</a></li><li><a href="../../careers/">Careers</a></li><li><a href="../../privacy/">Privacy</a></li><li><a href="../../terms/">Terms</a></li></ul></div>
+  <div><h3>Open source</h3><ul><li><a href="https://github.com/galshichrur/perch">Source on GitHub</a></li><li><a href="https://github.com/galshichrur/perch/releases">Releases</a></li><li><a href="https://github.com/galshichrur/perch/issues">Report a bug</a></li><li><a href="https://github.com/galshichrur/perch/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+<script>document.querySelectorAll("[data-copy]").forEach(function(b){var s=b.querySelector("span"),t;b.addEventListener("click",function(){var c=b.dataset.copy;(navigator.clipboard?navigator.clipboard.writeText(c):Promise.reject()).catch(function(){var a=document.createElement("textarea");a.value=c;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove()});s.textContent="Copied";clearTimeout(t);t=setTimeout(function(){s.textContent="Copy"},1800)})});
+(function(){var d=location.hash&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==="DETAILS")d.open=true})();</script>
+</body>
+</html>

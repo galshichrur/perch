@@ -522,6 +522,34 @@ SIMPLE = [
 
 POSTS = [
   dict(
+    slug="gemini-4-neon-347x-faster", date="2026-12-07", title="I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.",
+    desc="I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.",
+    blocks=[
+      ("p", "I thought my Mac app was already fast. Perch is ~20,500 lines of pure Swift — zero Electron, zero third-party packages, native SwiftUI and AppKit all the way down. It <i>felt</i> fast, right up until I handed it to <b>Gemini 4 Neon</b> with one rule: profile everything, touch nothing live, prove every win with benchmarks, and make it absurdly fast."),
+      ("p", "A few hours later, Perch 2.3.0 shipped. Here is what actually happened."),
+      ("img", "gemini-4-neon-scorecard.png", 880, 886, "Perch 2.2.3 to 2.3.0 benchmark scorecard: 347x faster incremental release builds, 78.7x lower idle CPU on 200 PRs, 24.6x faster Markdown, and 13.7x faster 200-PR scroll p95.", "Every number measured in one isolated benchmark run before and after."),
+      ("h2", "Step 0: It refused to guess"),
+      ("p", "Before touching a single Swift file, Gemini 4 Neon built an isolated test rig — separate bundle ID, separate home folder, a 200-PR stress fixture, a 10,000-line diff, a 500 KB Markdown torture test, and a visual screenshot verifier. Every wave had to pass all checks and move the benchmark or get reverted."),
+      ("p", "Then it ran Apple's <code>sample</code> profiler. That is when the plot twists started."),
+      ("h2", "Plot twist #1: One-line edits took 6 minutes and 46 seconds"),
+      ("p", "Our release build was burning <b>406 seconds</b> inside SwiftPM's single-threaded whole-module optimizer every time one file changed. Gemini 4 Neon wrote a 74-line incremental <code>swiftc</code> driver with a per-file dependency map."),
+      ("p", "One-line release rebuilds dropped from <b>6m 46s to 1.17 seconds</b> (<b>347x faster</b>). That alone unlocked every experiment that followed."),
+      ("h2", "Plot twist #2: Four .contains() calls cost 72 milliseconds"),
+      ("p", "Our Markdown parser crawled at 0.95 MB/s. The bottleneck was not regexes — it was Swift's <code>String.contains()</code> running full ICU Unicode canonical equivalence four times across half a megabyte of text."),
+      ("p", "Swapping in a single raw UTF-8 byte scan plus a native span renderer took 500 KB of Markdown from <b>562 ms down to 22.9 ms</b> (<b>24.6x faster</b>)."),
+      ("h2", "Plot twist #3: SwiftUI could not hold 120 fps — so it dropped to metal"),
+      ("p", "Scrolling a 200-PR list spiked to <b>94 ms per frame</b> (roughly 10 fps), and even <code>LazyVStack</code> could not save it. So Gemini 4 Neon rewrote the two hottest surfaces directly in AppKit:"),
+      ("ul", ["<b>PR list → NSTableView + zero-subview CoreText cells.</b> 200-PR p95 frame time fell from <b>94.1 ms to 6.88 ms</b> (locked 120 fps), and 200-PR cold launch dropped from <b>1.67 seconds to 363 ms</b>.",
+              "<b>Photo Viewer → raw CALayer + AVPlayerLayer.</b> Cold open dropped 3.4x, and warm reopen hit <b>0.90 ms</b>.",
+              "<b>10,000-line diff scroll.</b> CoreText glyph caching plus removing a hidden SwiftUI <code>.shadow()</code> / <code>.glassEffect()</code> compositor trap cut dropped frames from <b>443 down to 2</b>."]),
+      ("h2", "Plot twist #4: The 78x idle CPU bug nobody saw"),
+      ("p", "Even sitting completely still on 200 PRs, Perch was burning <b>5.9% CPU</b> and <b>218 MB</b> of memory. Profiling caught a background loop firing 7 <code>gh</code> CLI forks per refresh and hammering a hardcoded endpoint every 4 seconds."),
+      ("p", "Switching to direct HTTP/2, capping eager background prefetch to the top 12 PRs, and using adaptive polling dropped 200-PR idle CPU from <b>5.90% to 0.075%</b> (<b>78.7x lower</b>) and memory down to <b>77 MB</b>."),
+      ("h2", "The takeaway"),
+      ("p", "Native Swift is not automatically fast — and AI is not magic when you just say \"make it faster.\" What worked with Gemini 4 Neon was giving it a real profiler, hard millisecond budgets, and an automated keep-or-revert loop."),
+      ("p", "Every single number above shipped straight into <a href=\"../changelog/#v2.3.0\">Perch 2.3.0</a>. <a href=\"../install/\">Install Perch</a> or read the full profiling log on <a href=\"https://github.com/galshichrur/perch/blob/main/PERF_LOG.md\">GitHub</a>."),
+    ]),
+  dict(
     slug="how-to-build-with-agents", date="2026-12-05", title="How to build with AI agents, the short version",
     desc="Accept all, babysit or run a swarm? The people who build these tools agree on a fourth way. Here it is in five rules, with the tools for each part.",
     blocks=[
@@ -686,6 +714,13 @@ POSTS = [
 W = "#ffffff"
 def _dot(x, y, r=22, o=1): return f'<circle cx="{x}" cy="{y}" r="{r}" fill="{W}" fill-opacity="{o}"/>'
 def _line(d, o=".45", w=4): return f'<path d="{d}" fill="none" stroke="{W}" stroke-opacity="{o}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round"/>'
+def _speed():
+    return '<rect x="390" y="136" width="420" height="32" rx="16" fill="#fff" fill-opacity=".28"/>' + \
+           '<rect x="390" y="136" width="74" height="32" rx="16" fill="#fff"/>' + \
+           '<rect x="390" y="204" width="420" height="32" rx="16" fill="#fff" fill-opacity=".28"/>' + \
+           '<rect x="390" y="204" width="136" height="32" rx="16" fill="#fff"/>' + \
+           '<rect x="390" y="272" width="420" height="32" rx="16" fill="#fff" fill-opacity=".28"/>' + \
+           '<rect x="390" y="272" width="48" height="32" rx="16" fill="#fff"/>'
 def _loop():
     return '<rect x="420" y="140" width="360" height="160" rx="80" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="4"/>' + \
         _dot(500, 140) + _dot(700, 140) + _dot(700, 300) + _dot(500, 300, 22, .55) + _line("M608 288l-12 12 12 12", "1", 5)
@@ -712,6 +747,7 @@ def _nine():
     return "".join(_dot(510 + (i % 3) * 90, 130 + (i // 3) * 90, 24, o) for i, o in enumerate(os))
 # Flat grounds in the site's own colours, a white drawing on each.
 BANNERS = {
+    "gemini-4-neon-347x-faster": ("#1f9d68", _speed),
     "how-to-build-with-agents": ("#4f7fe6", _loop),
     "green-is-not-proof": ("#4caf66", _checks),
     "post-quantum-in-plain-words": ("#7457e0", _lock),
