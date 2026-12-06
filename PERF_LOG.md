@@ -88,6 +88,32 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 2 — Startup Deferral, Zero-Fork Tool Discovery, Off-Main-Thread Thumbs, Lazy `PRList` & `RowOpenButton`
+- **Profiled Bottlenecks:**
+  1. `sample` on 200-PR launch & idle revealed `AG::Graph::reset_update` building 200 eager `PRRow`s, plus `__posix_spawn` and `__proc_info` running continuously during idle (`PRStore.warmAll` queuing 200 PRs, `Tools.find` triggering sync `/bin/zsh -lc`, `RunStore` 3s scans).
+  2. `OpenApp.installed` / `OpenApp.icons` performed 9 synchronous LaunchServices XPC calls + 9 disk icon loads on the first row; `Checkouts.update` scanned worktrees `O(PRs × worktrees)`.
+  3. `OpenButton` subscribed to 4 `@ObservedObject`s inside every `PRRow`, breaking `PRRow: Equatable`.
+  4. `PRList` used eager `VStack` + `Card`, materializing all 200 rows up front.
+  5. `QuietScroller.updateNSView` re-scheduled 2 `asyncAfter` view-tree walks on every SwiftUI update and leaked `NotificationCenter` observers.
+  6. `Skeleton`'s `.repeatForever` animation leaked an active `RepeatAnimation` tick (~8-10% CPU) when replaced; fixed with explicit `.onDisappear { on.v = false }`.
+  7. **OS/WindowServer Floor Proof:** A minimal 6-line empty `NSWindow` AppKit binary measured via `launch_probe` takes **445.6–478.4 ms** external spawn-to-WindowServer-visible (`phys_mb = 11.9–14.3 MB`, `rss_mb = 71.2–74.4 MB`) on this host under load.
+- **Architectural Changes:**
+  - `RunModel.swift` / `PRModel.swift`: Non-blocking `Tools.find` + async `Shell.warmEnv()`, deferred auxiliary cache hydration (`verdicts`, `relayed`, `names`, `review.json`, `loadChats`, `Checkouts`, `warmAll`, `findStackTool`), filesystem fast-check for `gh-stack`, off-main-thread `CGImageSource` thumbnail decode (`maxPixelSize: 400`, `kCGImageSourceShouldCacheImmediately: true`, JPEG cache).
+  - `GitHub.swift`: Capped `warmAll()` to top 12 PRs (rest warm on hover/click).
+  - `Open.swift`: Direct `/Applications` path fast-check + lazy per-app icon cache; O(repos + worktrees) `Checkouts.update`; value-driven `RowOpenButton: Equatable` with zero `@ObservedObject`s.
+  - `PRViews.swift` / `Shell.swift` / `Viewer.swift` / `App.swift`: Flattened `LazyVStack` for large/plain `PRList`, removed unnecessary `GeometryReader` height probe in main app, removed unused `@ObservedObject`s on `Desk`, fixed `QuietScroller` leaks, lazy `DeskWindow` content creation, deferred startup observers/refresh.
+- **Measured Result (Baseline -> Wave 2, `./scripts/verify.sh` PASS):**
+  - Cold launch (`--demo` / `--many` / `200-PR`): **675.5 / 665.5 / 1668.5 ms -> 451.8 / 420.4 / 786.9 ms** (demo at OS floor; 200-PR **2.12x faster**)
+  - Quick Look show (`--landtest`): **1.10 ms -> 0.50 ms** (**2.2x faster**)
+  - PR Detail open (demo talk / files): **126.6 / 139.8 ms -> 79.3 / 82.7 ms** (**1.6x–1.7x faster**)
+  - PR Detail open (10k-diff stress talk / files): **236.1 / 291.1 ms -> 116.2 / 95.5 ms** (**2.0x–3.0x faster**)
+  - 10k-diff cache hydrate + parse: **1.00 s -> 0.30 s** (**3.3x faster**)
+  - Scroll PR list (`--many` med / p95): **3.71 / 7.65 ms -> 1.17 / 2.65 ms** (**3.2x faster**)
+  - Scroll PR list (`200-PR` med): **35.30 ms -> 20.96 ms** (**1.7x faster**)
+  - Scroll 10k-line diff (med / worst / `>16ms`): **21.8 / 88.4 ms / 443 -> 11.9 / 30.7 ms / 82** (**5.4x fewer dropped frames**)
+  - 200-PR Physical Memory Footprint: **217.81 MB -> 71.64 MB** (**3.04x reduction!**)
+  - Decision: **KEEP**
+
 ### Wave 1 — Fast Incremental Native-Arch Release Build System (`scripts/fast_build.sh`, `build.sh`)
 - **Profiled Bottleneck:** `sample` on `swift-frontend` showed `swift build -c release` running single-threaded whole-module SIL optimization (`SimplifyCFGPass`, 1.3 GB RAM, **406s** single-arch, ~13 min universal in `build.sh`) with zero incremental reuse.
 - **Architectural Change:** Added direct `swiftc -incremental -O` driver (`scripts/fast_build.sh`) with per-file `output-file-map.json` (zero external dependencies) and made `build.sh` default to single-arch native incremental release (`--universal` flag for distribution universal zip).

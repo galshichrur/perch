@@ -240,10 +240,10 @@ private struct ListTitle<Tools: View>: View {
 }
 
 struct Desk: View {
-  @ObservedObject var runs: RunStore
+  let runs: RunStore
   let prs: PRStore
   @ObservedObject var nav: Nav
-  @ObservedObject var crews: Crews
+  let crews: Crews
 
   /// What is open over the list, if anything. It takes the list's place at once.
   private var page: String? {
@@ -272,19 +272,7 @@ struct Desk: View {
       Group {
         switch nav.side {
         case .agents:
-          HStack(spacing: 0) {
-            VStack(spacing: 0) {
-              ListTitle(title: "Agents") { EmptyView() }
-              AgentsPage(store: prs, crews: crews, pages: prs.pages, roomy: false)
-            }
-            .frame(width: z(440))
-            Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1)
-            if let a = crews.picked, let c = crews.crew {
-              AgentPane(agent: a, crew: c, store: prs, pages: prs.pages, text: crews.texts[a.id]).id(a.id)
-            } else {
-              Text("Pick an agent").font(.system(size: Zoom.s * 13)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-          }
+          DeskAgents(prs: prs, crews: crews)
         case .finish:
           column { ListTitle(title: "Finish line") { if Repos.many { RepoMenu(store: prs, nav: nav) } }; FinishLine(store: prs, nav: nav) }
         default:
@@ -320,5 +308,27 @@ struct Desk: View {
       PRFooter(store: prs, quiet: true)
     }
     .background(deskColor)
+  }
+}
+
+/// Isolated Agents split view so `Crews` updates only re-render when the Agents tab is actually displayed.
+private struct DeskAgents: View {
+  let prs: PRStore
+  @ObservedObject var crews: Crews
+
+  var body: some View {
+    HStack(spacing: 0) {
+      VStack(spacing: 0) {
+        ListTitle(title: "Agents") { EmptyView() }
+        AgentsPage(store: prs, crews: crews, pages: prs.pages, roomy: false)
+      }
+      .frame(width: z(440))
+      Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1)
+      if let a = crews.picked, let c = crews.crew {
+        AgentPane(agent: a, crew: c, store: prs, pages: prs.pages, text: crews.texts[a.id]).id(a.id)
+      } else {
+        Text("Pick an agent").font(.system(size: Zoom.s * 13)).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    }
   }
 }

@@ -22,11 +22,13 @@ struct PRRow: View, Equatable {
   var roomy = false  // the app's list: a mark, the title and a time, with air around them
   var waiting = 0    // your comments on it that wait for the review to be sent
   let minute: Int  // changes once a minute, so "5m ago" stays true
+  var openTarget: OpenTarget = OpenTarget()
+  var openApp: OpenApp? = nil
   let store: PRStore
 
   static func == (a: PRRow, b: PRRow) -> Bool {
     a.pr == b.pr && a.first == b.first && a.last == b.last && a.thumb === b.thumb && a.merging == b.merging && a.merged == b.merged
-      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute
+      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute && a.openTarget == b.openTarget && a.openApp == b.openApp
   }
   @StateObject private var hoverBox = Box(false)
   private var hover: Bool { hoverBox.v }
@@ -118,7 +120,7 @@ struct PRRow: View, Equatable {
         if let img = thumb { PRThumb(pr: pr, image: img, width: 68, height: 42) }
       }
       // Where the work lives, one press away: always shown, never only under the pointer.
-      if !merged { OpenButton(store: store, id: pr.id, chats: chats, size: roomy ? 26 : 22) }
+      if !merged, let openApp, !openTarget.isEmpty { RowOpenButton(target: openTarget, app: openApp, size: roomy ? 26 : 22).equatable() }
     }
   }
 
@@ -255,7 +257,7 @@ struct PRRow: View, Equatable {
       }
       Spacer(minLength: z(6))
 
-      OpenButton(store: store, id: pr.id, chats: chats)
+      if let openApp, !openTarget.isEmpty { RowOpenButton(target: openTarget, app: openApp).equatable() }
       if pr.ask != nil, !narrow {
         Text("+\(pr.plus) −\(pr.minus)").font(.system(size: Zoom.s * 10.5, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary).fixedSize()
           .help("Lines added and removed")
@@ -436,8 +438,9 @@ struct Skeleton: View {
       }
     }
     .opacity(on.v ? 0.55 : 1)
-    .animation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true), value: on.v)
+    .animation(on.v ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : .default, value: on.v)
     .onAppear { on.v = true }
+    .onDisappear { on.v = false }
   }
   private func bar(_ w: CGFloat, _ h: CGFloat) -> some View {
     RoundedRectangle(cornerRadius: z(h / 2)).fill(Color.primary.opacity(0.1)).frame(width: z(w), height: z(h))
@@ -478,6 +481,9 @@ struct PRList: View {
   var mini = false    // under the menu bar: one dot a row, the last one
   var measured: ((CGFloat) -> Void)? = nil  // the sheet under the menu bar takes the height itself
   @ObservedObject private var rv = Reviewing.shared
+  @ObservedObject private var openPrefs = OpenPrefs.shared
+  @ObservedObject private var writers = Writers.shared
+  @ObservedObject private var checkouts = Checkouts.shared
   private var shown: [PR] {
     var all = team ? store.team : review ? store.asks : store.prs
     if Repos.many, let f = nav.focus { all = all.filter { $0.repo == f } }
@@ -522,111 +528,190 @@ struct PRList: View {
     let open: Bool = nav.opened?.id == p.id
     // Your own pull requests carry the proof's warning. On the review side the review itself is the look.
     let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
+    let target = store.target(p.id, chats: chats)
+    let app = target.isEmpty ? nil : target.best(openPrefs)
     return PRRow(pr: p, first: first, last: last, thumb: store.thumbs[p.id], merging: store.merging[p.id], merged: store.merged.contains(p.id),
                  sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
-                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
+                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0,
+                 minute: Int(Date().timeIntervalSince1970 / 60), openTarget: target, openApp: app, store: store).equatable()
+  }
+
+  /// Flattened item for `LazyVStack` in plain (flat-card) mode so 200+ PR lists virtualize every row cleanly.
+  private enum FlatItem: Identifiable {
+    case repoHead(RepoSection, Bool)
+    case groupHead([PR], Bool)
+    case prRow(PR, Bool, Bool)
+    var id: String {
+      switch self {
+      case .repoHead(let s, _): return "rh:\(s.id)"
+      case .groupHead(let g, _): return "gh:\(g[0].cardID)"
+      case .prRow(let p, _, _): return "pr:\(p.id)"
+      }
+    }
+  }
+
+  private func flatItems(from secs: [RepoSection]) -> [FlatItem] {
+    var items: [FlatItem] = []
+    items.reserveCapacity(shown.count + secs.count * 3)
+    var firstGroup = true
+    for s in secs {
+      if Repos.many { items.append(.repoHead(s, isOpen(s))) }
+      guard isOpen(s) else { continue }
+      for g in s.groups {
+        items.append(.groupHead(g, !firstGroup))
+        firstGroup = false
+        let lastIdx = g.count - 1
+        for (i, p) in g.enumerated() {
+          items.append(.prRow(p, i == 0, i == lastIdx))
+        }
+      }
+    }
+    return items
+  }
+
+  private func groupHeader(_ g: [PR], plain: Bool, narrow: Bool) -> some View {
+    let shared = store.sharedChats(g)
+    return HStack(spacing: z(8)) {
+      if !plain { ColorTile(pr: g[0], store: store) }
+      Text(g[0].groupName).font(.system(size: Zoom.s * (calm ? 12.5 : plain ? 12 : 16), weight: plain ? .semibold : .bold, design: plain ? .default : .rounded)).foregroundStyle(plain ? Color.secondary : Color.primary).lineLimit(1)
+      if plain { KindChip(group: g) }
+      Spacer()
+      // The chat that made the whole stack or group. It shows here once, not again on every row.
+      if !shared.isEmpty { OpenButton(store: store, id: g[0].id, chats: shared) }
+      // A stack goes in as one, when all of it is approved: all or none, in one click.
+      let part = store.readyPart(of: g)
+      let step = part.first.flatMap { store.merging[$0.id] }
+      let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
+      let undo = step?.hasPrefix("Undo") == true
+      if (store.wholeStackReady(g) || busy || undo), !part.contains(where: { store.merged.contains($0.id) }) {
+        Button { store.mergeStack(g) } label: {
+          HStack(spacing: z(5)) {
+            if busy { ProgressView().controlSize(.mini) } else { Image(systemName: undo ? "arrow.uturn.backward" : "arrow.triangle.merge").font(.system(size: Zoom.s * 10, weight: .bold)) }
+            Text(step ?? (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
+          }
+          // The small views keep it quiet: green text on a faint plate, not a filled pill.
+          .padding(.horizontal, z(plain ? 10 : 12)).frame(height: z(plain ? 24 : 26)).foregroundStyle(plain ? Status.approved.color : .white)
+          .background { if plain { Capsule().fill(Color.primary.opacity(0.09)) } }
+          .glass(Capsule(), tint: plain ? nil : Status.approved.color, plain: plain ? .clear : Status.approved.color.opacity(0.3))
+          .contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(busy)
+        .help(undo ? "Keep the stack open" : "Squash and merge the whole stack, all of it or none of it")
+      } else if !part.isEmpty, g[0].inStack {
+        // Part of the stack is approved. Merging only that part makes GitHub push the rest again, which can
+        // cost the rest their approvals, so it is not one click: it waits in a menu, with the warning.
+        Menu {
+          Button("Merge only the first \(part.count). The rest are pushed again and may need a new review") { store.mergeStack(g) }
+        } label: {
+          Text("\(part.count) of \(g.count) approved").font(.system(size: Zoom.s * 11, weight: .medium))
+        }
+        .menuStyle(.borderlessButton).fixedSize()
+        .help("The stack merges in one click when all \(g.count) are approved")
+      }
+      if !plain { HStack(spacing: z(4)) {
+        Image(systemName: g[0].kind == .stack ? "arrow.down" : (g[0].kind == .group ? "circle.grid.2x2.fill" : "circle.dotted"))
+          .font(.system(size: Zoom.s * 9, weight: .bold))
+        Text(g[0].kind == .stack ? (narrow ? "Stack of \(g.count)" : "Stack of \(g.count), in order") : (g[0].kind == .group ? (narrow ? "Group of \(g.count)" : "Group of \(g.count), no order") : "\(g.count) not linked"))
+          .font(.system(size: Zoom.s * 11, weight: .medium))
+      }
+      .foregroundStyle(Color.primary.opacity(0.8))
+      .padding(.horizontal, z(8)).padding(.vertical, z(3))
+      .background(Capsule().fill(g[0].tint.opacity(0.22)))
+      .fixedSize() }
+    }
+    .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
   }
 
   private func list(narrow: Bool, room: CGFloat) -> some View {
     let plain = fits || calm
+    let secs = sections
+    let useLazy = plain && (!fits || shown.count > 25)
+    let needsMeasure = measured != nil || fits
     return ScrollView(showsIndicators: true) {
-      VStack(alignment: .leading, spacing: z(calm ? 18 : 8)) {
-        // Who wrote what waits for you: a chip each, to take one person's pull requests at a time.
-        if review || team, !mini {
-          let pool = team ? store.team : store.asks
-          PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
-        }
-        ForEach(sections) { s in
-          if Repos.many {
-            RepoHead(section: s, open: isOpen(s), review: review, solo: nav.focus == s.id, small: plain) {
-              Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = isOpen(s) }
+      Group {
+        if useLazy {
+          LazyVStack(alignment: .leading, spacing: 0) {
+            if review || team, !mini {
+              let pool = team ? store.team : store.asks
+              PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
+                .padding(.bottom, z(calm ? 18 : 8))
             }
+            ForEach(flatItems(from: secs)) { item in
+              switch item {
+              case .repoHead(let s, let open):
+                RepoHead(section: s, open: open, review: review, solo: nav.focus == s.id, small: plain) {
+                  Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = open }
+                }
+                .padding(.bottom, z(calm ? 8 : 4))
+              case .groupHead(let g, let padTop):
+                groupHeader(g, plain: true, narrow: narrow)
+                  .padding(.top, padTop ? z(calm ? 18 : 8) : 0)
+              case .prRow(let p, let first, let last):
+                row(p, first: first, last: last, narrow: narrow)
+              }
+            }
+            emptyOrClosed
+              .padding(.top, z(calm ? 18 : 8))
           }
-          if isOpen(s) {
-        ForEach(s.groups, id: \.[0].cardID) { g in
-          let shared = store.sharedChats(g)
-          Card(tint: g[0].tint, flat: plain) {
-            HStack(spacing: z(8)) {
-              if !plain { ColorTile(pr: g[0], store: store) }
-              Text(g[0].groupName).font(.system(size: Zoom.s * (calm ? 12.5 : plain ? 12 : 16), weight: plain ? .semibold : .bold, design: plain ? .default : .rounded)).foregroundStyle(plain ? Color.secondary : Color.primary).lineLimit(1)
-              if plain { KindChip(group: g) }
-              Spacer()
-              // The chat that made the whole stack or group. It shows here once, not again on every row.
-              if !shared.isEmpty { OpenButton(store: store, id: g[0].id, chats: shared) }
-              // A stack goes in as one, when all of it is approved: all or none, in one click.
-              let part = store.readyPart(of: g)
-              let step = part.first.flatMap { store.merging[$0.id] }
-              let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
-              let undo = step?.hasPrefix("Undo") == true
-              if (store.wholeStackReady(g) || busy || undo), !part.contains(where: { store.merged.contains($0.id) }) {
-                Button { store.mergeStack(g) } label: {
-                  HStack(spacing: z(5)) {
-                    if busy { ProgressView().controlSize(.mini) } else { Image(systemName: undo ? "arrow.uturn.backward" : "arrow.triangle.merge").font(.system(size: Zoom.s * 10, weight: .bold)) }
-                    Text(step ?? (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
+        } else {
+          VStack(alignment: .leading, spacing: z(calm ? 18 : 8)) {
+            // Who wrote what waits for you: a chip each, to take one person's pull requests at a time.
+            if review || team, !mini {
+              let pool = team ? store.team : store.asks
+              PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
+            }
+            ForEach(secs) { s in
+              if Repos.many {
+                RepoHead(section: s, open: isOpen(s), review: review, solo: nav.focus == s.id, small: plain) {
+                  Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = isOpen(s) }
+                }
+              }
+              if isOpen(s) {
+                ForEach(s.groups, id: \.[0].cardID) { g in
+                  Card(tint: g[0].tint, flat: plain) {
+                    groupHeader(g, plain: plain, narrow: narrow)
+                    ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
+                      row(p, first: i == 0, last: i == g.count - 1, narrow: narrow)
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
+                    }
                   }
-                  // The small views keep it quiet: green text on a faint plate, not a filled pill.
-                  .padding(.horizontal, z(plain ? 10 : 12)).frame(height: z(plain ? 24 : 26)).foregroundStyle(plain ? Status.approved.color : .white)
-                  .background { if plain { Capsule().fill(Color.primary.opacity(0.09)) } }
-                  .glass(Capsule(), tint: plain ? nil : Status.approved.color, plain: plain ? .clear : Status.approved.color.opacity(0.3))
-                  .contentShape(Capsule())
                 }
-                .buttonStyle(.plain).disabled(busy)
-                .help(undo ? "Keep the stack open" : "Squash and merge the whole stack, all of it or none of it")
-              } else if !part.isEmpty, g[0].inStack {
-                // Part of the stack is approved. Merging only that part makes GitHub push the rest again, which can
-                // cost the rest their approvals, so it is not one click: it waits in a menu, with the warning.
-                Menu {
-                  Button("Merge only the first \(part.count). The rest are pushed again and may need a new review") { store.mergeStack(g) }
-                } label: {
-                  Text("\(part.count) of \(g.count) approved").font(.system(size: Zoom.s * 11, weight: .medium))
-                }
-                .menuStyle(.borderlessButton).fixedSize()
-                .help("The stack merges in one click when all \(g.count) are approved")
               }
-              if !plain { HStack(spacing: z(4)) {
-                Image(systemName: g[0].kind == .stack ? "arrow.down" : (g[0].kind == .group ? "circle.grid.2x2.fill" : "circle.dotted"))
-                  .font(.system(size: Zoom.s * 9, weight: .bold))
-                Text(g[0].kind == .stack ? (narrow ? "Stack of \(g.count)" : "Stack of \(g.count), in order") : (g[0].kind == .group ? (narrow ? "Group of \(g.count)" : "Group of \(g.count), no order") : "\(g.count) not linked"))
-                  .font(.system(size: Zoom.s * 11, weight: .medium))
-              }
-              .foregroundStyle(Color.primary.opacity(0.8))
-              .padding(.horizontal, z(8)).padding(.vertical, z(3))
-              .background(Capsule().fill(g[0].tint.opacity(0.22)))
-              .fixedSize() }
             }
-            .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
-            ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
-              row(p, first: i == 0, last: i == g.count - 1, narrow: narrow)
-                .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
-            }
+            emptyOrClosed
           }
         }
-          }
-        }
-        if shown.isEmpty {
-          let failed = store.error ?? (team ? store.teamError : nil)
-          if failed == nil, (team ? store.teamUpdated : review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if failed == nil, let b = store.blocked {
-            VStack(spacing: z(10)) {
-              Text(b.text).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
-              Button("Fix on GitHub") { if let u = URL(string: b.link) { NSWorkspace.shared.open(u) } }.controlSize(.small)
-            }.frame(maxWidth: .infinity).padding(.vertical, z(40))
-          } else {
-            Text(failed ?? (team ? "No other open PRs in these repositories" : review ? "Nothing waits for your review" : "No open PRs"))
-              .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(40))
-          }
-        }
-        // Not before the list was read once: a lone "Closed" card on an empty window says nothing.
-        if !review, !team, !fits, store.updated != nil || !store.prs.isEmpty { ClosedCard(store: store) }
       }
       .padding(.horizontal, z(10)).padding(.bottom, z(4))
       .background(QuietScroller())
-      // How tall the list is, against the room it has: at start the window takes the list's height.
-      .background(GeometryReader { c in
-        Color.clear.onAppear { measured?(c.size.height); Fit.seen(room: room, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
-          .onChange(of: c.size.height) { h in measured?(h); Fit.seen(room: room, list: h, real: fits && measured == nil && !shown.isEmpty) }
-          .onChange(of: room) { r in Fit.seen(room: r, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
-      })
+      // How tall the list is, against the room it has: only measured for panels/drop sheets that size to content.
+      .background {
+        if needsMeasure {
+          GeometryReader { c in
+            Color.clear.onAppear { measured?(c.size.height); Fit.seen(room: room, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
+              .onChange(of: c.size.height) { _, h in measured?(h); Fit.seen(room: room, list: h, real: fits && measured == nil && !shown.isEmpty) }
+              .onChange(of: room) { _, r in Fit.seen(room: r, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
+          }
+        }
+      }
     }
+  }
+
+  @ViewBuilder private var emptyOrClosed: some View {
+    if shown.isEmpty {
+      let failed = store.error ?? (team ? store.teamError : nil)
+      if failed == nil, (team ? store.teamUpdated : review ? store.askUpdated : store.updated) == nil, Settings.isSetUp { Skeleton() } else if failed == nil, let b = store.blocked {
+        VStack(spacing: z(10)) {
+          Text(b.text).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
+          Button("Fix on GitHub") { if let u = URL(string: b.link) { NSWorkspace.shared.open(u) } }.controlSize(.small)
+        }.frame(maxWidth: .infinity).padding(.vertical, z(40))
+      } else {
+        Text(failed ?? (team ? "No other open PRs in these repositories" : review ? "Nothing waits for your review" : "No open PRs"))
+          .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(40))
+      }
+    }
+    // Not before the list was read once: a lone "Closed" card on an empty window says nothing.
+    if !review, !team, !fits, store.updated != nil || !store.prs.isEmpty { ClosedCard(store: store) }
   }
 }
 

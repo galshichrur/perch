@@ -508,19 +508,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     app.tabbingMode = .disallowed
     app.delegate = self
     if !testing {
-      app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
-      app.setFrameAutosaveName("App")
-      // Setting the content clears the smallest size, so it is set again here, and a frame saved smaller grows.
-      let m = deskFloor(on: app.screen)
-      app.minSize = m
-      if app.frame.width < m.width || app.frame.height < m.height {
-        var f = app.frame
-        f.size = NSSize(width: max(f.width, m.width), height: max(f.height, m.height))
-        app.setFrame(app.constrainFrameRect(f, to: app.screen), display: false)
+      // Only build the window that is actually shown first; the other fills lazily on first open.
+      let startHidden = ProcessInfo.processInfo.environment["PERCH_START"] == "hidden"
+      if !startHidden, Settings.isSetUp {
+        ensureAppContent()
       }
-      // A pull request picked anywhere, in the panel, on a news pill or from a link, is read in the app.
-      // A pull request picked in the quick look is read there. Picked anywhere else, on a news pill or from a
-      // link, it is read in the app.
       watching = [prs.nav.$opened.sink { [weak self] o in DispatchQueue.main.async { self?.picked(o != nil) } },
                   prs.nav.$clash.sink { [weak self] c in DispatchQueue.main.async { self?.picked(c != nil) } }]
       NotificationCenter.default.addObserver(forName: .openApp, object: nil, queue: .main) { [weak self] _ in
@@ -1102,21 +1094,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       return
     }
 
-    // The picture viewer is built a moment after start, so the first click on a picture finds it made.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { PhotoViewer.warm() }
-    Herald.onOpen = { [weak self] id in self?.prs.open(id); self?.showWindow() }
-    Task { await BuildWay.shared.refresh(force: true) }
-    // An agent Perch drives that asks for permission, or finishes, says so on the screen.
-    AgentRuns.shared.onNeedsYou = { [weak self] r in
-      guard let id = r.prID else { return }
-      Herald.post(.init(id: id, status: .waiting, image: self?.prs.thumbs[id], icon: "hand.raised.fill", words: "\(r.kind.title) asks you"))
+    // Show the window IMMEDIATELY before wiring non-critical background services and observers.
+    if ProcessInfo.processInfo.environment["PERCH_START"] != "hidden", Settings.isSetUp {
+      if testing { window.makeKeyAndOrderFront(nil) } else { showApp() }
     }
-    AgentRuns.shared.onFinished = { [weak self] r in
-      guard let id = r.prID, r.state == .done else { return }
-      Herald.post(.init(id: id, status: .approved, image: self?.prs.thumbs[id], icon: "checkmark", words: "\(r.kind.title) is done"))
+    // First start: ask the few things the app cannot guess.
+    if !Settings.isSetUp { openWelcome() }
+
+    // Defer non-critical startup work until after the first painted frame.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.updateVisibility()
+      KeyHints.shared.start()
+      Herald.onOpen = { [weak self] id in self?.prs.open(id); self?.showWindow() }
+      AgentRuns.shared.onNeedsYou = { [weak self] r in
+        guard let id = r.prID else { return }
+        Herald.post(.init(id: id, status: .waiting, image: self?.prs.thumbs[id], icon: "hand.raised.fill", words: "\(r.kind.title) asks you"))
+      }
+      AgentRuns.shared.onFinished = { [weak self] r in
+        guard let id = r.prID, r.state == .done else { return }
+        Herald.post(.init(id: id, status: .approved, image: self?.prs.thumbs[id], icon: "checkmark", words: "\(r.kind.title) is done"))
+      }
+      if !testing {
+        LoginItem.refresh()
+        if !demo {
+          self.giveLinksBack()
+          self.prs.startPulse()
+          Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true }
+        }
+      }
+    }
+    if !testing {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { PhotoViewer.warm() }
+      DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.warmDrop() }
+      if !demo {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { Task { await BuildWay.shared.refresh(force: true) } }
+      }
     }
     // Esc goes back from an open pull request, unless a text box has the keys.
-    KeyHints.shared.start()
     NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self, e.window === self.window || e.window === self.app || e.window === self.drop else { return e }
       let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
@@ -1210,18 +1225,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if self.visible == true { self.runs.refresh() }
       }
     }
-    // After a quiet update the app comes back the way it was: out of sight.
-    // On the very first start only the welcome shows. The main window comes when the welcome is done.
-    if ProcessInfo.processInfo.environment["PERCH_START"] != "hidden", Settings.isSetUp { if testing { window.makeKeyAndOrderFront(nil) } else { showApp() } }
-    updateVisibility()
-    LoginItem.refresh()
-    if !testing { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.warmDrop() } }
-    if !demo, !testing { giveLinksBack() }
-    if !demo, !testing { prs.startPulse() }
-    // The welcome and Settings count too: an update never restarts Perch in the middle of setup.
-    if !demo { Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true } }
-    // First start: ask the few things the app cannot guess.
-    if !Settings.isSetUp { openWelcome() }
   }
 
   // MARK: Staying open
@@ -1253,10 +1256,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     showApp()
   }
 
+  private var appContentReady = false
+
+  private func ensureAppContent() {
+    guard !appContentReady, app != nil else { return }
+    appContentReady = true
+    app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
+    app.setFrameAutosaveName("App")
+    let m = deskFloor(on: app.screen)
+    app.minSize = m
+    if app.frame.width < m.width || app.frame.height < m.height {
+      var f = app.frame
+      f.size = NSSize(width: max(f.width, m.width), height: max(f.height, m.height))
+      app.setFrame(app.constrainFrameRect(f, to: app.screen), display: false)
+    }
+  }
+
   /// Brings the app's window up, where it was left.
   func showApp() {
     // A test or a picture has one window only.
     guard CommandLine.arguments.count == 1 else { bringBack(); return }
+    ensureAppContent()
     if app.isMiniaturized { app.deminiaturize(nil) }
     app.makeKeyAndOrderFront(nil)
     NSApp.activate(ignoringOtherApps: true)
@@ -1316,7 +1336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     window.contentView = desk ? host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
       : CommandLine.arguments.contains("--drop") ? host(DropRoot(prs: prs, nav: prs.nav)) : host(PeekRoot(prs: prs, nav: prs.nav))
     window.minSize = desk ? minDesk : minWindow
-    if CommandLine.arguments.count == 1, app != nil { app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav)); app.minSize = deskFloor(on: app.screen) }
+    if CommandLine.arguments.count == 1, app != nil, appContentReady { app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav)); app.minSize = deskFloor(on: app.screen) }
   }
 
   // MARK: Zoom

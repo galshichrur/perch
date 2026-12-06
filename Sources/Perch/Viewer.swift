@@ -425,30 +425,39 @@ extension EnvironmentValues {
 /// whatever the Mac's own setting says.
 struct QuietScroller: NSViewRepresentable {
   final class Probe: NSView {
+    private var observer: NSObjectProtocol?
+    private var applied = false
     static func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrolls) }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); apply() }
-    func apply() {
-      for delay in [0.0, 0.2] {
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-          guard let self else { return }
-          // Inside a scroll view, that one. Behind one (a Form), the scroll views next to it.
-          let found = self.enclosingScrollView.map { [$0] } ?? self.superview?.superview.map(Self.scrolls) ?? []
-          for s in found {
-            s.scrollerStyle = .overlay
-            s.autohidesScrollers = true
-            s.verticalScroller?.controlSize = .mini
-            WheelGlide.add(s)
-          }
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      guard window != nil else { return }
+      if observer == nil {
+        observer = NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+          MainActor.assumeIsolated { self?.apply(force: true) }
+        }
+      }
+      apply(force: false)
+    }
+    deinit {
+      if let o = observer { NotificationCenter.default.removeObserver(o) }
+    }
+    func apply(force: Bool = false) {
+      guard force || !applied else { return }
+      applied = true
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        let found = self.enclosingScrollView.map { [$0] } ?? self.superview?.superview.map(Self.scrolls) ?? []
+        for s in found {
+          s.scrollerStyle = .overlay
+          s.autohidesScrollers = true
+          s.verticalScroller?.controlSize = .mini
+          WheelGlide.add(s)
         }
       }
     }
   }
-  func makeNSView(context: Context) -> Probe {
-    let v = Probe()
-    NotificationCenter.default.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak v] _ in v?.apply() }
-    return v
-  }
-  func updateNSView(_ v: Probe, context: Context) { v.apply() }
+  func makeNSView(context: Context) -> Probe { Probe() }
+  func updateNSView(_ v: Probe, context: Context) {}
 }
 
 /// A mouse wheel moves in notches, and a scroll view jumps a block of lines at each one. In the scroll views

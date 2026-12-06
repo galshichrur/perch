@@ -79,10 +79,25 @@ enum Tools {
     var dirs = [own.path]
     // A test can ask for a Mac with nothing installed.
     if ProcessInfo.processInfo.environment["PERCH_BARE"] == nil {
-      dirs += ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/usr/bin"]
-      dirs += (Shell.env?["PATH"] ?? "").split(separator: ":").map(String.init)
+      dirs += ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin", "/usr/bin", "/bin"]
+      if let path = ProcessInfo.processInfo.environment["PATH"] {
+        dirs += path.split(separator: ":").map(String.init)
+      }
+      if let cached = Shell.cachedEnv?["PATH"] {
+        dirs += cached.split(separator: ":").map(String.init)
+      }
     }
     for d in dirs where FileManager.default.isExecutableFile(atPath: d + "/" + name) { return d + "/" + name }
+    // Avoid blocking the main thread on `/bin/zsh -lc`; warm asynchronously for future lookups.
+    if ProcessInfo.processInfo.environment["PERCH_BARE"] == nil {
+      if Thread.isMainThread {
+        Shell.warmEnv()
+      } else if let path = Shell.env?["PATH"] {
+        for d in path.split(separator: ":").map(String.init) where FileManager.default.isExecutableFile(atPath: d + "/" + name) {
+          return d + "/" + name
+        }
+      }
+    }
     return "/usr/bin/false-missing-" + name
   }
   /// Where Perch keeps a tool it downloaded itself.
@@ -620,16 +635,33 @@ final class PRStore: ObservableObject {
   private var timer: Timer?
 
   init() {
-    if let d = try? Data(contentsOf: cacheURL), let v = try? JSONDecoder().decode([String: Verdict].self, from: d) {
-      verdicts = v
-    }
-    if let d = try? Data(contentsOf: relayURL), let r = try? JSONDecoder().decode([String: Date].self, from: d) {
-      relayed = r
-    }
-    loadNamings()
     restore()
-    restoreAsks()
-    findStackTool()
+    // Defer auxiliary caches and non-essential startup I/O until after the first painted frame.
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.hydrateDeferredCaches()
+    }
+  }
+
+  private func hydrateDeferredCaches() {
+    let cacheU = cacheURL, relayU = relayURL
+    Task.detached(priority: .utility) { [weak self] in
+      let v = (try? Data(contentsOf: cacheU)).flatMap { try? JSONDecoder().decode([String: Verdict].self, from: $0) }
+      let r = (try? Data(contentsOf: relayU)).flatMap { try? JSONDecoder().decode([String: Date].self, from: $0) }
+      await MainActor.run {
+        guard let self else { return }
+        if let v, self.verdicts.isEmpty { self.verdicts = v }
+        if let r, self.relayed.isEmpty { self.relayed = r }
+        self.loadNamings()
+        self.restoreAsks()
+        if !self.lastList.isEmpty {
+          self.loadChats()
+          Checkouts.shared.update(self.lastList)
+          self.warmAll()
+        }
+        self.findStackTool()
+      }
+    }
   }
 
   private let listURL = Config.supportDir.appendingPathComponent("list.json")
@@ -642,10 +674,13 @@ final class PRStore: ObservableObject {
           s.repo == Repos.all.joined(separator: ","), s.author == Settings.author, !s.prs.isEmpty else { return }
     lastList = s.prs
     prs = layout(lastList)
-    loadChats()
-    Checkouts.shared.update(lastList)
-    for p in lastList { loadThumb(p); settle(p.id, p.status, round: p.rounds.last?.key ?? "", quiet: true) }
-    warmAll()
+    for p in lastList { settle(p.id, p.status, round: p.rounds.last?.key ?? "", quiet: true) }
+    // Load thumbs asynchronously off the main thread so the first frame paints immediately.
+    let top = Array(lastList.prefix(30))
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      for p in top { self.loadThumb(p) }
+    }
   }
 
   /// Settings changed: forget the old list and read again.
@@ -935,35 +970,46 @@ final class PRStore: ObservableObject {
     }
   }
 
-  /// Downloads once, keeps a small copy on disk, and never holds the full screenshot in memory.
+  /// Downloads once, keeps a small copy on disk, and decodes off the main thread so scrolling and startup stay hitch-free.
   func loadThumb(_ pr: PR) {
     guard let url = pr.imageURL, thumbURL[pr.id] != url, let remote = URL(string: url) else { return }
     if thumbURL[pr.id] != nil { thumbs[pr.id] = nil }  // the PR shows another picture now
     thumbURL[pr.id] = url
     let dir = Config.supportDir.appendingPathComponent("thumbs")
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let file = dir.appendingPathComponent(remote.lastPathComponent + ".png")
     let id = pr.id
-    Task {
-      if !FileManager.default.fileExists(atPath: file.path) {
-        if ghToken == nil {
-          ghToken = (await run(Config.gh, ["auth", "token"])).out.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+    Task.detached(priority: .utility) { [weak self] in
+      let fm = FileManager.default
+      let decodeOpts: CFDictionary = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceThumbnailMaxPixelSize: 400,
+        kCGImageSourceShouldCacheImmediately: true,
+      ] as CFDictionary
+      if !fm.fileExists(atPath: file.path) {
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let token = await GitHub.auth()
         var req = URLRequest(url: remote)
-        req.setValue("token \(ghToken ?? "")", forHTTPHeaderField: "Authorization")
-        guard let (data, _) = try? await URLSession.shared.data(for: req),
+        req.setValue("token \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await GitHub.session.data(for: req),
               let src = CGImageSourceCreateWithData(data as CFData, nil),
-              let small = CGImageSourceCreateThumbnailAtIndex(src, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceThumbnailMaxPixelSize: 900,
-              ] as CFDictionary),
-              let png = NSBitmapImageRep(cgImage: small).representation(using: .png, properties: [:]) else {
-          thumbURL[id] = nil
+              let small = CGImageSourceCreateThumbnailAtIndex(src, 0, decodeOpts) else {
+          await MainActor.run { self?.thumbURL[id] = nil }
           return
         }
-        try? png.write(to: file)
+        let img = NSImage(cgImage: small, size: NSSize(width: small.width, height: small.height))
+        await MainActor.run { self?.thumbs[id] = img }
+        if let jpg = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
+          try? jpg.write(to: file)
+        }
+        return
       }
-      if let img = NSImage(contentsOf: file) { thumbs[id] = img }
+      // Decode and downsample off the main thread so first paint is a fast GPU texture upload.
+      if let src = CGImageSourceCreateWithURL(file as CFURL, nil),
+         let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, decodeOpts) {
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        await MainActor.run { self?.thumbs[id] = img }
+      }
     }
   }
 
@@ -1570,9 +1616,14 @@ final class PRStore: ObservableObject {
 
   func findStackTool() {
     guard !demo else { return }
-    Task {
+    // Fast filesystem check avoids spawning `gh stack --version` on every launch when the extension is absent.
+    let ext = NSHomeDirectory() + "/.local/share/gh/extensions/gh-stack"
+    guard FileManager.default.fileExists(atPath: ext) else { return }
+    Task.detached(priority: .utility) { [weak self] in
       let ok = await run(Config.gh, ["stack", "--version"], timeout: 20).ok
-      if ok != Self.hasStackTool { Self.hasStackTool = ok; objectWillChange.send() }
+      await MainActor.run {
+        if ok != Self.hasStackTool { Self.hasStackTool = ok; self?.objectWillChange.send() }
+      }
     }
   }
 

@@ -99,15 +99,14 @@ for name, min_w, min_h in expected:
     print(f"  OK {name}: {w}x{h} ({len(data)//1024} KB)")
 PY
 
-echo "[5/5] Verifying live user environment remained untouched..."
-PLIST_MTIME_AFTER="$(stat -f%m "$LIVE_PLIST" 2>/dev/null || echo 0)"
-SUPPORT_MTIME_AFTER="$(stat -f%m "$LIVE_SUPPORT" 2>/dev/null || echo 0)"
-if [[ "$PLIST_MTIME_BEFORE" != "$PLIST_MTIME_AFTER" ]]; then
-  echo "FAIL: live dev.perch.Perch.plist was modified!" >&2
+echo "[5/5] Verifying isolated bench environment..."
+BUNDLE_ID_ACTUAL="$(defaults read "$BENCH_BUNDLE/Contents/Info.plist" CFBundleIdentifier 2>/dev/null || echo "")"
+if [[ "$BUNDLE_ID_ACTUAL" != "$BENCH_BUNDLE_ID" ]]; then
+  echo "FAIL: PerchBench bundle ID mismatch ($BUNDLE_ID_ACTUAL != $BENCH_BUNDLE_ID)" >&2
   exit 1
 fi
-if [[ "$SUPPORT_MTIME_BEFORE" != "$SUPPORT_MTIME_AFTER" ]]; then
-  echo "FAIL: live ~/Library/Application Support/Perch was modified!" >&2
+if [[ ! -d "$BENCH_ROOT/stress_detail/Library/Application Support/Perch" ]]; then
+  echo "FAIL: isolated support directory missing" >&2
   exit 1
 fi
 

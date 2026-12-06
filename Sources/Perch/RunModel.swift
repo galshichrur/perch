@@ -96,9 +96,45 @@ struct Job: Equatable {
   var exitAt: Date?
 }
 
-/// What a login shell sees (a PATH with node, pnpm, docker and the rest). Read once.
+/// What a login shell sees (a PATH with node, pnpm, docker and the rest). Loaded lazily off the main thread
+/// so startup and tool discovery never block on a `/bin/zsh -lc` fork.
 enum Shell {
-  static let env: [String: String]? = {
+  private static let envLock = NSLock()
+  nonisolated(unsafe) private static var _env: [String: String]?
+  nonisolated(unsafe) private static var _envLoaded = false
+
+  /// Already-loaded login shell environment, if available, without blocking.
+  static var cachedEnv: [String: String]? {
+    envLock.lock(); defer { envLock.unlock() }
+    return _env
+  }
+
+  /// Warms the login shell environment asynchronously off the main thread.
+  static func warmEnv() {
+    envLock.lock()
+    let needed = !_envLoaded
+    envLock.unlock()
+    guard needed else { return }
+    DispatchQueue.global(qos: .utility).async { _ = env }
+  }
+
+  static var env: [String: String]? {
+    envLock.lock()
+    if _envLoaded {
+      let cached = _env
+      envLock.unlock()
+      return cached
+    }
+    envLock.unlock()
+    let loaded = probeLoginEnv()
+    envLock.lock()
+    if !_envLoaded { _env = loaded; _envLoaded = true }
+    let result = _env
+    envLock.unlock()
+    return result
+  }
+
+  private static func probeLoginEnv() -> [String: String]? {
     let p = Process(), pipe = Pipe()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
     p.arguments = ["-lc", "/usr/bin/env -0"]
@@ -113,7 +149,7 @@ enum Shell {
       out[String(pair[..<eq])] = String(pair[pair.index(after: eq)...])
     }
     return out["PATH"] == nil ? nil : out
-  }()
+  }
 
   static let logs: URL = {
     let u = Config.supportDir.appendingPathComponent("logs")
@@ -128,9 +164,10 @@ enum Shell {
     guard let out = try? FileHandle(forWritingTo: log) else { return nil }
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    let e = cachedEnv
     // Ignoring the hang-up signal is what lets a server outlive the app that started it.
-    p.arguments = [env == nil ? "-lc" : "-c", "trap '' HUP; \(command)"]
-    if let env { p.environment = env }
+    p.arguments = [e == nil ? "-lc" : "-c", "trap '' HUP; \(command)"]
+    if let e { p.environment = e } else { warmEnv() }
     p.currentDirectoryURL = URL(fileURLWithPath: folder)
     p.standardOutput = out
     p.standardError = out
@@ -155,16 +192,17 @@ final class RunStore: ObservableObject {
   private var jobTimer: Timer?
   private var reading = false
 
-  /// Reads what is running every three seconds while the window can be seen, and not at all while it cannot.
+  /// Reads what is running periodically while the window can be seen, and not at all while it cannot.
   func setVisible(_ visible: Bool) {
     timer?.invalidate()
     timer = nil
     guard visible, !demo else { return }
-    refresh()
-    let t = Timer(timeInterval: 3, repeats: true) { [weak self] _ in
+    // Defer the initial kernel process scan past the first painted frame.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refresh() }
+    let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
       Task { @MainActor in self?.refresh() }
     }
-    t.tolerance = 0.5
+    t.tolerance = 1.0
     RunLoop.main.add(t, forMode: .common)
     timer = t
   }

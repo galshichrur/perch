@@ -56,20 +56,54 @@ enum OpenApp: String, CaseIterable, Identifiable {
     }
   }
 
+  private static let urlLock = NSLock()
+  nonisolated(unsafe) private static var urlCache: [OpenApp: URL?] = [:]
+  nonisolated(unsafe) private static var iconCache: [OpenApp: NSImage] = [:]
+
+  /// Fast filesystem path candidates to avoid LaunchServices XPC round-trips on startup.
+  private var knownPaths: [String] {
+    switch self {
+    case .t3: return ["/Applications/T3 Code (Beta).app", "/Applications/T3 Code.app"]
+    case .cmux: return ["/Applications/cmux.app"]
+    case .terminal: return ["/System/Applications/Utilities/Terminal.app"]
+    case .ghostty: return ["/Applications/Ghostty.app"]
+    case .orca: return ["/Applications/Orca.app"]
+    case .cursor: return ["/Applications/Cursor.app"]
+    case .vscode: return ["/Applications/Visual Studio Code.app"]
+    case .zed: return ["/Applications/Zed.app"]
+    case .windsurf: return ["/Applications/Windsurf.app"]
+    }
+  }
+
   var appURL: URL? {
-    self == .t3 ? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "t3code://threads")!) : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+    Self.urlLock.lock()
+    if let hit = Self.urlCache[self] { Self.urlLock.unlock(); return hit }
+    Self.urlLock.unlock()
+    var found: URL?
+    let fm = FileManager.default
+    for p in knownPaths where fm.fileExists(atPath: p) { found = URL(fileURLWithPath: p); break }
+    if found == nil {
+      found = self == .t3
+        ? NSWorkspace.shared.urlForApplication(toOpen: URL(string: "t3code://threads")!)
+        : NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle)
+    }
+    Self.urlLock.lock(); Self.urlCache[self] = found; Self.urlLock.unlock()
+    return found
   }
 
   /// The apps on this Mac, looked up once.
   static let installed: [OpenApp] = allCases.filter { $0.appURL != nil }
 
-  /// The app's own icon, in its own colors.
-  var icon: NSImage? { Self.icons[self] }
-  private static let icons: [OpenApp: NSImage] = {
-    var out: [OpenApp: NSImage] = [:]
-    for a in installed { if let u = a.appURL { out[a] = NSWorkspace.shared.icon(forFile: u.path) } }
-    return out
-  }()
+  /// The app's own icon, loaded lazily per app (not all 9 eagerly on the first row).
+  var icon: NSImage? {
+    Self.urlLock.lock()
+    if let hit = Self.iconCache[self] { Self.urlLock.unlock(); return hit }
+    Self.urlLock.unlock()
+    guard let u = appURL else { return nil }
+    let img = NSWorkspace.shared.icon(forFile: u.path)
+    Self.urlLock.lock(); Self.iconCache[self] = img; Self.urlLock.unlock()
+    return img
+  }
 }
 
 /// Which app the button opens in. A choice of yours wins; with none, the first app on this Mac in the order above.
@@ -102,12 +136,20 @@ final class Checkouts: ObservableObject {
     let items = prs.filter { !$0.head.isEmpty && !$0.repo.isEmpty }.map { ($0.id, $0.repo, $0.head) }
     Task.detached(priority: .utility) {
       var out: [Int: String] = [:]
-      var mains: [String: String] = [:]
+      // Build [branch: folder] ONCE per repository instead of scanning worktrees per PR (O(repos + worktrees) vs O(PRs * worktrees)).
+      var branchMap: [String: [String: String]] = [:]
+      for repo in Set(items.map(\.1)) {
+        let main = Config.localRepo(repo)
+        guard !main.isEmpty else { branchMap[repo] = [:]; continue }
+        var byBranch: [String: String] = [:]
+        for folder in [main] + Scan.worktrees(of: main) {
+          let br = Scan.branch(of: folder)
+          if !br.isEmpty, byBranch[br] == nil { byBranch[br] = folder }
+        }
+        branchMap[repo] = byBranch
+      }
       for (id, repo, head) in items {
-        let main = mains[repo] ?? Config.localRepo(repo)
-        mains[repo] = main
-        guard !main.isEmpty else { continue }
-        if let f = ([main] + Scan.worktrees(of: main)).first(where: { Scan.branch(of: $0) == head }) { out[id] = f }
+        if let f = branchMap[repo]?[head] { out[id] = f }
       }
       let found = out
       await MainActor.run { if mine == self.generation, self.byPR != found { self.byPR = found } }
@@ -207,6 +249,80 @@ enum Opener {
   private static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }
 
+/// Pure value-driven open button with zero `@ObservedObject` subscriptions, preserving `PRRow: Equatable`.
+struct RowOpenButton: View, Equatable {
+  let target: OpenTarget
+  let app: OpenApp
+  var size: CGFloat = 24
+  var glass = false
+  @StateObject private var picking = Box(false)
+  @StateObject private var h = Box(false)
+
+  static func == (a: RowOpenButton, b: RowOpenButton) -> Bool {
+    a.target == b.target && a.app == b.app && a.size == b.size && a.glass == b.glass
+  }
+
+  var body: some View {
+    Button { if app == .t3 && target.chats.count > 1 { picking.v.toggle() } else { Opener.open(target, in: app) } } label: {
+      Group {
+        if let img = app.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() }
+        else { Image(systemName: "arrow.up.forward.app").resizable().scaledToFit().foregroundStyle(.secondary) }
+      }
+      .frame(width: z(size) * 0.78, height: z(size) * 0.78)
+      .frame(width: z(size), height: z(size))
+      .background(Circle().fill(Color.primary.opacity(glass ? 0 : (h.v ? 0.12 : 0))))
+      .glass(Circle(), plain: Color.primary.opacity(0.08), on: glass)
+      .overlay(alignment: .topTrailing) {
+        if target.working { Circle().fill(Color.accentColor).frame(width: z(7), height: z(7)).overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)) }
+      }
+      .contentShape(Circle())
+    }
+    .buttonStyle(Press())
+    .onHover { Hover.set(h, $0) }
+    .help(openHelp(target, app))
+    .contextMenu { openMenu(target) }
+    .popover(isPresented: $picking.v, arrowEdge: .bottom) { openChatList(target) { picking.v = false } }
+  }
+}
+
+private func openHelp(_ t: OpenTarget, _ app: OpenApp) -> String {
+  var s = "Open in \(app.name)"
+  if app.kind == .chat, t.chats.count == 1 { s += ": " + t.chats[0].title }
+  else if app.kind == .agent, let w = t.session { s += ": resumes \(w.kind.title)" + (w.title.isEmpty ? "" : ", \"\(w.title)\"") }
+  if t.working { s += " (working now)" }
+  return s + ". Right-click for other apps"
+}
+
+@MainActor @ViewBuilder private func openMenu(_ t: OpenTarget) -> some View {
+  ForEach(OpenApp.installed.filter { t.can($0) }) { a in
+    if a == .t3 && t.chats.count > 1 {
+      Menu("Open in T3 Code") { ForEach(t.chats.prefix(8)) { c in Button(c.title) { Opener.open(t, in: .t3, chat: c) } } }
+    } else {
+      Button("Open in \(a.name)") { Opener.open(t, in: a) }
+    }
+  }
+  Divider()
+  Button("Choose the Default App…") { SetupView.open(.connections) }
+}
+
+@MainActor private func openChatList(_ t: OpenTarget, dismiss: @escaping () -> Void) -> some View {
+  VStack(alignment: .leading, spacing: 0) {
+    ForEach(t.chats.prefix(8)) { c in
+      Button { dismiss(); Opener.open(t, in: .t3, chat: c) } label: {
+        HStack(spacing: z(8)) {
+          Circle().fill(c.working ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: z(6), height: z(6))
+          Text(c.title).font(.system(size: Zoom.s * 12.5, weight: .medium)).lineLimit(1)
+          Spacer(minLength: z(8))
+          Text(ago(c.updated)).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, z(10)).frame(height: z(30)).contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+    }
+  }
+  .padding(z(6)).frame(minWidth: z(240), maxWidth: z(360))
+}
+
 /// The one button: the icon of the app it opens in. A press opens the work there; a right-click lists the other
 /// apps that can. It shows only when there is something to open, and a blue dot says an agent is at work in it.
 struct OpenButton: View {
@@ -219,66 +335,12 @@ struct OpenButton: View {
   @ObservedObject private var prefs = OpenPrefs.shared
   @ObservedObject private var writers = Writers.shared
   @ObservedObject private var checkouts = Checkouts.shared
-  @StateObject private var picking = Box(false)
-  @StateObject private var h = Box(false)
 
   var body: some View {
     let t = store.target(id, chats: chats)
     if !t.isEmpty, let app = t.best(prefs) {
-      Button { if app == .t3 && t.chats.count > 1 { picking.v.toggle() } else { Opener.open(t, in: app) } } label: {
-        Group {
-          if let img = app.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() }
-          else { Image(systemName: "arrow.up.forward.app").resizable().scaledToFit().foregroundStyle(.secondary) }
-        }
-        .frame(width: z(size) * 0.78, height: z(size) * 0.78)
-        .frame(width: z(size), height: z(size))
-        .background(Circle().fill(Color.primary.opacity(glass ? 0 : (h.v ? 0.12 : 0))))
-        .glass(Circle(), plain: Color.primary.opacity(0.08), on: glass)
-        .overlay(alignment: .topTrailing) {
-          if t.working { Circle().fill(Color.accentColor).frame(width: z(7), height: z(7)).overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)) }
-        }
-        .contentShape(Circle())
-      }
-      .buttonStyle(Press())
-      .onHover { Hover.set(h, $0) }
-      .help(help(t, app))
-      .contextMenu { menu(t) }
-      .popover(isPresented: $picking.v, arrowEdge: .bottom) { chatList(t) }
+      RowOpenButton(target: t, app: app, size: size, glass: glass).equatable()
     }
-  }
-
-  private func help(_ t: OpenTarget, _ app: OpenApp) -> String {
-    var s = "Open in \(app.name)"
-    if app.kind == .chat, t.chats.count == 1 { s += ": " + t.chats[0].title }
-    else if app.kind == .agent, let w = t.session { s += ": resumes \(w.kind.title)" + (w.title.isEmpty ? "" : ", \"\(w.title)\"") }
-    if t.working { s += " (working now)" }
-    return s + ". Right-click for other apps"
-  }
-
-  @ViewBuilder private func menu(_ t: OpenTarget) -> some View {
-    ForEach(OpenApp.installed.filter { t.can($0) }) { a in
-      if a == .t3 && t.chats.count > 1 {
-        Menu("Open in T3 Code") { ForEach(t.chats.prefix(8)) { c in Button(c.title) { Opener.open(t, in: .t3, chat: c) } } }
-      } else {
-        Button("Open in \(a.name)") { Opener.open(t, in: a) }
-      }
-    }
-    Divider()
-    Button("Choose the Default App…") { SetupView.open(.connections) }
-  }
-
-  private func chatList(_ t: OpenTarget) -> some View {
-    VStack(alignment: .leading, spacing: z(2)) {
-      ForEach(t.chats.prefix(8)) { c in
-        TapRow(action: { picking.v = false; Opener.open(t, in: .t3, chat: c) }) {
-          Circle().fill(c.working ? Color.accentColor : Color.secondary.opacity(0.4)).frame(width: z(7), height: z(7)).frame(width: z(14))
-          Text(c.title).font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1)
-          Spacer(minLength: z(16))
-          Text(c.working ? "Working" : (c.archived ? "Put away" : agoWords(c.updated))).font(.system(size: Zoom.s * 11)).foregroundStyle(.secondary).fixedSize()
-        }
-      }
-    }
-    .padding(z(8)).frame(minWidth: z(320))
   }
 }
 

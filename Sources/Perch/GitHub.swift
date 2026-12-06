@@ -386,11 +386,12 @@ extension PRStore {
     pump()
   }
 
-  /// After the list is read: get every changed pull request ready, and forget the ones that are gone.
+  /// After the list is read: get the top changed pull requests ready, and forget the ones that are gone.
+  /// Any PR further down the list warms immediately on hover or click.
   func warmAll() {
-    for p in prs { warm(p.id, stamp: p.stamp) }
+    for p in prs.prefix(12) { warm(p.id, stamp: p.stamp) }
     // The ones that wait for you first, and not a whole busy repository at once.
-    for p in asks.filter({ $0.ask?.yours == true }).prefix(15) { warm(p.id, stamp: p.stamp) }
+    for p in asks.filter({ $0.ask?.yours == true }).prefix(12) { warm(p.id, stamp: p.stamp) }
     let keep = Set(prs.map(\.id)).union(asks.map(\.id)).union(team.map(\.id)).union(closed.map(\.id)).union(opened.map { [$0.id] } ?? [])
     for id in details.keys where !keep.contains(id) { details[id] = nil; parsed[id] = nil }
   }
