@@ -359,11 +359,11 @@ var titleBarHeight: CGFloat { max(38, z(38)) }
 /// The smallest the window goes. The rows fold what they show to fit, so it can be narrow.
 var minWindow: NSSize { NSSize(width: z(470), height: z(320)) }
 
-/// The smallest the app's window goes: its three columns still read.
-/// The app window's smallest size: grows with the text size, never past the screen it is on.
+/// The app window's smallest size: large, so the sidebar, a list and a pull request always have room. Larger
+/// with a bigger text size, and never past the screen it is on.
 var minDesk: NSSize {
   let room = NSScreen.main?.visibleFrame.size ?? NSSize(width: 10_000, height: 10_000)
-  return NSSize(width: min(z(Zoom.desk.width), room.width), height: min(z(Zoom.desk.height), room.height))
+  return NSSize(width: min(max(z(Zoom.desk.width), 1200), room.width), height: min(max(z(Zoom.desk.height), 740), room.height))
 }
 
 /// The app's window. While it is open Perch is a normal app, in the Dock and in Command-Tab.
@@ -504,6 +504,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     if !testing {
       app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
       app.setFrameAutosaveName("App")
+      // Setting the content clears the smallest size, so it is set again here, and a frame saved smaller grows.
+      app.minSize = minDesk
+      if app.frame.width < minDesk.width || app.frame.height < minDesk.height {
+        var f = app.frame
+        f.size = NSSize(width: max(f.width, minDesk.width), height: max(f.height, minDesk.height))
+        app.setFrame(app.constrainFrameRect(f, to: app.screen), display: false)
+      }
       // A pull request picked anywhere, in the panel, on a news pill or from a link, is read in the app.
       // A pull request picked in the quick look is read there. Picked anywhere else, on a news pill or from a
       // link, it is read in the app.
@@ -1337,6 +1344,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       window.setFrame(f, display: true, animate: true)
     }
     prs.flash("Size \(Zoom.percent)%")
+  }
+
+  /// The app window never goes under its smallest size, whatever else changed the window's own limit.
+  func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+    guard sender === app, !sender.styleMask.contains(.fullScreen) else { return frameSize }
+    let m = minDesk
+    return NSSize(width: max(frameSize.width, m.width), height: max(frameSize.height, m.height))
   }
 
   // MARK: Work only while someone can see it
