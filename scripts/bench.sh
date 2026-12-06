@@ -81,30 +81,31 @@ echo "Commit: $(git rev-parse --short HEAD) ($(git branch --show-current))"
 # ---------------------------------------------------------------------------
 INC_DEBUG_MS="skipped"
 INC_RELEASE_MS="skipped"
+BUILT_BIN=""
 if [[ "$SKIP_BUILD" -eq 0 ]]; then
   echo "[1/9] Measuring build turnaround..."
   # Ensure initial build caches exist before timing incremental
-  swift build >/dev/null 2>&1
-  swift build -c release >/dev/null 2>&1
+  "$ROOT_DIR/scripts/fast_build.sh" --debug >/dev/null 2>&1
+  BUILT_BIN="$("$ROOT_DIR/scripts/fast_build.sh" --release | tail -n 1)"
 
   touch Sources/Perch/Feel.swift
   t0=$(now_ms)
-  swift build >/dev/null 2>&1
+  "$ROOT_DIR/scripts/fast_build.sh" --debug >/dev/null 2>&1
   t1=$(now_ms)
   INC_DEBUG_MS=$((t1 - t0))
 
   touch Sources/Perch/Feel.swift
   t0=$(now_ms)
-  swift build -c release >/dev/null 2>&1
+  BUILT_BIN="$("$ROOT_DIR/scripts/fast_build.sh" --release | tail -n 1)"
   t1=$(now_ms)
   INC_RELEASE_MS=$((t1 - t0))
 else
-  echo "[1/9] Skipping build timing (using existing .build/release/Perch)..."
-  [[ -x "$ROOT_DIR/.build/release/Perch" ]] || swift build -c release >/dev/null 2>&1
+  echo "[1/9] Building/reusing fast incremental release binary..."
+  BUILT_BIN="$("$ROOT_DIR/scripts/fast_build.sh" --release | tail -n 1)"
 fi
 
 ensure_probe
-wrap_bench_app "$ROOT_DIR/.build/release/Perch"
+wrap_bench_app "$BUILT_BIN"
 setup_fixtures
 
 ISO_DEMO="$BENCH_ROOT/demo_home"

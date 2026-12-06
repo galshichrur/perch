@@ -88,3 +88,12 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 1 — Fast Incremental Native-Arch Release Build System (`scripts/fast_build.sh`, `build.sh`)
+- **Profiled Bottleneck:** `sample` on `swift-frontend` showed `swift build -c release` running single-threaded whole-module SIL optimization (`SimplifyCFGPass`, 1.3 GB RAM, **406s** single-arch, ~13 min universal in `build.sh`) with zero incremental reuse.
+- **Architectural Change:** Added direct `swiftc -incremental -O` driver (`scripts/fast_build.sh`) with per-file `output-file-map.json` (zero external dependencies) and made `build.sh` default to single-arch native incremental release (`--universal` flag for distribution universal zip).
+- **Measured Result (verified via `./scripts/verify.sh` PASS):**
+  - Incremental single-arch release build (`touch Feel.swift`): **406,000 ms -> 1,397 ms (290x faster!)**
+  - Clean single-arch release build: **406,000 ms -> 117,940 ms (3.44x faster)**
+  - Decision: **KEEP**
+
+

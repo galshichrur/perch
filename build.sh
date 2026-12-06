@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Builds Perch.app, a compiled Mac app that needs nothing from this folder to run.
 #
-#   ./build.sh            build dist/Perch.app and dist/Perch.zip
-#   ./build.sh install    also put it in ~/Applications and start it
+#   ./build.sh              fast incremental single-arch release build -> dist/Perch.app
+#   ./build.sh --universal  universal (arm64 + x86_64) build + dist/Perch.zip
+#   ./build.sh install      also put it in ~/Applications and start it
 #
 # Needs the Xcode Command Line Tools (xcode-select --install). No Xcode.
 set -euo pipefail
@@ -10,14 +11,23 @@ cd "$(dirname "$0")"
 VERSION="${VERSION:-2.2.3}"
 APP="dist/Perch.app"
 
-# One binary for Apple silicon and Intel. If this Mac cannot build both, build for this Mac only.
-if swift build -c release --arch arm64 --arch x86_64 2>&1 | grep -q "Build complete"; then
-  BIN=".build/out/Products/Release/Perch"
+UNIVERSAL=0
+INSTALL=0
+for arg in "$@"; do
+  case "$arg" in
+    --universal) UNIVERSAL=1 ;;
+    install) INSTALL=1 ;;
+  esac
+done
+
+if [[ "$UNIVERSAL" -eq 1 ]]; then
+  BIN_ARM="$("./scripts/fast_build.sh" --release --arch arm64 | tail -n 1)"
+  BIN_X86="$("./scripts/fast_build.sh" --release --arch x86_64 | tail -n 1)"
+  mkdir -p .build/fast-universal
+  BIN=".build/fast-universal/Perch"
+  lipo -create "$BIN_ARM" "$BIN_X86" -output "$BIN"
 else
-  # A failed build must stop here: an older binary from an earlier build would still be on disk.
-  swift build -c release 2>&1 | tee /tmp/perch-build.log | grep -E "error|Build complete" || true
-  grep -q "Build complete" /tmp/perch-build.log || { echo "Build failed" >&2; exit 1; }
-  BIN="$(swift build -c release --show-bin-path)/Perch"
+  BIN="$("./scripts/fast_build.sh" --release | tail -n 1)"
 fi
 [[ -x "$BIN" ]] || { echo "Build failed" >&2; exit 1; }
 
@@ -61,10 +71,12 @@ if [[ -f signing/config ]]; then
 else
   codesign --force -s - "$APP"
 fi
-ditto -c -k --keepParent "$APP" dist/Perch.zip
+if [[ "$UNIVERSAL" -eq 1 ]]; then
+  ditto -c -k --keepParent "$APP" dist/Perch.zip
+fi
 echo "Built $APP ($(lipo -archs "$APP/Contents/MacOS/Perch"))"
 
-if [[ "${1:-}" == "install" ]]; then
+if [[ "$INSTALL" -eq 1 ]]; then
   LABEL="dev.perch.Perch"
   launchctl bootout "gui/$UID/$LABEL" 2>/dev/null || true
   pkill -x Perch 2>/dev/null || true

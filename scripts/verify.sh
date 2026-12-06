@@ -19,8 +19,8 @@ PLIST_MTIME_BEFORE="$(stat -f%m "$LIVE_PLIST" 2>/dev/null || echo 0)"
 SUPPORT_MTIME_BEFORE="$(stat -f%m "$LIVE_SUPPORT" 2>/dev/null || echo 0)"
 
 echo "[1/5] Building release binary..."
-swift build -c release >/dev/null
-wrap_bench_app "$ROOT_DIR/.build/release/Perch"
+BUILT_BIN="$("$ROOT_DIR/scripts/fast_build.sh" --release | tail -n 1)"
+wrap_bench_app "$BUILT_BIN"
 setup_fixtures
 
 ISO_VERIFY="$BENCH_ROOT/verify_home"
