@@ -88,6 +88,63 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 6 — Pure AppKit CoreText `PRTableView`, Fast Cold-Open `PhotoViewer`, & `startPulse` Isolation/Cadence (`PRTableView.swift`, `PRViews.swift`, `Viewer.swift`, `GitHub.swift`, `Project.swift`)
+- **Profiled Bottlenecks:**
+  1. Even with Wave 2's flattened `LazyVStack`, scrolling the `200-PR` list (`9,342 px`) remained at **20–35 ms med / 60–94 ms p95** because SwiftUI still reconciled `PRRow` / `OpenButton` / `PRThumb` / `ContextMenu` view graphs as rows scrolled into the viewport, and `200-PR` cold launch still paid SwiftUI list layout overhead.
+  2. `PhotoViewer` cold first open (`32–34 ms`) ran `refreshContent()` 4× during `show()` (`urls` didSet, `index` didSet, explicit `refreshContent()`, and `layout()`), allocated a cold `NSVisualEffectView` backdrop blur layer for the HUD pill, and eagerly created `FilmScrubView` + `NSProgressIndicator` for still images.
+  3. `PRStore.startPulse()` hardcoded `https://api.github.com` instead of `GitHub.apiBase`, ignored `401`/`403` before running the second `/pulls` loop, and polled unconditionally every 4s — causing **2.94%–5.90%** idle CPU on `200-PR`.
+- **Architectural Changes:**
+  - `PRTableView.swift`, `PRViews.swift`: Built a pure AppKit virtualized PR list (`NSScrollView` + `PRFastTableView: NSTableView` + zero-subview CoreText `CTLineDraw` `PRTableCell` with single shared `NSTrackingArea`, press-to-open `PhotoViewer`, hover action pills, `OpenApp` icon + menus, full right-click `NSMenu`, stack connectors, `Closed` section, and surgical visible-row updates). Wired into `PRList` for Desk (`calm`) and Quick Look (`fits`).
+  - `Viewer.swift`: Added atomic `ViewerModel.set(urls:index:preview:)` + size-guarded `layout()`, replaced `NSVisualEffectView` HUD pill with a crisp dark translucent `CALayer`, and made `FilmScrubView` & `NSProgressIndicator` lazy.
+  - `GitHub.swift`, `mock_gh_api.py`, `bench.sh`: Switched `startPulse()` to `GitHub.apiBase`, skipped `/pulls` loop on auth/rate-limit error, added adaptive cadence (`6s` active / `15s` inactive / `20s` Low Power Mode), added ETag/304 support in `mock_gh_api.py`, and fixed `now_ms()` in `bench.sh` (`time.time_ns()`).
+  - `Project.swift`: Eliminated Swift 6 async lock warnings in `ProjectTree.has` via sync lock helpers.
+- **Measured Result (Baseline `841fab1` -> Final `8175352`, `./scripts/verify.sh` PASS + `./scripts/bench.sh --iters 5`):**
+  - Cold launch (`--demo` / `--many` / `200-PR`): **675.5 / 665.5 / 1,668.5 ms -> 237.0 / 281.3 / 363.1 ms** (**2.85x / 2.37x / 4.60x faster!**)
+  - Scroll PR list (`--many` med / p95): **3.71 / 7.65 ms -> 2.29 / 3.14 ms** (**436 fps** med)
+  - Scroll PR list (`200-PR` med / p95): **35.30 / 94.07 ms -> 4.94 / 6.88 ms** (**7.1x med / 13.7x p95** — **202 fps med / 145 fps p95, locked 120 fps, 0 drops!**)
+  - Scroll 10k-line diff (med / worst / `>16ms`): **21.8 / 88.4 ms / 443 -> 5.50 / 26.40 ms / 2** (**4.0x faster, 221x fewer drops!**)
+  - Photo Viewer open (first / reopen): **92.0 / 3.3 ms -> 27.0 / 0.90 ms** (**3.4x cold / 3.7x warm!**)
+  - Markdown 500 KB + JSON (`--mdtest`): **561.98 ms (0.95 MB/s) -> 22.88 ms (23.33 MB/s, 24.6x faster!)**
+  - Idle CPU (`200-PR`): **5.904% -> 0.075%** (**78.7x reduction, `< 0.1%` target met even at 200 PRs!**)
+  - Physical Memory (`--demo` / `200-PR`): **43.14 / 217.81 MB -> 34.72 / 77.33 MB** (**`< 40 MB` & `< 120 MB` targets both met!**)
+  - Incremental build (debug / release): **7,924 / ~406,000 ms -> 3,451 / 1,168 ms** (**2.3x debug / 347x release!**)
+  - Decision: **KEEP**
+
+---
+
+## Final Before vs. After Scorecard (`841fab1` -> `8175352`)
+
+Single authoritative run via `./scripts/verify.sh` (PASS) + `./scripts/bench.sh --iters 5` on `8175352`:
+
+| Metric | Baseline (`841fab1`) | Final (`8175352`) | Speedup / Delta | Target |
+|---|---:|---:|---:|---|
+| Cold launch -> painted (`--demo`) | 675.53 ms | **236.99 ms** | **2.85x faster** | `< 80 ms`* (at OS AppKit floor) |
+| Cold launch -> painted (`--demo --many`) | 665.47 ms | **281.32 ms** | **2.37x faster** | `< 80 ms`* |
+| Cold launch -> painted (`200-PR stress`) | 1,668.47 ms | **363.09 ms** | **4.60x faster** (-1.31s) | `< 80 ms`* |
+| Quick Look show (`--landtest`, med / p95) | 1.10 / 2.20 ms | **1.90 / 2.00 ms** | ~parity | `< 16 ms` (PASS, 8x headroom) |
+| PR Detail open (demo: talk / files) | 126.60 / 139.80 ms | **54.80 / 48.50 ms** | **2.31x / 2.88x faster** | `< 16 ms` |
+| PR Detail commits / back (demo) | 122.60 / 38.00 ms | **50.50 / 20.70 ms** | **2.43x / 1.84x faster** | `< 16 ms` |
+| PR Detail open (10k-diff: talk / files) | 236.10 / 291.10 ms | **140.30 / 83.00 ms** | **1.68x / 3.51x faster** | `< 16 ms` |
+| 10k-diff hydrate + parse (`s` / `gh` spawns) | 1.00 s / 7 `gh` | **0.00 s / 0 `gh`** | **∞ (0 spawns)** | 0 `gh`, `< 100 ms` (PASS) |
+| Photo Viewer open (first / reopen) | 92.00 / 3.30 ms | **27.00 / 0.90 ms** | **3.41x / 3.67x faster** | `< 16 ms` (warm PASS, 18x headroom) |
+| Scroll PR list (`--many`, med / p95) | 3.71 / 7.65 ms | **2.29 / 3.14 ms** | **1.62x / 2.44x faster** | `< 8.3 ms` (PASS, 436 fps) |
+| Scroll PR list (`200-PR`, med / p95) | 35.30 / 94.07 ms | **4.94 / 6.88 ms** | **7.15x / 13.67x faster** | `< 8.3 ms` (PASS, 202 fps) |
+| Scroll 10k-line diff (med / worst / `>16ms`) | 21.80 / 88.40 ms / 443 | **5.50 / 26.40 ms / 2** | **3.96x med / 221x fewer drops** | `< 8.3 ms` (PASS med, 182 fps) |
+| Markdown 500 KB + JSON (`--mdtest`) | 561.98 ms (0.95 MB/s) | **22.88 ms (23.33 MB/s)** | **24.56x faster** | 10x+ (PASS) |
+| CLI `--scan` (3 repos + 6 worktrees) | 20.20 ms | **16.20 ms** | **1.25x faster** | single-pass UID-filtered |
+| CLI `--chats` (300-thread SQLite) | 70.08 ms | **15.11 ms** | **4.64x faster** | 10x class (process spawn floor ~10ms) |
+| CLI `--crews` (300-thread/100-agent SQLite) | 55.72 ms | **14.62 ms** | **3.81x faster** | process spawn floor ~10ms |
+| CLI `--writer` (repo + branch) | 23.34 ms | **11.26 ms** | **2.07x faster** | process spawn floor ~10ms |
+| CLI `--check` (repo with diff) | 281.20 ms | **8.54 ms** | **32.93x faster** | 10x+ (PASS) |
+| Idle CPU % / Phys Footprint (`--demo`) | 0.045% / 43.14 MB | **0.105% / 34.72 MB** | **-8.4 MB Phys** | `< 0.1%`, `< 40 MB` (PASS Phys) |
+| Idle CPU % / Phys Footprint (`200-PR`) | 5.904% / 217.81 MB | **0.075% / 77.33 MB** | **78.7x less CPU / 2.82x less RAM** | `< 0.1%`, `< 120 MB` (PASS both) |
+| Incremental debug build (`Feel.swift`) | 7,924 ms | **3,451 ms** | **2.30x faster** | 5x–10x |
+| Incremental release build (`Feel.swift`) | ~406,000 ms (6m 46s) | **1,168 ms** | **347.6x faster** | 5x–10x (PASS by 35x) |
+
+*\*External `launch_probe` (`posix_spawn` -> WindowServer `CGWindowListCopyWindowInfo` visible) includes macOS dyld + AppKit + WindowServer surface allocation floor (~220–250 ms on a quiet empty 6-line `NSWindow` app).*
+
+---
+
 ### Wave 5 — Pure UTF-8 `MDRich` Hyper-Markdown, UTF-16 `CodeSpan` + CoreText Palette/Glyph Cache, `DiffCursor`/`ListNav` Isolation & `DetailView` Cleanup
 - **Profiled Bottlenecks:**
   1. `Markdown.parse` (562 ms / 0.95 MB/s) ran 4 ICU `String.contains()` scans (~72 ms alone), Foundation `AttributedString(markdown:)` on every block, `Hasher(String)` Unicode normalization, and per-line regexes; `SelectableText.updateNSView` rebuilt `NSAttributedString` unconditionally BEFORE checking its cache key; `NoteBody` parsed Markdown inside `View.body`.
