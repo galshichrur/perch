@@ -199,8 +199,8 @@ final class AgentRun: ObservableObject, Identifiable {
         sid = new
         sessionId = new
       }
-      // Stop pressed while it was starting: the prompt never goes.
-      guard state != .stopped else { c.close(); report(nil); return }
+      // Stop pressed, or the agent turned off in Perch, while it was starting: the prompt never goes.
+      guard state != .stopped, kind.enabled else { c.close(); report(nil); return }
       report(sid)
       state = .working
       let stop = await c.prompt(sid, prompt)

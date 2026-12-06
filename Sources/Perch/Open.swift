@@ -90,8 +90,11 @@ final class OpenPrefs: ObservableObject {
 final class Checkouts: ObservableObject {
   static let shared = Checkouts()
   @Published private(set) var byPR: [Int: String] = [:]
+  private var generation = 0
 
   func update(_ prs: [PR]) {
+    generation += 1
+    let mine = generation
     if demo {
       byPR = Dictionary(prs.map { ($0.id, "/demo/" + $0.head) }, uniquingKeysWith: { a, _ in a })
       return
@@ -107,7 +110,7 @@ final class Checkouts: ObservableObject {
         if let f = ([main] + Scan.worktrees(of: main)).first(where: { Scan.branch(of: $0) == head }) { out[id] = f }
       }
       let found = out
-      await MainActor.run { if self.byPR != found { self.byPR = found } }
+      await MainActor.run { if mine == self.generation, self.byPR != found { self.byPR = found } }
     }
   }
 }
@@ -120,14 +123,23 @@ struct OpenTarget: Equatable {
   var folder: String?
 
   var working: Bool { chats.contains(where: \.working) || session?.live == true }
-  /// Where an agent or an editor starts: the session's own folder while it is there, else the checkout.
-  var place: String? {
-    if let c = session?.cwd, FileManager.default.fileExists(atPath: c) || demo { return c }
-    return folder
+  /// The session's own folder while it is there: an agent resumes a session only where it was started.
+  var sessionPlace: String? {
+    guard let c = session?.cwd, FileManager.default.fileExists(atPath: c) || demo else { return nil }
+    return c
   }
+  /// Where an agent starts: the session's folder, else the checkout. An editor opens the checkout first.
+  var place: String? { sessionPlace ?? folder }
   var isEmpty: Bool { chats.isEmpty && place == nil }
 
-  func can(_ a: OpenApp) -> Bool { a.kind == .chat ? !chats.isEmpty : place != nil }
+  /// A terminal needs an agent to run: the writer, or else one on this Mac that Perch may use.
+  func can(_ a: OpenApp) -> Bool {
+    switch a.kind {
+    case .chat: return !chats.isEmpty
+    case .folder: return place != nil
+    case .agent: return place != nil && (session.map { $0.kind.enabled } ?? !AgentKind.onMac.isEmpty)
+    }
+  }
   /// The app the button uses: your pick when it can open this, else the first that can.
   @MainActor func best(_ prefs: OpenPrefs) -> OpenApp? {
     if let a = prefs.app, can(a) { return a }
@@ -164,13 +176,14 @@ enum Opener {
       if let c = chat ?? t.chats.first { T3.open(c) }
       return
     }
-    guard let place = t.place, let appURL = app.appURL else { return }
-    if app.kind == .folder {
-      NSWorkspace.shared.open([URL(fileURLWithPath: place)], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+    guard t.can(app), let appURL = app.appURL else { return }
+    if app.kind == .folder, let folder = t.folder ?? t.place {
+      NSWorkspace.shared.open([URL(fileURLWithPath: folder)], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
       return
     }
-    // The writer's agent, or the one you use most when no session was found.
-    let kind = t.session?.kind ?? AgentKind.onMac.first ?? .claude
+    // The writer's agent, or the first one on this Mac when no session was found: it opens the newest
+    // conversation of that folder.
+    guard let place = t.place, let kind = t.session?.kind ?? AgentKind.onMac.first else { return }
     let command = kind.resume(t.session?.id).map(quote).joined(separator: " ")
     if selfTestLog != nil { selfTestLog!.append("open \(app.rawValue) \(command)"); return }
     switch app {
@@ -183,10 +196,11 @@ enum Opener {
       // Terminal and cmux run a .command file they are handed, with no permission to ask for. cmux takes commands
       // on its socket only from programs started inside it, so the file is the way in from outside.
       let file = FileManager.default.temporaryDirectory.appendingPathComponent("perch-open-\(UUID().uuidString.prefix(8)).command")
-      let script = "#!/bin/zsh -l\ncd \(quote(place)) || exit 1\nrm -f \(quote(file.path))\nexec \(command)\n"
-      guard (try? script.write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
-      try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-      NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration())
+      let script = "#!/bin/zsh -l\nrm -f \(quote(file.path))\ncd \(quote(place)) || exit 1\nexec \(command)\n"
+      guard FileManager.default.createFile(atPath: file.path, contents: Data(script.utf8), attributes: [.posixPermissions: 0o700]) else { return }
+      NSWorkspace.shared.open([file], withApplicationAt: appURL, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+        if error != nil { try? FileManager.default.removeItem(at: file) }
+      }
     }
   }
 

@@ -1393,7 +1393,7 @@ final class PRStore: ObservableObject {
     let number = Repos.number(of: id), repo = Repos.repo(of: id)
     Task {
       let body = await reviewBody(id, bodyKnown, note)
-      if let who = details[id]?.author, let handle = Writers.cloudHandle(who) {
+      if let who = details[id]?.author, let handle = Writers.cloudHandle(who), handle != "@copilot" || AgentKind.copilot.enabled {
         let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let ok = await comment(id, "\(handle) please address the review above" + (said.isEmpty ? "." : ":\n\n" + said))
         flash(ok ? "Asked \(handle) on #\(number)" : "Could not comment on #\(number)", for: 4)

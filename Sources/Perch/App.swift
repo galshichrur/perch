@@ -21,7 +21,9 @@ struct DeskRoot: View {
                   page: true, cancel: { nav.settings = false })
       }
     }
-    .frame(minWidth: minDesk.width, maxWidth: .infinity, minHeight: minDesk.height, maxHeight: .infinity, alignment: .top)
+    // The page is the window's size, whatever it is. A smallest size here, bigger than a window that was zoomed,
+    // restored or put on a smaller screen, pushed the page past both edges and cut off the sidebar.
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     // Solid: the app fills much of the screen, and a see-through sheet that large is slow to draw and busy to read.
     .background(deskColor)
     .ignoresSafeArea()
@@ -358,7 +360,11 @@ var titleBarHeight: CGFloat { max(38, z(38)) }
 var minWindow: NSSize { NSSize(width: z(470), height: z(320)) }
 
 /// The smallest the app's window goes: its three columns still read.
-var minDesk: NSSize { NSSize(width: z(Zoom.desk.width), height: z(Zoom.desk.height)) }
+/// The app window's smallest size: grows with the text size, never past the screen it is on.
+var minDesk: NSSize {
+  let room = NSScreen.main?.visibleFrame.size ?? NSSize(width: 10_000, height: 10_000)
+  return NSSize(width: min(z(Zoom.desk.width), room.width), height: min(z(Zoom.desk.height), room.height))
+}
 
 /// The app's window. While it is open Perch is a normal app, in the Dock and in Command-Tab.
 final class DeskWindow: NSWindow {
@@ -1103,8 +1109,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       let mods = e.modifierFlags.intersection([.command, .option, .control, .shift])
       // Command-1 to 5 opens a page at the left. Option-Command-1 to 9 narrows the list to that repository,
       // Option-Command-0 shows all of them again.
-      if let n = Keys.digits[e.keyCode] {
+      let typing = e.window?.firstResponder is NSTextView
+      if let n = Keys.digits[e.keyCode], !typing {
         if mods == .command, let side: Side = [1: .finish, 2: .mine, 3: .review, 4: .team, 5: .agents][n], side != .agents || T3.installed || demo {
+          // The quick look and the menu bar sheet draw their own lists, so a page opens in the app's window.
+          if e.window !== self.app, CommandLine.arguments.count == 1 { self.raise() }
           self.prs.show(side)
           return nil
         }
@@ -1116,10 +1125,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
       }
       // Command-[ goes back, as in every browser. Command-/ shows every shortcut.
-      if mods == .command, e.charactersIgnoringModifiers == "[", !(e.window?.firstResponder is NSTextView) { return self.prs.back() ? nil : e }
-      if mods == .command, e.charactersIgnoringModifiers == "/" { self.openShortcuts(); return nil }
+      if mods == .command, e.charactersIgnoringModifiers == "[" { return !typing && self.prs.back() ? nil : e }
+      if mods == .command, e.charactersIgnoringModifiers == "/", Settings.isSetUp { self.openShortcuts(); return nil }
       // Command-O opens the pull request on the screen where its work lives, in the app picked under Connections.
-      if mods == .command, e.charactersIgnoringModifiers == "o", let id = self.prs.opened?.id {
+      if mods == .command, e.charactersIgnoringModifiers == "o", !self.prs.nav.settings, let id = self.prs.opened?.id {
         let t = self.prs.target(id)
         if let a = t.best(OpenPrefs.shared) { Opener.open(t, in: a); return nil }
       }
@@ -1494,8 +1503,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   @objc func goReview() { raise(); prs.show(.review) }
   @objc func goTeam() { raise(); prs.show(.team) }
   @objc func goAgents() { raise(); prs.show(.agents) }
-  @objc func goBack() { _ = prs.back() }
-  @objc func openShortcuts() { SetupView.open(.keys) }
+  @objc func goBack() { if !(NSApp.keyWindow?.firstResponder is NSTextView) { _ = prs.back() } }
+  @objc func openShortcuts() { if Settings.isSetUp { SetupView.open(.keys) } }
 
   @objc func openSettings() {
     // Once set up, Settings are a page of the app. The small panel is only for the first start.

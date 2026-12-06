@@ -656,18 +656,18 @@ struct ConnectionsBody: View {
          who: !way.back ? "Off" : ready ? "On" : "Needs an agent",
          how: !way.back ? "a review that asks for changes goes to the agent that wrote the pull request" : ready ? (names.isEmpty ? "to the agent that wrote the pull request" : "through " + names) : "connect one below",
          since: nil, state: !way.back ? .off : ready ? .on : .warn,
-         isOn: Binding(get: { way.back && (ready || !way.known) }, set: { on in
-           if on, way.known, !ready, !way.supported.isEmpty { needsAgent.v = true; return }
+         isOn: Binding(get: { way.back }, set: { on in
+           if on, way.known, !ready { needsAgent.v = true; return }
            needsAgent.v = false; way.setBack(on); changed()
          }))
     if needsAgent.v, !ready {
       HStack(spacing: z(12)) {
         HStack(spacing: z(4)) { ForEach(way.supported) { k in AgentGlyph(kind: k, size: z(24)) } }
-        Text("Reviews go back to an agent, so connect one first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
+        Text(way.supported.isEmpty ? "Reviews go back to an agent, so turn one on below first." : "Reviews go back to an agent, so connect one first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
           .fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: z(8))
         if connecting.v { ProgressView().controlSize(.small) }
-        else {
+        else if !way.supported.isEmpty {
           Button {
             connecting.v = true
             Task { await way.setUp(); connecting.v = false; if way.agentsDone { needsAgent.v = false; changed() } }

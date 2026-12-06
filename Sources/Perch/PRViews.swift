@@ -549,7 +549,7 @@ struct PRList: View {
   /// Narrow: each row drops its picture and keeps fewer reviews, so the title keeps room to read.
   /// One row, built on its own so the list above stays quick to compile. What a row is given here is all it is
   /// drawn again for: a thing it reads from the store by itself, and not from here, would show late or never.
-  private func row(_ p: PR, first: Bool, last: Bool, of: Int, shared: [Chat], narrow: Bool) -> some View {
+  private func row(_ p: PR, first: Bool, last: Bool, of: Int, narrow: Bool) -> some View {
     // Every pull request opens its own work, in a stack too: a stack can be made in several chats.
     let chats: [Chat] = store.chats[p.id] ?? []
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
@@ -635,7 +635,7 @@ struct PRList: View {
             }
             .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
             ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
-              row(p, first: i == 0, last: i == g.count - 1, of: g.count, shared: shared, narrow: narrow)
+              row(p, first: i == 0, last: i == g.count - 1, of: g.count, narrow: narrow)
                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
             }
           }
