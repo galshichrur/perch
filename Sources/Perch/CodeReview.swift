@@ -369,7 +369,7 @@ struct ViewedRing: View {
   }
 }
 
-/// The Viewed box at the end of a file's header, as on GitHub.
+/// Minimalistic viewed toggle at the end of a file's header (icon-only, keeping `v` shortcut without text clutter).
 struct ViewedBox: View {
   let state: String
   let toggle: () -> Void
@@ -378,21 +378,15 @@ struct ViewedBox: View {
   var body: some View {
     let on = state == "VIEWED"
     Button(action: toggle) {
-      HStack(spacing: z(5)) {
-        ZStack {
-          RoundedRectangle(cornerRadius: z(3.5)).strokeBorder(on ? Color.clear : Color.primary.opacity(0.35), lineWidth: 1.2)
-            .background(RoundedRectangle(cornerRadius: z(3.5)).fill(on ? Color.accentColor : Color.clear))
-          if on { Image(systemName: "checkmark").font(.system(size: Zoom.s * 8, weight: .heavy)).foregroundStyle(.white) }
-        }
-        .frame(width: z(13), height: z(13))
-        Text("Viewed").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(on ? Color.primary : Color.secondary)
-      }
-      .padding(.horizontal, z(7)).frame(height: z(22))
-      .background(Capsule().fill(Color.primary.opacity(h.v ? 0.08 : 0)))
-      .contentShape(Capsule())
+      Image(systemName: on ? "checkmark.circle.fill" : "checkmark.circle")
+        .font(.system(size: Zoom.s * 12.5, weight: .medium))
+        .foregroundStyle(on ? Color.accentColor : Color.secondary.opacity(h.v ? 0.9 : 0.45))
+        .frame(width: z(24), height: z(24))
+        .background(Circle().fill(Color.primary.opacity(h.v ? 0.08 : 0)))
+        .contentShape(Circle())
     }
     .buttonStyle(.plain).onHover { Hover.set(h, $0) }
-    .help(state == "DISMISSED" ? "Changed since you viewed it. Tick it again once you have read the change (v)" : on ? "Mark as not viewed (v)" : "Mark as viewed and fold it (v)")
+    .help(state == "DISMISSED" ? "Changed since you viewed it. Click again once read (v)" : on ? "Marked viewed — click to undo (v)" : "Mark as viewed and fold (v)")
   }
 }
 
@@ -790,58 +784,71 @@ struct ThreadFoot: View {
 
 // MARK: - The review bar
 
-/// At the foot of a pull request: how far the review has come, and the one button that sends it.
+/// Compact floating review trigger (bottom-right) and opaque elevated composer card.
+/// Keeps the bottom of PR content completely unobstructed when collapsed, with zero text bleed-through.
 struct ReviewBar: View {
   @ObservedObject var rv: Reviewing
   @ObservedObject var store: PRStore
   let id: Int
   let d: PRDetail
-  let files: [DiffFile]
   let mine: Bool
-  let toFiles: () -> Void
 
   var body: some View {
     let drafts = rv.drafts[id]?.count ?? 0
-    let done = rv.viewedCount(id, files, d)
     let open = rv.finishing == id
-    VStack(spacing: z(8)) {
-      if open { FinishReview(rv: rv, store: store, id: id, mine: mine, drafts: drafts) }
-      HStack(spacing: z(10)) {
-        if !files.isEmpty {
-          Button(action: toFiles) {
-            HStack(spacing: z(6)) {
-              ViewedRing(done: done, total: files.count)
-              Text("\(done) of \(files.count) viewed").font(.system(size: Zoom.s * 11.5, weight: .medium).monospacedDigit())
+    if open {
+      VStack(alignment: .trailing, spacing: z(10)) {
+        FinishReview(rv: rv, store: store, id: id, mine: mine, drafts: drafts)
+        HStack(spacing: z(8)) {
+          if drafts > 0 {
+            HStack(spacing: z(5)) {
+              Circle().fill(Ask.back.color).frame(width: z(6), height: z(6))
+              Text(drafts == 1 ? "1 draft comment" : "\(drafts) draft comments").font(.system(size: Zoom.s * 11.5, weight: .medium))
             }
-            .contentShape(Rectangle())
+            .foregroundStyle(.secondary)
           }
-          .buttonStyle(.plain).foregroundStyle(.secondary).help("Go to the files (f)")
+          Spacer(minLength: z(4))
+          triggerButton(drafts: drafts, open: true)
         }
-        if drafts > 0 {
-          HStack(spacing: z(4)) {
-            Circle().fill(Ask.back.color).frame(width: z(6), height: z(6))
-            Text(drafts == 1 ? "1 comment waits" : "\(drafts) comments wait").font(.system(size: Zoom.s * 11.5, weight: .medium))
-          }
-          .foregroundStyle(.secondary)
-        }
-        Spacer(minLength: z(4))
-        Button { withAnimation(.snappy(duration: 0.22)) { rv.finishing = open ? nil : id } } label: {
-          HStack(spacing: z(5)) {
-            Text(mine ? (drafts > 0 ? "Send comments" : "Comment") : (drafts > 0 ? "Finish review" : "Review"))
-              .font(.system(size: Zoom.s * 12, weight: .semibold))
-            if drafts > 0 { Text("\(drafts)").font(.system(size: Zoom.s * 10.5, weight: .bold).monospacedDigit()).padding(.horizontal, z(5)).frame(height: z(16)).background(Capsule().fill(.white.opacity(0.25))) }
-            Image(systemName: "chevron.up").font(.system(size: Zoom.s * 9, weight: .bold)).rotationEffect(.degrees(open ? 180 : 0))
-          }
-          .padding(.horizontal, z(13)).frame(height: z(28)).foregroundStyle(.white)
-          .background(Capsule().fill(Status.approved.color))
-          .contentShape(Capsule())
-        }
-        .buttonStyle(.plain).help("Write the review and send it (r)")
       }
+      .padding(.horizontal, z(14)).padding(.vertical, z(12))
+      .frame(maxWidth: z(540))
+      .background(RoundedRectangle(cornerRadius: z(16), style: .continuous).fill(Tone.sheet))
+      .overlay(RoundedRectangle(cornerRadius: z(16), style: .continuous).strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+    } else if drafts > 0 {
+      HStack(spacing: z(10)) {
+        HStack(spacing: z(5)) {
+          Circle().fill(Ask.back.color).frame(width: z(6), height: z(6))
+          Text(drafts == 1 ? "1 comment waits" : "\(drafts) comments wait").font(.system(size: Zoom.s * 11.5, weight: .medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.leading, z(6))
+        triggerButton(drafts: drafts, open: false)
+      }
+      .padding(z(4))
+      .background(Capsule().fill(Tone.sheet))
+      .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 1))
+    } else {
+      triggerButton(drafts: 0, open: false)
     }
-    .padding(.horizontal, z(12)).padding(.vertical, z(9))
-    .plate(RoundedRectangle(cornerRadius: z(16), style: .continuous))
-    .padding(.horizontal, z(10)).padding(.bottom, z(10))
+  }
+
+  private func triggerButton(drafts: Int, open: Bool) -> some View {
+    Button { withAnimation(.snappy(duration: 0.22)) { rv.finishing = open ? nil : id } } label: {
+      HStack(spacing: z(5)) {
+        Text(mine ? (drafts > 0 ? "Send comments" : "Comment") : (drafts > 0 ? "Finish review" : "Review"))
+          .font(.system(size: Zoom.s * 12, weight: .semibold))
+        if drafts > 0 {
+          Text("\(drafts)").font(.system(size: Zoom.s * 10.5, weight: .bold).monospacedDigit())
+            .padding(.horizontal, z(5)).frame(height: z(16)).background(Capsule().fill(.white.opacity(0.25)))
+        }
+        Image(systemName: "chevron.up").font(.system(size: Zoom.s * 9, weight: .bold)).rotationEffect(.degrees(open ? 180 : 0))
+      }
+      .padding(.horizontal, z(14)).frame(height: z(30)).foregroundStyle(.white)
+      .background(Capsule().fill(Status.approved.color))
+      .contentShape(Capsule())
+    }
+    .buttonStyle(.plain).help("Write the review and send it (r)")
   }
 }
 

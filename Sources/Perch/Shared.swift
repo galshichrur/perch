@@ -75,6 +75,8 @@ enum Tone {
   static let desk = of(dark: NSColor(white: 0.115, alpha: 1), light: NSColor(white: 0.955, alpha: 1))
   /// A card. On dark it is a little lighter than what is under it. On light it is white.
   static let card = Color(nsColor: of(dark: NSColor(white: 1, alpha: 0.05), light: NSColor(white: 1, alpha: 0.86)))
+  /// An opaque elevated floating surface (e.g. review composer) so scrolling content never bleeds through.
+  static let sheet = Color(nsColor: of(dark: NSColor(white: 0.165, alpha: 0.98), light: NSColor(white: 0.99, alpha: 0.98)))
   /// A sunk box inside a card: code, a quote, a diff line.
   static let well = Color(nsColor: of(dark: NSColor(white: 0, alpha: 0.18), light: NSColor(white: 0, alpha: 0.045)))
 }

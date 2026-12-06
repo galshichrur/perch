@@ -258,16 +258,17 @@ struct DetailView: View {
           }
           // The code takes all the room there is. Everything else keeps a width that reads well, in the middle.
           .frame(maxWidth: isFiles ? .infinity : z(860)).frame(maxWidth: .infinity)
-          .padding(.horizontal, z(isFiles ? 10 : 22)).padding(.bottom, z(d?.state == "OPEN" ? 68 : 10))
+          .padding(.horizontal, z(isFiles ? 10 : 22)).padding(.bottom, z(d?.state == "OPEN" ? 56 : 10))
           .background(QuietScroller())
         }
-        .overlay(alignment: .bottom) {
-          VStack(spacing: z(6)) {
+        .overlay(alignment: .bottomTrailing) {
+          VStack(alignment: .trailing, spacing: z(8)) {
             DetailAgentBanner(id: id, hiddenRuns: ui.hiddenRunsBox)
             if let d, d.state == "OPEN" {
-              ReviewBar(rv: rv, store: store, id: id, d: d, files: p?.files ?? [], mine: mine) { ui.tab = .files; ui.bump() }
+              ReviewBar(rv: rv, store: store, id: id, d: d, mine: mine)
             }
           }
+          .padding(.horizontal, z(14)).padding(.bottom, z(12))
         }
       }
       .background(GeometryReader { g in
@@ -299,14 +300,29 @@ struct DetailView: View {
   private func activate(_ o: Opened, proxy: ScrollViewProxy) {
     let head = pages.details[o.id]?.head ?? store.find(o.id)?.head ?? ""
     let repo = Repos.repo(of: o.id)
-    Task.detached(priority: .utility) {
-      let main = Config.localRepo(repo)
-      let on = main.isEmpty ? nil : ([main] + Scan.worktrees(of: main)).first { Scan.branch(of: $0) == head }
-      await MainActor.run {
-        if !main.isEmpty { ui.checkout = (on ?? main, on != nil) }
-        ui.looked = true
-        ui.bump()
-        startProject()
+    if demo {
+      ui.checkout = ("/demo/" + (head.isEmpty ? "main" : head), true)
+      ui.looked = true
+      startProject()
+    } else {
+      let fallbackCwd = Writers.shared.byPR[o.id]?.cwd
+      Task.detached(priority: .utility) {
+        let main = Config.localRepo(repo)
+        let on = main.isEmpty ? nil : ([main] + Scan.worktrees(of: main)).first { Scan.branch(of: $0) == head }
+        let resolved: (String, Bool)?
+        if !main.isEmpty {
+          resolved = (on ?? main, on != nil)
+        } else if let cwd = fallbackCwd, FileManager.default.fileExists(atPath: cwd) {
+          resolved = (cwd, Scan.branch(of: cwd) == head)
+        } else {
+          resolved = nil
+        }
+        await MainActor.run {
+          if let resolved { ui.checkout = resolved }
+          ui.looked = true
+          ui.bump()
+          startProject()
+        }
       }
     }
     // The first frame shows what fits on screen. The rest of a long description or diff follows right after.
@@ -604,10 +620,13 @@ struct DetailView: View {
     let split = rv.split && canSplit
     let done = rv.viewedCount(id, p.files, d)
     HStack(spacing: z(8)) {
-      ViewedRing(done: done, total: p.files.count, size: 15)
-      Text("\(done) of \(p.files.count) viewed").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit())
+      Text("\(p.files.count) \(p.files.count == 1 ? "file" : "files")")
+        .font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit())
       Text("+\(d.additions)").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit()).foregroundStyle(Status.approved.color)
       Text("−\(d.deletions)").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit()).foregroundStyle(Status.blocked.color)
+      if done > 0 {
+        Text("· \(done) viewed").font(.system(size: Zoom.s * 11.5, weight: .medium).monospacedDigit()).foregroundStyle(.tertiary)
+      }
       Spacer(minLength: z(4))
       if !rail, !list.isEmpty {
         Menu {
@@ -627,15 +646,8 @@ struct DetailView: View {
           ui.flipped.formSymmetricDifference(want); ui.bump()
         }
       }
-      if let home = ui.checkout, let ed = Editors.current {
-        Button { Editors.open(home.root, in: ed) } label: {
-          Label("Open in \(ed.name)", systemImage: "chevron.left.forwardslash.chevron.right").font(.system(size: Zoom.s * 11, weight: .semibold))
-            .padding(.horizontal, z(10)).frame(height: z(24)).foregroundStyle(.primary)
-            .glass(Capsule(), plain: Color.primary.opacity(0.13)).contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .help(home.exact ? "Open \(home.root)" : "Opens \(home.root). It is on another branch than this pull request.")
-        .contextMenu { ForEach(Editors.installed, id: \.id) { e in Button(e.name) { Editors.choose(e); Editors.open(home.root, in: e) } } }
+      if let home = ui.checkout {
+        EditorOpenButton(path: home.root, exact: home.exact)
       }
     }
     .padding(.horizontal, z(8)).padding(.top, z(2))
@@ -683,15 +695,15 @@ struct DetailView: View {
 
   /// A file's header: it stays at the top while its lines scroll under it.
   private func head(_ f: DiffFile, _ i: Int, _ d: PRDetail, state: String, notes: Int) -> some View {
-    let edit: (() -> Void)? = ui.checkout.flatMap { home in
-      guard let ed = Editors.current, f.note != "Deleted" else { return nil }
+    let fileTarget: (path: String, line: Int?)? = ui.checkout.flatMap { home in
+      guard f.note != "Deleted", !Editors.installed.isEmpty else { return nil }
       let line = f.lines.first { $0.kind == 1 }?.new ?? f.lines.first { $0.new > 0 }?.new
-      return { Editors.open(home.root + "/" + f.path, line: line, in: ed) }
+      return (home.root + "/" + f.path, line)
     }
     let partial = !["Deleted", "Binary file", "New file"].contains(f.note)
     return FileHead(file: f, open: isOpen(f, d), state: state, notes: notes, prID: id, fileIndex: i,
                     viewed: { rv.toggleViewed(store, id, f.path); if state != "VIEWED" { ui.flipped.remove(f.path); ui.bump() } },
-                    edit: edit, whole: partial ? ui.shown[f.path]?[-1] != nil : nil, showWhole: { wholeFile(f) }) {
+                    editTarget: fileTarget, whole: partial ? ui.shown[f.path]?[-1] != nil : nil, showWhole: { wholeFile(f) }) {
       DiffCursor.shared.index[id] = i; ui.flipped.formSymmetricDifference([f.path]); ui.bump()
     }
     .id("file:" + f.path)
@@ -839,7 +851,7 @@ private struct DetailBrowseFile: View {
         ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in CodeBlock(chunk: c, range: 0..<c.count).padding(.top, z(-8)) }
       }
     } header: {
-      FileHead(file: f, open: true, edit: checkout.flatMap { home in Editors.current.map { ed in { Editors.open(home.root + "/" + path, in: ed) } } }) {}
+      FileHead(file: f, open: true, editTarget: checkout.flatMap { home in Editors.installed.isEmpty ? nil : (home.root + "/" + path, nil) }) {}
     }
   }
 }
@@ -1203,30 +1215,78 @@ struct CommentBox: View {
   }
 }
 
-/// The code editors Perch knows how to open a file in, at a line when the editor can do that.
+/// The code editors & IDEs Perch knows how to open a folder or file in, at a line when supported.
 enum Editors {
-  struct Editor { let name: String; let id: String; let scheme: String?; let appPaths: [String] }
-  static let known = [
+  struct Editor: Identifiable, Equatable {
+    let name: String
+    let id: String
+    let scheme: String?
+    let appPaths: [String]
+  }
+  static let known: [Editor] = [
+    Editor(name: "Zed", id: "dev.zed.Zed", scheme: "zed", appPaths: ["/Applications/Zed.app"]),
+    Editor(name: "Zed Preview", id: "dev.zed.Zed-Preview", scheme: "zed", appPaths: ["/Applications/Zed Preview.app"]),
     Editor(name: "Cursor", id: "com.todesktop.230313mzl4w4u92", scheme: "cursor", appPaths: ["/Applications/Cursor.app"]),
     Editor(name: "VS Code", id: "com.microsoft.VSCode", scheme: "vscode", appPaths: ["/Applications/Visual Studio Code.app"]),
+    Editor(name: "VS Code Insiders", id: "com.microsoft.VSCodeInsiders", scheme: "vscode-insiders", appPaths: ["/Applications/Visual Studio Code - Insiders.app"]),
     Editor(name: "Windsurf", id: "com.exafunction.windsurf", scheme: "windsurf", appPaths: ["/Applications/Windsurf.app"]),
-    Editor(name: "Zed", id: "dev.zed.Zed", scheme: "zed", appPaths: ["/Applications/Zed.app"]),
-    Editor(name: "Sublime Text", id: "com.sublimetext.4", scheme: nil, appPaths: ["/Applications/Sublime Text.app"]),
+    Editor(name: "Antigravity", id: "com.google.antigravity", scheme: "antigravity", appPaths: ["/Applications/Antigravity.app"]),
+    Editor(name: "Kiro", id: "dev.kiro.desktop", scheme: "kiro", appPaths: ["/Applications/Kiro.app"]),
+    Editor(name: "Trae", id: "com.trae.app", scheme: "trae", appPaths: ["/Applications/Trae.app"]),
     Editor(name: "Xcode", id: "com.apple.dt.Xcode", scheme: nil, appPaths: ["/Applications/Xcode.app"]),
+    Editor(name: "WebStorm", id: "com.jetbrains.WebStorm", scheme: nil, appPaths: ["/Applications/WebStorm.app"]),
+    Editor(name: "IntelliJ IDEA", id: "com.jetbrains.intellij", scheme: nil, appPaths: ["/Applications/IntelliJ IDEA.app", "/Applications/IntelliJ IDEA CE.app"]),
+    Editor(name: "PyCharm", id: "com.jetbrains.pycharm", scheme: nil, appPaths: ["/Applications/PyCharm.app", "/Applications/PyCharm CE.app"]),
+    Editor(name: "GoLand", id: "com.jetbrains.goland", scheme: nil, appPaths: ["/Applications/GoLand.app"]),
+    Editor(name: "RustRover", id: "com.jetbrains.rustrover", scheme: nil, appPaths: ["/Applications/RustRover.app"]),
+    Editor(name: "Rider", id: "com.jetbrains.rider", scheme: nil, appPaths: ["/Applications/Rider.app"]),
+    Editor(name: "PhpStorm", id: "com.jetbrains.PhpStorm", scheme: nil, appPaths: ["/Applications/PhpStorm.app"]),
+    Editor(name: "CLion", id: "com.jetbrains.CLion", scheme: nil, appPaths: ["/Applications/CLion.app"]),
+    Editor(name: "Fleet", id: "Fleet.app", scheme: nil, appPaths: ["/Applications/Fleet.app"]),
+    Editor(name: "Sublime Text", id: "com.sublimetext.4", scheme: nil, appPaths: ["/Applications/Sublime Text.app"]),
+    Editor(name: "Nova", id: "com.panic.Nova", scheme: nil, appPaths: ["/Applications/Nova.app"]),
+    Editor(name: "BBEdit", id: "com.barebones.bbedit", scheme: nil, appPaths: ["/Applications/BBEdit.app"]),
   ]
-  /// Direct `/Applications` filesystem fast-check (avoids 6 synchronous LaunchServices IPC calls on Files tab open).
-  static let installed: [Editor] = {
+
+  private static let cacheLock = NSLock()
+  nonisolated(unsafe) private static var urlCache: [String: URL] = [:]
+  nonisolated(unsafe) private static var iconCache: [String: NSImage] = [:]
+
+  /// Resolves an installed editor's bundle path cleanly from `/Applications` or `~/Applications` (zero LaunchServices IPC on boot).
+  static func appURL(for ed: Editor) -> URL? {
+    cacheLock.lock()
+    if let hit = urlCache[ed.id] { cacheLock.unlock(); return hit }
+    cacheLock.unlock()
     let fm = FileManager.default
     let homeApps = NSHomeDirectory() + "/Applications/"
-    return known.filter { ed in
-      ed.appPaths.contains { p in
-        fm.fileExists(atPath: p) || fm.fileExists(atPath: homeApps + (p as NSString).lastPathComponent)
+    let toolboxApps = NSHomeDirectory() + "/Applications/JetBrains Toolbox/"
+    for p in ed.appPaths {
+      let name = (p as NSString).lastPathComponent
+      for cand in [p, homeApps + name, toolboxApps + name] where fm.fileExists(atPath: cand) {
+        let u = URL(fileURLWithPath: cand)
+        cacheLock.lock(); urlCache[ed.id] = u; cacheLock.unlock()
+        return u
       }
     }
-  }()
-  /// The one picked last, or the first one found.
-  static var current: Editor? { installed.first { $0.id == UserDefaults.standard.string(forKey: "editor") } ?? installed.first }
-  static func choose(_ e: Editor) { UserDefaults.standard.set(e.id, forKey: "editor") }
+    return nil
+  }
+
+  /// Lazily loads & caches the editor's real macOS app icon.
+  static func icon(for ed: Editor) -> NSImage? {
+    cacheLock.lock()
+    if let hit = iconCache[ed.id] { cacheLock.unlock(); return hit }
+    cacheLock.unlock()
+    guard let u = appURL(for: ed) else { return nil }
+    let img = NSWorkspace.shared.icon(forFile: u.path)
+    cacheLock.lock(); iconCache[ed.id] = img; cacheLock.unlock()
+    return img
+  }
+
+  /// Direct `/Applications`, `~/Applications`, and JetBrains Toolbox scan (avoids synchronous LaunchServices IPC on Files tab open).
+  static let installed: [Editor] = known.filter { appURL(for: $0) != nil }
+
+  @MainActor static var current: Editor? { EditorPrefs.shared.current }
+  @MainActor static func choose(_ e: Editor) { EditorPrefs.shared.choose(e) }
 
   static func open(_ path: String, line: Int? = nil, in e: Editor) {
     var isDir: ObjCBool = false
@@ -1234,8 +1294,140 @@ enum Editors {
     if let scheme = e.scheme, !isDir.boolValue, let p = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
        let url = URL(string: "\(scheme)://file\(p)" + (line.map { ":\($0)" } ?? "")) {
       NSWorkspace.shared.open(url)
-    } else if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: e.id) {
+    } else if let app = appURL(for: e) ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: e.id) {
       NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+  }
+}
+
+/// Reactive default IDE preference so switching editors updates the Files toolbar and every file header immediately.
+@MainActor
+final class EditorPrefs: ObservableObject {
+  static let shared = EditorPrefs()
+  @Published private(set) var chosenID: String? = UserDefaults.standard.string(forKey: "editor")
+  var current: Editors.Editor? {
+    if let id = chosenID, let hit = Editors.installed.first(where: { $0.id == id }) { return hit }
+    return Editors.installed.first
+  }
+  func choose(_ e: Editors.Editor) {
+    chosenID = e.id
+    UserDefaults.standard.set(e.id, forKey: "editor")
+  }
+}
+
+/// Visible split-action pill in the Files tab: left clicks open in your default IDE (e.g. Zed / VS Code / Cursor);
+/// right chevron opens a menu of every installed IDE to open & switch your default in one click.
+struct EditorOpenButton: View {
+  let path: String
+  let exact: Bool
+  @ObservedObject private var prefs = EditorPrefs.shared
+  @StateObject private var hoverLeft = Box(false)
+  @StateObject private var hoverMenu = Box(false)
+
+  var body: some View {
+    if let ed = prefs.current {
+      let all = Editors.installed
+      HStack(spacing: 0) {
+        Button { Editors.open(path, in: ed) } label: {
+          HStack(spacing: z(5)) {
+            if let icon = Editors.icon(for: ed) {
+              Image(nsImage: icon).resizable().interpolation(.high).frame(width: z(14), height: z(14))
+            } else {
+              Image(systemName: "chevron.left.forwardslash.chevron.right").font(.system(size: Zoom.s * 10.5, weight: .semibold))
+            }
+            Text("Open in \(ed.name)").font(.system(size: Zoom.s * 11, weight: .semibold)).lineLimit(1)
+          }
+          .padding(.leading, z(9)).padding(.trailing, all.count > 1 ? z(7) : z(10))
+          .frame(height: z(24))
+          .foregroundStyle(.primary)
+          .background(Color.primary.opacity(hoverLeft.v ? 0.08 : 0))
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { Hover.set(hoverLeft, $0) }
+        .help(exact ? "Open \(path) in \(ed.name)" : "Opens \(path) in \(ed.name). It is on another branch than this pull request.")
+
+        if all.count > 1 {
+          Rectangle().fill(Color.primary.opacity(0.14)).frame(width: 1, height: z(14))
+          Menu {
+            Section("Open in IDE (sets default)") {
+              ForEach(all) { e in
+                Button {
+                  prefs.choose(e)
+                  Editors.open(path, in: e)
+                } label: {
+                  if e.id == ed.id {
+                    Label("\(e.name) (Default)", systemImage: "checkmark")
+                  } else {
+                    Text(e.name)
+                  }
+                }
+              }
+            }
+            Divider()
+            Menu("Set default without opening") {
+              ForEach(all) { e in
+                Button { prefs.choose(e) } label: {
+                  if e.id == ed.id { Label(e.name, systemImage: "checkmark") } else { Text(e.name) }
+                }
+              }
+            }
+          } label: {
+            Image(systemName: "chevron.down")
+              .font(.system(size: Zoom.s * 8.5, weight: .bold))
+              .foregroundStyle(.secondary)
+              .frame(width: z(22), height: z(24))
+              .background(Color.primary.opacity(hoverMenu.v ? 0.08 : 0))
+              .contentShape(Rectangle())
+          }
+          .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+          .onHover { Hover.set(hoverMenu, $0) }
+          .help("Choose another IDE or change default editor")
+        }
+      }
+      .background(Capsule().fill(Color.primary.opacity(0.11)))
+      .clipShape(Capsule())
+      .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5))
+    }
+  }
+}
+
+/// Per-file editor button on `FileHead` — opens at the first changed line in your default IDE,
+/// with a right-click menu to open in any other installed IDE and switch default.
+private struct FileEditorButton: View {
+  let path: String
+  let line: Int?
+  @ObservedObject private var prefs = EditorPrefs.shared
+  @StateObject private var h = Box(false)
+
+  var body: some View {
+    if let ed = prefs.current {
+      Button { Editors.open(path, line: line, in: ed) } label: {
+        Group {
+          if let icon = Editors.icon(for: ed) {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: z(14), height: z(14)).opacity(h.v ? 1 : 0.85)
+          } else {
+            Image(systemName: "arrow.up.forward.square").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.secondary)
+          }
+        }
+        .frame(width: z(24), height: z(24))
+        .background(RoundedRectangle(cornerRadius: z(6)).fill(Color.primary.opacity(h.v ? 0.08 : 0)))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { Hover.set(h, $0) }
+      .help("Open in \(ed.name)" + (line.map { " at line \($0)" } ?? "") + (Editors.installed.count > 1 ? " (right-click to switch IDE)" : ""))
+      .contextMenu {
+        ForEach(Editors.installed) { e in
+          Button {
+            prefs.choose(e)
+            Editors.open(path, line: line, in: e)
+          } label: {
+            if e.id == ed.id { Label("Open in \(e.name) (Default)", systemImage: "checkmark") }
+            else { Text("Open in \(e.name) & set default") }
+          }
+        }
+      }
     }
   }
 }
@@ -1259,7 +1451,7 @@ struct FileHead: View {
   var prID: Int = -1
   var fileIndex: Int = -1
   var viewed: (() -> Void)? = nil
-  var edit: (() -> Void)? = nil
+  var editTarget: (path: String, line: Int?)? = nil
   var whole: Bool? = nil             // nil: the file has no "whole" to show; true: the whole file is shown
   var showWhole: (() -> Void)? = nil
   let toggle: () -> Void
@@ -1299,17 +1491,13 @@ struct FileHead: View {
         }
         .buttonStyle(.plain).help(whole ? "Show only the changes" : "Show the whole file, with the changes in place")
       }
-      if let edit {
-        Button(action: edit) {
-          Image(systemName: "arrow.up.forward.square").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.secondary)
-            .frame(width: z(24), height: z(24)).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).help("Open this file in your editor, at the first changed line")
+      if let editTarget {
+        FileEditorButton(path: editTarget.path, line: editTarget.line)
       }
       if let viewed { ViewedBox(state: state, toggle: viewed) }
     }
     .font(.system(size: Zoom.s * 11, weight: .semibold).monospacedDigit())
-    .padding(.leading, z(10)).padding(.trailing, z(viewed == nil ? 10 : 4)).frame(height: z(36))
+    .padding(.leading, z(10)).padding(.trailing, z(6)).frame(height: z(36))
     .plate(RoundedRectangle(cornerRadius: z(11), style: .continuous))
     .overlay { if fileIndex >= 0 { FileHeadBorder(prID: prID, fileIndex: fileIndex) } }
     .contentShape(Rectangle())
