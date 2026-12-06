@@ -550,14 +550,14 @@ extension PRStore {
       while !Task.isCancelled {
         try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
         guard let self, Settings.isSetUp else { wait = 5; continue }
-        // Low Power Mode asks less often. Either way these are tiny requests on a connection kept open.
-        let base = ProcessInfo.processInfo.isLowPowerModeEnabled ? 15.0 : 4.0
+        // Adaptive cadence: responsive while active, quiet when working in other apps or on Low Power Mode.
+        let base: Double = ProcessInfo.processInfo.isLowPowerModeEnabled ? 20.0 : (NSApp.isActive ? 6.0 : 15.0)
         let repos = Repos.all
         if repos.joined() != asked { asked = repos.joined(); others = [:] }
         // One small question per repository: has the list of your open pull requests there changed?
         var changed = false, http: HTTPURLResponse?
         for repo in repos {
-          guard let url = URL(string: "https://api.github.com/repos/\(repo)/issues?creator=\(Config.author)&state=open&sort=updated&direction=desc&per_page=100") else { continue }
+          guard let url = URL(string: "\(GitHub.apiBase)/repos/\(repo)/issues?creator=\(Config.author)&state=open&sort=updated&direction=desc&per_page=100") else { continue }
           var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
           req.setValue("bearer \(await GitHub.auth())", forHTTPHeaderField: "Authorization")
           if let s = others["mine:" + repo] { req.setValue(s, forHTTPHeaderField: "If-None-Match") }
@@ -574,19 +574,21 @@ extension PRStore {
           continue
         }
         // The same question about everybody's open pull requests, for the ones that wait for your review.
-        // A change there reads only that side again, and at most once in fifteen seconds.
+        // Skip when the first check already returned an auth/rate-limit error.
         var othersChanged = false
-        for repo in repos {
-          guard let u = URL(string: "https://api.github.com/repos/\(repo)/pulls?state=open&sort=updated&direction=desc&per_page=100") else { continue }
-          var q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-          q.setValue("bearer \(await GitHub.auth())", forHTTPHeaderField: "Authorization")
-          if let s = others["all:" + repo] { q.setValue(s, forHTTPHeaderField: "If-None-Match") }
-          if let (_, r) = try? await GitHub.session.data(for: q), let h = r as? HTTPURLResponse, h.statusCode == 200 {
-            let new = h.value(forHTTPHeaderField: "ETag") ?? ""
-            if let was = others["all:" + repo], was != new {
-              // Not taken while the last read is too fresh: the old stamp stays, so the next tick asks again.
-              if Date().timeIntervalSince(askedOthers) > 15 { othersChanged = true; others["all:" + repo] = new }
-            } else { others["all:" + repo] = new }
+        if http.statusCode == 200 || http.statusCode == 304 {
+          for repo in repos {
+            guard let u = URL(string: "\(GitHub.apiBase)/repos/\(repo)/pulls?state=open&sort=updated&direction=desc&per_page=100") else { continue }
+            var q = URLRequest(url: u, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+            q.setValue("bearer \(await GitHub.auth())", forHTTPHeaderField: "Authorization")
+            if let s = others["all:" + repo] { q.setValue(s, forHTTPHeaderField: "If-None-Match") }
+            if let (_, r) = try? await GitHub.session.data(for: q), let h = r as? HTTPURLResponse, h.statusCode == 200 {
+              let new = h.value(forHTTPHeaderField: "ETag") ?? ""
+              if let was = others["all:" + repo], was != new {
+                // Not taken while the last read is too fresh: the old stamp stays, so the next tick asks again.
+                if Date().timeIntervalSince(askedOthers) > 15 { othersChanged = true; others["all:" + repo] = new }
+              } else { others["all:" + repo] = new }
+            }
           }
         }
         if othersChanged { askedOthers = Date(); await self.refreshAsks() }

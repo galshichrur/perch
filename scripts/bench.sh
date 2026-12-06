@@ -27,7 +27,7 @@ done
 cd "$ROOT_DIR"
 
 now_ms() {
-  python3 -c 'import time; print(int(time.monotonic_ns() // 1_000_000))'
+  python3 -c 'import time; print(int(time.time_ns() // 1_000_000))'
 }
 
 time_cmd_iters() {

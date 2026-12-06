@@ -14,14 +14,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass
     def do_GET(self):
+        etag = 'W/"bench-etag"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
         if "/stacks" in self.path:
             body = b"[]"
         elif "/pulls" in self.path:
             body = pulls_data
         else:
-            body = b"{}"
+            body = b"[]"
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
+        self.send_header("ETag", etag)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
