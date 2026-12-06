@@ -361,8 +361,10 @@ var minWindow: NSSize { NSSize(width: z(470), height: z(320)) }
 
 /// The app window's smallest size: large, so the sidebar, a list and a pull request always have room. Larger
 /// with a bigger text size, and never past the screen it is on.
-var minDesk: NSSize {
-  let room = NSScreen.main?.visibleFrame.size ?? NSSize(width: 10_000, height: 10_000)
+var minDesk: NSSize { deskFloor(on: nil) }
+/// The smallest size on one screen: the screen the window is on, or the main one before it is on any.
+func deskFloor(on screen: NSScreen?) -> NSSize {
+  let room = (screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 10_000, height: 10_000)
   return NSSize(width: min(max(z(Zoom.desk.width), 1200), room.width), height: min(max(z(Zoom.desk.height), 740), room.height))
 }
 
@@ -505,10 +507,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
       app.setFrameAutosaveName("App")
       // Setting the content clears the smallest size, so it is set again here, and a frame saved smaller grows.
-      app.minSize = minDesk
-      if app.frame.width < minDesk.width || app.frame.height < minDesk.height {
+      let m = deskFloor(on: app.screen)
+      app.minSize = m
+      if app.frame.width < m.width || app.frame.height < m.height {
         var f = app.frame
-        f.size = NSSize(width: max(f.width, minDesk.width), height: max(f.height, minDesk.height))
+        f.size = NSSize(width: max(f.width, m.width), height: max(f.height, m.height))
         app.setFrame(app.constrainFrameRect(f, to: app.screen), display: false)
       }
       // A pull request picked anywhere, in the panel, on a news pill or from a link, is read in the app.
@@ -1312,7 +1315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     window.contentView = desk ? host(DeskRoot(runs: runs, prs: prs, nav: prs.nav))
       : CommandLine.arguments.contains("--drop") ? host(DropRoot(prs: prs, nav: prs.nav)) : host(PeekRoot(prs: prs, nav: prs.nav))
     window.minSize = desk ? minDesk : minWindow
-    if CommandLine.arguments.count == 1, app != nil { app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav)); app.minSize = minDesk }
+    if CommandLine.arguments.count == 1, app != nil { app.contentView = host(DeskRoot(runs: runs, prs: prs, nav: prs.nav)); app.minSize = deskFloor(on: app.screen) }
   }
 
   // MARK: Zoom
@@ -1349,8 +1352,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   /// The app window never goes under its smallest size, whatever else changed the window's own limit.
   func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
     guard sender === app, !sender.styleMask.contains(.fullScreen) else { return frameSize }
-    let m = minDesk
+    let m = deskFloor(on: sender.screen)
     return NSSize(width: max(frameSize.width, m.width), height: max(frameSize.height, m.height))
+  }
+
+  /// On another screen the smallest size is worked out again, so a smaller screen can still hold the window.
+  func windowDidChangeScreen(_ n: Notification) {
+    guard let w = n.object as? NSWindow, w === app else { return }
+    w.minSize = deskFloor(on: w.screen)
   }
 
   // MARK: Work only while someone can see it

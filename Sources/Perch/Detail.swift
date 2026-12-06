@@ -584,8 +584,13 @@ struct DetailView: View {
       Spacer()
     }
     .padding(.horizontal, z(6)).id("browse")
-    let f = DiffFile(id: -1, path: path, note: "Not changed in this pull request",
-                     lines: (text ?? []).enumerated().map { i, t in DiffLine(id: i + 1, kind: 0, old: i + 1, new: i + 1, text: t, rich: (text?.count ?? 0) < 20000 ? Syntax.lang(path).map { Syntax.paint(t, $0) } : nil) })
+    let f = DiffFile(id: -1, path: path, note: "Not changed in this pull request")
+    let chunks = text.map { text in
+      DrawnCache.shared.whole("\(sha)|\(path)|\(text.count)") {
+        let lang = text.count < 20000 ? Syntax.lang(path) : nil
+        return text.enumerated().map { i, t in DiffLine(id: i + 1, kind: 0, old: i + 1, new: i + 1, text: t, rich: lang.map { Syntax.paint(t, $0) }) }
+      }
+    } ?? []
     Section {
       if text == nil {
         HStack(spacing: z(8)) { ProgressView().controlSize(.small).scaleEffect(0.7); Text("Reading the file").foregroundStyle(.secondary) }
@@ -593,7 +598,7 @@ struct DetailView: View {
       } else if text?.isEmpty == true {
         Text("This file is empty").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(30))
       } else {
-        ForEach(f.lines) { l in DiffRow(line: l, one: true) }
+        ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in CodeBlock(chunk: c, range: 0..<c.count).padding(.top, z(-8)) }
       }
     } header: {
       FileHead(file: f, open: true, edit: checkout.v.flatMap { home in Editors.current.map { ed in { Editors.open(home.root + "/" + path, in: ed) } } }) {}
@@ -700,38 +705,66 @@ struct DetailView: View {
 
   @ViewBuilder private func code(_ f: DiffFile, _ i: Int, _ p: Parsed, split: Bool, threads: [PRDetail.Thread], drafts: [Draft], box: Spot?) -> some View {
     let dr = DrawnCache.shared.get(id, drawnFrom, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
-    if split {
-      ForEach(dr.pairs) { pair in
-        if let l = pair.left, l.kind == 4 {
-          FoldRow(line: l) { up, all in reveal(f, l.fold!, up: up, all: all) }
-        } else {
-          SplitRow(pair: pair, picked: { side, n in pickedLine(box, side, n) }) { side, line, shift in
-            rv.cursor[id] = i
-            rv.pick(id, f, line, side: side, shift: shift)
-          }
-          .id(dr.starts.contains(pair.right?.id ?? 0) || dr.starts.contains(pair.left?.id ?? 0) ? "chg:\(f.path):\(pair.left?.kind == 2 ? pair.left!.id : pair.right?.id ?? pair.id)" : "row:\(f.path):\(pair.id)")
-        }
-        if let m = mark(pair, threads, drafts, box) {
-          LineNotes(rv: rv, store: store, id: id, file: f, threads: on(threads, m.side, m.line), drafts: on(drafts, m.side, m.line), box: at(box, m.side, m.line), parsed: p)
-        }
-      }
-    } else {
-      ForEach(dr.lines) { l in
-        let side = l.kind == 2 ? "LEFT" : "RIGHT"
-        if l.kind == 4 {
-          FoldRow(line: l) { up, all in reveal(f, l.fold!, up: up, all: all) }
-        } else {
-          DiffRow(line: l, picked: l.kind != 3 && pickedLine(box, side, side == "LEFT" ? l.old : l.new)) { shift in
-            rv.cursor[id] = i
-            rv.pick(id, f, l, side: side, shift: shift)
-          }
-          .id(dr.starts.contains(l.id) ? "chg:\(f.path):\(l.id)" : "row:\(f.path):\(l.id)")
-        }
-        if l.kind < 3, has(threads, drafts, box, side: side, line: l) {
-          LineNotes(rv: rv, store: store, id: id, file: f, threads: on(threads, side, l), drafts: on(drafts, side, l), box: at(box, side, l), parsed: p)
-        }
+    ForEach(split ? dr.two : dr.one) { b in
+      switch b.kind {
+      case .fold(let l): FoldRow(line: l) { up, all in reveal(f, l.fold!, up: up, all: all) }
+      case .code(let c): run(c, b.id, f, i, p, threads: threads, drafts: drafts, box: box)
       }
     }
+  }
+
+  /// A piece of a run of code, up to and including a line with comments under it.
+  private struct Piece: Identifiable {
+    let lo: Int, hi: Int
+    let note: (side: String, line: DiffLine)?
+    var id: Int { lo }
+  }
+
+  /// One run of code, cut after each line that has comments or a comment box under it, with those under it.
+  @ViewBuilder private func run(_ c: CodeChunk, _ key: String, _ f: DiffFile, _ i: Int, _ p: Parsed, threads: [PRDetail.Thread], drafts: [Draft], box: Spot?) -> some View {
+    ForEach(pieces(c, threads, drafts, box)) { piece in
+      CodeBlock(chunk: c, range: piece.lo..<piece.hi, picked: picked(c, piece.lo..<piece.hi, box)) { r, side, shift in
+        guard let line = c.split ? (side == "LEFT" ? c.pairs[r].left : c.pairs[r].right) : c.lines[r] else { return }
+        rv.cursor[id] = i
+        rv.pick(id, f, line, side: side, shift: shift)
+      }
+      .padding(.top, z(-8))
+      .id(piece.lo == 0 ? key : "\(key)+\(piece.lo)")
+      if let n = piece.note {
+        LineNotes(rv: rv, store: store, id: id, file: f, threads: on(threads, n.side, n.line), drafts: on(drafts, n.side, n.line), box: at(box, n.side, n.line), parsed: p)
+      }
+    }
+  }
+
+  private func pieces(_ c: CodeChunk, _ ts: [PRDetail.Thread], _ xs: [Draft], _ box: Spot?) -> [Piece] {
+    guard !ts.isEmpty || !xs.isEmpty || box != nil else { return [Piece(lo: 0, hi: c.count, note: nil)] }
+    var out: [Piece] = [], lo = 0
+    for r in 0..<c.count {
+      let note: (side: String, line: DiffLine)?
+      if c.split { note = mark(c.pairs[r], ts, xs, box) } else {
+        let l = c.lines[r], side = l.kind == 2 ? "LEFT" : "RIGHT"
+        note = l.kind < 3 && has(ts, xs, box, side: side, line: l) ? (side, l) : nil
+      }
+      if let note { out.append(Piece(lo: lo, hi: r + 1, note: note)); lo = r + 1 }
+    }
+    if lo < c.count { out.append(Piece(lo: lo, hi: c.count, note: nil)) }
+    return out
+  }
+
+  /// The rows of a piece inside the lines picked for a comment: row × 2, and + 1 for a right half.
+  private func picked(_ c: CodeChunk, _ r: Range<Int>, _ box: Spot?) -> Set<Int> {
+    guard box != nil else { return [] }
+    var out: Set<Int> = []
+    for k in r {
+      if c.split {
+        if let l = c.pairs[k].left, l.kind < 3, pickedLine(box, "LEFT", l.old) { out.insert(k * 2) }
+        if let l = c.pairs[k].right, l.kind < 3, pickedLine(box, "RIGHT", l.new) { out.insert(k * 2 + 1) }
+      } else {
+        let l = c.lines[k], side = l.kind == 2 ? "LEFT" : "RIGHT"
+        if l.kind < 3, pickedLine(box, side, lineNo(side, l)) { out.insert(k * 2) }
+      }
+    }
+    return out
   }
 
   /// The side of a side by side row that has comments under it. A line both sides share counts once, as the new one.
@@ -1207,106 +1240,6 @@ struct FileHead: View {
     .opacity(state == "VIEWED" && !open ? 0.7 : 1)
     // Solid, so the code that scrolls under a header stuck at the top does not show through it.
     .background(Color(nsColor: Tone.desk))
-  }
-}
-
-/// One line of the diff. Pointing at it shows the + that opens a comment on it.
-struct DiffRow: View {
-  let line: DiffLine
-  var picked = false
-  var one = false  // a file read whole, not a diff: one column of line numbers
-  var comment: ((Bool) -> Void)? = nil  // shift held: a range
-  @StateObject private var h = Box(false)
-
-  var body: some View {
-    if line.kind == 3 {
-      Text(line.text).font(.system(size: Zoom.s * 10.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1)
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, z(10)).frame(height: z(22))
-        .background(Color.primary.opacity(0.05))
-        .padding(.top, z(-8))
-    } else {
-      HStack(alignment: .firstTextBaseline, spacing: z(0)) {
-        if !one { Text(line.old > 0 ? String(line.old) : "").frame(width: z(36), alignment: .trailing) }
-        Text(line.new > 0 ? String(line.new) : "").frame(width: z(one ? 44 : 36), alignment: .trailing)
-        Text(line.kind == 1 ? "+" : (line.kind == 2 ? "−" : " ")).frame(width: z(18))
-          .foregroundStyle(line.kind == 1 ? Status.approved.color : Status.blocked.color)
-        Text(line.rich ?? AttributedString(line.text)).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .font(.system(size: Zoom.s * 11.5, design: .monospaced)).foregroundStyle(.tertiary)
-      .padding(.vertical, z(1.5)).padding(.trailing, z(8))
-      .background(picked ? Color.accentColor.opacity(0.16) : line.kind == 1 ? Status.approved.color.opacity(0.15) : (line.kind == 2 ? Status.blocked.color.opacity(0.15) : Tone.well))
-      // A thin strip at the edge, as editors mark changed lines in their gutter.
-      .overlay(alignment: .leading) { if line.kind == 1 || line.kind == 2 { Rectangle().fill(line.kind == 1 ? Status.approved.color : Status.blocked.color).frame(width: z(3)) } }
-      .overlay(alignment: .leading) { if h.v, comment != nil { PlusMark { comment?(NSEvent.modifierFlags.contains(.shift)) } } }
-      .contentShape(Rectangle())
-      .onHover { Hover.set(h, $0) }
-      .padding(.top, z(-8))
-    }
-  }
-}
-
-/// The small blue + at the start of a line, under the pointer.
-struct PlusMark: View {
-  let run: () -> Void
-  var body: some View {
-    Button(action: run) {
-      Image(systemName: "plus").font(.system(size: Zoom.s * 9, weight: .heavy)).foregroundStyle(.white)
-        .frame(width: z(17), height: z(17)).background(RoundedRectangle(cornerRadius: z(5)).fill(Color.accentColor))
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain).padding(.leading, z(3))
-    .help("Comment on this line. Shift-click a second line for a range.")
-  }
-}
-
-/// One row of the side by side view: the old line at the left, the new one at the right.
-struct SplitRow: View {
-  let pair: Pair
-  let picked: (String, Int) -> Bool
-  let comment: (String, DiffLine, Bool) -> Void
-
-  var body: some View {
-    if let l = pair.left, l.kind == 3 {
-      DiffRow(line: l)
-    } else {
-      HStack(spacing: 0) {
-        Half(line: pair.left, side: "LEFT", picked: pair.left.map { picked("LEFT", $0.old) } ?? false, comment: comment)
-        Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1)
-        Half(line: pair.right, side: "RIGHT", picked: pair.right.map { picked("RIGHT", $0.new) } ?? false, comment: comment)
-      }
-      .fixedSize(horizontal: false, vertical: true)
-      .padding(.top, z(-8))
-    }
-  }
-
-  private struct Half: View {
-    let line: DiffLine?
-    let side: String
-    let picked: Bool
-    let comment: (String, DiffLine, Bool) -> Void
-    @StateObject private var h = Box(false)
-
-    var body: some View {
-      let n = line.map { side == "LEFT" ? $0.old : $0.new } ?? 0
-      let changed = line.map { side == "LEFT" ? $0.kind == 2 : $0.kind == 1 } ?? false
-      let color = side == "LEFT" ? Status.blocked.color : Status.approved.color
-      HStack(alignment: .firstTextBaseline, spacing: z(0)) {
-        Text(n > 0 ? String(n) : "").frame(width: z(36), alignment: .trailing).foregroundStyle(.tertiary)
-        Text(changed ? (side == "LEFT" ? "−" : "+") : " ").frame(width: z(16)).foregroundStyle(color)
-        Text(line.map { $0.rich ?? AttributedString($0.text) } ?? "").fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }
-      .font(.system(size: Zoom.s * 11.5, design: .monospaced))
-      .padding(.vertical, z(1.5)).padding(.trailing, z(6))
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .background(picked ? Color.accentColor.opacity(0.16) : line == nil ? Color.primary.opacity(0.04) : changed ? color.opacity(0.15) : Tone.well)
-      .overlay(alignment: .leading) {
-        if h.v, let line, n > 0 { PlusMark { comment(side, line, NSEvent.modifierFlags.contains(.shift)) } }
-      }
-      .contentShape(Rectangle())
-      .onHover { Hover.set(h, $0) }
-    }
   }
 }
 

@@ -569,6 +569,8 @@ struct Drawn {
   var lines: [DiffLine]
   var pairs: [Pair]
   var starts: Set<Int>  // the first line of each change: where n and p land
+  var one: [CodeBlocks.Block] = []  // the lines cut into runs of code, in one column
+  var two: [CodeBlocks.Block] = []  // and side by side
 }
 
 @MainActor final class DrawnCache {
@@ -582,9 +584,21 @@ struct Drawn {
     var starts: Set<Int> = []
     var before: UInt8 = 0
     for l in lines { if (l.kind == 1 || l.kind == 2) && before != 1 && before != 2 { starts.insert(l.id) }; before = l.kind }
-    let d = Drawn(lines: lines, pairs: DiffFile.pair(lines), starts: starts)
+    var d = Drawn(lines: lines, pairs: DiffFile.pair(lines), starts: starts)
+    d.one = CodeBlocks.cut(d, path: f.path, split: false)
+    d.two = CodeBlocks.cut(d, path: f.path, split: true)
     items[slot] = (key, d)
     return d
+  }
+
+  /// A whole file read to look around the changes, in runs of code, kept while it is the same file at the same commit.
+  private var wholes: [String: [CodeChunk]] = [:]
+  func whole(_ key: String, _ make: () -> [DiffLine]) -> [CodeChunk] {
+    if let hit = wholes[key] { return hit }
+    if wholes.count > 8 { wholes.removeAll() }
+    let c = CodeBlocks.whole(make())
+    wholes[key] = c
+    return c
   }
 }
 
