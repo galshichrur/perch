@@ -82,8 +82,6 @@ document.readyState==="loading"?document.addEventListener("DOMContentLoaded",rea
 <ul><li>It has no Dock icon. Three small dots sit in the menu bar.</li><li>One click on the dots opens the window. One more click closes it.</li><li><b>Option-Space</b> opens it from any app.</li><li>A small pill drops in under the menu bar when a review arrives. An approval gets confetti.</li><li>It uses 0% CPU while idle.</li></ul>
 <h2 id="how-fast-it-knows">How fast it knows</h2>
 <p>Every 4 seconds Perch asks GitHub one small question: has the list changed? While nothing changed, GitHub answers with an empty reply that does not count against your rate limit. When something did change, Perch reads the list again. A new review shows within a few seconds.</p>
-<h2 id="links-open-in-perch">Links open in Perch</h2>
-<p>Click a pull request link in Slack, Mail or anywhere on your Mac, and it opens inside Perch instead of the browser. Every other link goes to your normal browser. You can turn this off in Settings.</p>
 <h2 id="what-it-needs">What it needs</h2>
 <ul><li>macOS 14 or later, on Apple silicon or Intel</li><li>The GitHub CLI, signed in. The first start checks for it and helps you install it.</li><li>One or more repositories on github.com. GitHub Enterprise is not supported yet.</li></ul>
   <h2 id="questions">Questions</h2>
@@ -95,7 +93,7 @@ document.readyState==="loading"?document.addEventListener("DOMContentLoaded",rea
   <img src="../img/icon-128.png" width="64" height="64" alt="">
   <h2>Get Perch</h2>
   <button class="cmdbar" type="button" data-copy="curl -fsSL https://perchgit.com/install.sh | sh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg><code>curl -fsSL https://perchgit.com/install.sh | sh</code><span>Copy</span></button>
-  <p class="fine">Version 2.2.3. Free and open source. <a href="../install/">Other ways to install</a></p>
+  <p class="fine">Version 2.3.0. Free and open source. <a href="../install/">Other ways to install</a></p>
 </section>
 </main>
 <footer>
