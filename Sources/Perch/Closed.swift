@@ -31,19 +31,17 @@ extension PRStore {
     query($q:String!,$after:String){search(query:$q,type:ISSUE,first:30,after:$after){issueCount pageInfo{hasNextPage endCursor}
     nodes{... on PullRequest{number title url merged mergedAt closedAt repository{nameWithOwner}}}}}
     """
-    var args = ["api", "graphql", "-f", "query=\(query)", "-f", "q=\(Repos.query) is:pr is:closed author:\(Config.author) sort:updated-desc"]
-    if more, let c = closedCursor { args += ["-f", "after=\(c)"] }
-    let r = await run(Config.gh, args)
-    guard r.ok, let root = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any],
-          let search = (root["data"] as? [String: Any])?["search"] as? [String: Any],
+    var vars: [String: Any] = ["q": "\(Repos.query) is:pr is:closed author:\(Config.author) sort:updated-desc"]
+    if more, let c = closedCursor { vars["after"] = c }
+    guard let data = await GitHub.graphql(query, vars),
+          let search = data["search"] as? [String: Any],
           let nodes = search["nodes"] as? [[String: Any]] else { return }
-    let iso = ISO8601DateFormatter()
     let page = nodes.compactMap { o -> ClosedPR? in
       guard let num = o["number"] as? Int, let repo = Repos.named((o["repository"] as? [String: Any])?["nameWithOwner"] as? String) else { return nil }
       let n = Repos.id(repo, num)
       let when = (o["mergedAt"] as? String) ?? (o["closedAt"] as? String) ?? ""
       return ClosedPR(id: n, title: clean(o["title"] as? String ?? ""), url: o["url"] as? String ?? "",
-                      merged: o["merged"] as? Bool ?? false, at: iso.date(from: when) ?? .distantPast)
+                      merged: o["merged"] as? Bool ?? false, at: fastISO8601(when) ?? .distantPast)
     }
     closedTotal = search["issueCount"] as? Int ?? page.count
     let info = search["pageInfo"] as? [String: Any]

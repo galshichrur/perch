@@ -75,15 +75,52 @@ setup_fixtures() {
   configure_bench_defaults "$common_info"
 }
 
-# Run PerchBench in isolated home + T3CODE_HOME
+# Run PerchBench in isolated home + T3CODE_HOME (auto-starts local mock GitHub HTTP API when fixture has mock_gql.json)
 run_iso() {
   local iso_home="$1"
   shift
-  CFFIXED_USER_HOME="$iso_home" \
-  HOME="$iso_home" \
-  T3CODE_HOME="$BENCH_ROOT/common/t3" \
-  PERCH_BARE=1 \
-  "$BENCH_BIN" "$@"
+  local mock_pid=""
+  local api_url=""
+  local gh_tok=""
+  local support_dir="$iso_home/Library/Application Support/Perch"
+  if [[ -f "$support_dir/mock_gql.json" ]]; then
+    local port_file="$BENCH_ROOT/mock_port_$$"
+    rm -f "$port_file"
+    python3 "$ROOT_DIR/scripts/lib/mock_gh_api.py" "$support_dir" > "$port_file" 2>/dev/null &
+    mock_pid=$!
+    for _ in $(seq 1 50); do
+      [[ -s "$port_file" ]] && break
+      sleep 0.02
+    done
+    local port
+    port="$(cat "$port_file" 2>/dev/null || true)"
+    rm -f "$port_file"
+    if [[ -n "$port" ]]; then
+      api_url="http://127.0.0.1:$port"
+      gh_tok="gho_mock_bench_token_0000000000000000000"
+    fi
+  fi
+  local rc=0
+  if [[ -n "$api_url" ]]; then
+    CFFIXED_USER_HOME="$iso_home" \
+    HOME="$iso_home" \
+    T3CODE_HOME="$BENCH_ROOT/common/t3" \
+    PERCH_BARE=1 \
+    GITHUB_API_URL="$api_url" \
+    GH_TOKEN="$gh_tok" \
+    "$BENCH_BIN" "$@" || rc=$?
+  else
+    CFFIXED_USER_HOME="$iso_home" \
+    HOME="$iso_home" \
+    T3CODE_HOME="$BENCH_ROOT/common/t3" \
+    PERCH_BARE=1 \
+    "$BENCH_BIN" "$@" || rc=$?
+  fi
+  if [[ -n "$mock_pid" ]]; then
+    kill "$mock_pid" 2>/dev/null || true
+    wait "$mock_pid" 2>/dev/null || true
+  fi
+  return $rc
 }
 
 # Run launch_probe on PerchBench in isolated home
@@ -91,10 +128,48 @@ probe_iso() {
   local iso_home="$1"
   local probe_args="$2"
   shift 2
-  # shellcheck disable=SC2086
-  CFFIXED_USER_HOME="$iso_home" \
-  HOME="$iso_home" \
-  T3CODE_HOME="$BENCH_ROOT/common/t3" \
-  PERCH_BARE=1 \
-  "$PROBE_BIN" $probe_args -- "$BENCH_BIN" "$@"
+  local mock_pid=""
+  local api_url=""
+  local gh_tok=""
+  local support_dir="$iso_home/Library/Application Support/Perch"
+  if [[ -f "$support_dir/mock_gql.json" ]]; then
+    local port_file="$BENCH_ROOT/mock_port_probe_$$"
+    rm -f "$port_file"
+    python3 "$ROOT_DIR/scripts/lib/mock_gh_api.py" "$support_dir" > "$port_file" 2>/dev/null &
+    mock_pid=$!
+    for _ in $(seq 1 50); do
+      [[ -s "$port_file" ]] && break
+      sleep 0.02
+    done
+    local port
+    port="$(cat "$port_file" 2>/dev/null || true)"
+    rm -f "$port_file"
+    if [[ -n "$port" ]]; then
+      api_url="http://127.0.0.1:$port"
+      gh_tok="gho_mock_bench_token_0000000000000000000"
+    fi
+  fi
+  local rc=0
+  if [[ -n "$api_url" ]]; then
+    # shellcheck disable=SC2086
+    CFFIXED_USER_HOME="$iso_home" \
+    HOME="$iso_home" \
+    T3CODE_HOME="$BENCH_ROOT/common/t3" \
+    PERCH_BARE=1 \
+    GITHUB_API_URL="$api_url" \
+    GH_TOKEN="$gh_tok" \
+    "$PROBE_BIN" $probe_args -- "$BENCH_BIN" "$@" || rc=$?
+  else
+    # shellcheck disable=SC2086
+    CFFIXED_USER_HOME="$iso_home" \
+    HOME="$iso_home" \
+    T3CODE_HOME="$BENCH_ROOT/common/t3" \
+    PERCH_BARE=1 \
+    "$PROBE_BIN" $probe_args -- "$BENCH_BIN" "$@" || rc=$?
+  fi
+  if [[ -n "$mock_pid" ]]; then
+    kill "$mock_pid" 2>/dev/null || true
+    wait "$mock_pid" 2>/dev/null || true
+  fi
+  return $rc
 }

@@ -142,9 +142,13 @@ final class LocalWorks: ObservableObject {
           let key = "\(repo)|\(b)|\(head)"
           var has = known[key] ?? learned[key]
           if has == nil {
-            let r = await run(Config.gh, ["pr", "list", "--repo", repo, "--head", b, "--state", "all", "--json", "number", "--limit", "1"], timeout: 30)
-            has = r.ok ? r.out.contains("number") : nil
-            if let has { learned[key] = has }
+            let owner = String(repo.split(separator: "/").first ?? "")
+            let enc = "\(owner):\(b)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? b
+            let res = await GitHub.rest("repos/\(repo)/pulls?head=\(enc)&state=all&per_page=1")
+            if res.status == 200, let d = res.data, let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] {
+              has = !arr.isEmpty
+              learned[key] = has
+            }
           }
           guard has == false else { continue }
           let dirty = checkout[b] == nil ? 0 : LocalWorks.git(f, ["status", "--porcelain"]).split(separator: "\n").count
@@ -164,9 +168,11 @@ final class LocalWorks: ObservableObject {
           let key = "\(repo)|\(p[0])"
           var has = unpushed.contains(p[0]) ? false : known[key] ?? learned[key]
           if has == nil {
-            let r = await run(Config.gh, ["api", "repos/\(repo)/commits/\(p[0])/pulls", "--jq", "length"], timeout: 30)
-            has = r.ok ? (Int(r.out.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 1) > 0 : nil
-            if let has { learned[key] = has }
+            let res = await GitHub.rest("repos/\(repo)/commits/\(p[0])/pulls")
+            if res.status == 200, let d = res.data, let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] {
+              has = !arr.isEmpty
+              learned[key] = has
+            }
           }
           guard has == false else { continue }
           let w = LocalWork(kind: .unchecked, repo: repo, folder: root, branch: main, title: p[3], ahead: 0, dirty: 0,
@@ -194,13 +200,15 @@ final class LocalWorks: ObservableObject {
       let pushed = await run("/usr/bin/git", ["-C", w.folder, "push", "-u", "origin", w.branch], timeout: 120, mergeErr: true)
       guard pushed.ok else { store.flash("Could not push \(w.branch)"); Feel.play(.failed); return }
       // Checked is exactly what was pushed: the branch, against the one base the pull request goes to.
-      let (files, base) = await Task.detached { () -> ([DiffFile]?, String) in
+      let (files, base, commitLog) = await Task.detached { () -> ([DiffFile]?, String, String) in
         let base = PerchMCP.base(w.folder)
-        return (PerchMCP.committed(w.folder, ref: w.branch, base: base), base)
+        let files = PerchMCP.committed(w.folder, ref: w.branch, base: base)
+        let log = LocalWorks.git(w.folder, ["log", "--format=- %s", "\(base)..\(w.branch)"])
+        return (files, base, log)
       }.value
       let report = files.map { PerchMCP.report($0, base: base, loose: 0) } ?? "Perch could not read the change against \(base)."
       let proof = Proof.fromDiff(files ?? [])
-      let body = LocalWorks.git(w.folder, ["log", "--format=- %s", "\(base)..\(w.branch)"]) + "\n\n### Perch's check\n\n```\n" + report + "\n```\n"
+      let body = commitLog + "\n\n### Perch's check\n\n```\n" + report + "\n```\n"
       let made = await run(Config.gh, ["pr", "create", "--repo", w.repo, "--head", w.branch, "--title", w.title, "--body", body], timeout: 60, mergeErr: true, cwd: w.folder)
       guard made.ok else { store.flash("Could not open the pull request: " + String(made.out.prefix(80)), for: 5); Feel.play(.failed); return }
       // Lands by itself only on a check that ran, with no test weakened, no change to how checks run, no one-way door.

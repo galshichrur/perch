@@ -52,13 +52,27 @@ final class Writers: ObservableObject {
     scanning = true
     last = Date()
     let owned = own, before = seen
-    // Each pull request's folders, read here on the main thread where the project list lives.
+    // Pre-index [branch: [folders]] once per repo instead of scanning worktrees per PR.
     var places: [(id: Int, repo: String, head: String, folders: [String], main: String)] = []
+    var repoIndex: [String: (main: String, byBranch: [String: [String]])] = [:]
     for pr in mine {
-      let main = Config.localRepo(pr.repo)
-      guard !main.isEmpty else { continue }
-      let folders = ([main] + Scan.worktrees(of: main)).filter { Scan.branch(of: $0) == pr.head }
-      places.append((pr.id, pr.repo, pr.head, folders, main))
+      let entry: (main: String, byBranch: [String: [String]])
+      if let cached = repoIndex[pr.repo] {
+        entry = cached
+      } else {
+        let main = Config.localRepo(pr.repo)
+        var map: [String: [String]] = [:]
+        if !main.isEmpty {
+          for f in [main] + Scan.worktrees(of: main) {
+            let br = Scan.branch(of: f)
+            if !br.isEmpty { map[br, default: []].append(f) }
+          }
+        }
+        entry = (main, map)
+        repoIndex[pr.repo] = entry
+      }
+      guard !entry.main.isEmpty else { continue }
+      places.append((pr.id, pr.repo, pr.head, entry.byBranch[pr.head] ?? [], entry.main))
     }
     Task.detached(priority: .utility) {
       var found: [Int: AgentSession] = [:]
@@ -85,13 +99,22 @@ final class Writers: ObservableObject {
   /// For each branch, the newest session of any of these agents that worked in one of its folders while the
   /// branch had work: from an hour before its first commit on. One agent process each, asked about every folder.
   nonisolated static func find(_ places: [(id: Int, main: String, head: String, folders: [String])], kinds: [AgentKind]) async -> [Int: AgentSession] {
+    guard !kinds.isEmpty, !places.isEmpty else { return [:] }
+    // Compute branch start dates ONCE per (main, head) outside the agent kind loop.
+    var starts: [String: Date] = [:]
+    for p in places {
+      let k = p.main + "|" + p.head
+      if starts[k] == nil {
+        starts[k] = branchStart(p.main, p.head).map { $0.addingTimeInterval(-3600) } ?? .distantPast
+      }
+    }
     var found: [Int: AgentSession] = [:]
     for kind in kinds {
       guard let c = await ACPConn.open(kind) else { continue }
       defer { c.close() }
       guard c.canList else { continue }
       for p in places {
-        let since = branchStart(p.main, p.head).map { $0.addingTimeInterval(-3600) } ?? .distantPast
+        let since = starts[p.main + "|" + p.head] ?? .distantPast
         for f in p.folders {
           guard let s = await c.sessions(cwd: f).first(where: { $0.updated >= since && same($0.cwd, f) }) else { continue }
           if (found[p.id]?.updated ?? .distantPast) < s.updated { found[p.id] = s }

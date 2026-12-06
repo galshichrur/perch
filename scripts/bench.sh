@@ -180,7 +180,7 @@ rm -rf "$DET_STRESS_DIR" && mkdir -p "$DET_STRESS_DIR"
 GH_COUNT_FILE="$BENCH_ROOT/gh_detail_count.txt"
 rm -f "$GH_COUNT_FILE"
 PERCH_GH_COUNT_FILE="$GH_COUNT_FILE" run_iso "$BENCH_ROOT/stress_detail" --app --detailtest "$DET_STRESS_DIR" >/dev/null 2>&1 || true
-GH_DETAIL_SPAWNS=$(wc -l < "$GH_COUNT_FILE" 2>/dev/null | tr -d ' ' || echo 0)
+if [[ -f "$GH_COUNT_FILE" ]]; then GH_DETAIL_SPAWNS=$(wc -l < "$GH_COUNT_FILE" | tr -d ' '); else GH_DETAIL_SPAWNS=0; fi
 
 read -r STRESS_READAHEAD_S STRESS_OPEN_MS STRESS_FILES_MS STRESS_BACK_MS STRESS_DIFF_SCROLL_MED STRESS_DIFF_SCROLL_WORST STRESS_DIFF_OVER16 <<<"$(python3 - "$DET_STRESS_DIR/report.txt" <<'PY'
 import re, sys, os

@@ -55,11 +55,22 @@ import SwiftUI
   // MARK: Reading
 
   nonisolated private static let git = "/usr/bin/git"
+  private static let hasLock = NSLock()
+  nonisolated(unsafe) private static var hasCache: [String: Bool] = [:]
 
-  /// True when the copy on this Mac has the commit, so git can answer without the network.
+  /// True when the copy on this Mac has the commit, so git can answer without the network. Cached per `(local, sha)`.
   nonisolated private static func has(_ local: String, _ sha: String) async -> Bool {
     guard !local.isEmpty else { return false }
-    return await run(git, ["-C", local, "cat-file", "-e", sha + "^{commit}"], timeout: 10).ok
+    let key = local + "|" + sha
+    hasLock.lock()
+    if let hit = hasCache[key] { hasLock.unlock(); return hit }
+    hasLock.unlock()
+    let ok = await run(git, ["-C", local, "cat-file", "-e", sha + "^{commit}"], timeout: 10).ok
+    hasLock.lock()
+    if hasCache.count > 256 { hasCache.removeAll(keepingCapacity: true) }
+    hasCache[key] = ok
+    hasLock.unlock()
+    return ok
   }
 
   nonisolated private static func readList(_ repo: String, _ sha: String, local: String) async -> ([String]?, String?) {

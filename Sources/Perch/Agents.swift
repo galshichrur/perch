@@ -81,22 +81,21 @@ extension T3 {
     var st: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { return [] }
     defer { sqlite3_finalize(st) }
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     func text(_ i: Int32) -> String { sqlite3_column_text(st, i).map { String(cString: $0) } ?? "" }
     var order: [String] = [], head: [String: (String, Date, Bool)] = [:], agents: [String: [Agent]] = [:]
     while sqlite3_step(st) == SQLITE_ROW {
       let chat = text(0)
-      if head[chat] == nil { order.append(chat); head[chat] = (text(1), iso.date(from: text(2)) ?? .distantPast, sqlite3_column_int(st, 3) != 0) }
+      if head[chat] == nil { order.append(chat); head[chat] = (text(1), fastISO8601(text(2)) ?? .distantPast, sqlite3_column_int(st, 3) != 0) }
       var refs: [Agent.Ref] = []
-      if let list = try? JSONSerialization.jsonObject(with: Data(text(10).utf8)) as? [[String: Any]] {
+      let prJson = text(10)
+      if !prJson.isEmpty, let list = try? JSONSerialization.jsonObject(with: Data(prJson.utf8)) as? [[String: Any]] {
         for p in list { if let r = p["repository"] as? String, let n = p["number"] as? Int { refs.append(.init(repo: r, number: n)) } }
       }
-      if refs.isEmpty { refs = links(in: text(11)) }
+      if refs.isEmpty { let res = text(11); if !res.isEmpty { refs = links(in: res) } }
       let state: Agent.State = switch text(5) { case "completed": .done; case "failed": .failed; case "cancelled", "interrupted": .stopped; default: .working }
       let title = text(8).trimmingCharacters(in: .whitespacesAndNewlines)
       agents[chat, default: []].append(Agent(id: text(4), title: title.isEmpty ? "Agent" : title, model: modelName(text(9)), state: state,
-                                             started: iso.date(from: text(6)) ?? .distantPast, ended: iso.date(from: text(7)), prs: refs))
+                                             started: fastISO8601(text(6)) ?? .distantPast, ended: fastISO8601(text(7)), prs: refs))
     }
     return order.map { Crew(id: $0, title: head[$0]!.0.isEmpty ? "Chat" : head[$0]!.0, updated: head[$0]!.1, working: head[$0]!.2, agents: agents[$0] ?? []) }
   }

@@ -20,8 +20,16 @@ enum T3 {
       ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".t3")
   }
   static var dir: URL { home.appendingPathComponent("userdata") }
-  /// True when some app on this Mac opens T3 Code's links.
-  static let installed = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "t3code://threads")!) != nil
+  /// Fast check without LaunchServices XPC round-trip when T3 Code's DB or app bundle is present on disk.
+  static let installed: Bool = {
+    let fm = FileManager.default
+    if fm.fileExists(atPath: dir.appendingPathComponent("statev2.sqlite").path)
+      || fm.fileExists(atPath: "/Applications/T3 Code (Beta).app")
+      || fm.fileExists(atPath: "/Applications/T3 Code.app") {
+      return true
+    }
+    return NSWorkspace.shared.urlForApplication(toOpen: URL(string: "t3code://threads")!) != nil
+  }()
 
   /// The bundled `t3` command, when it is on this Mac. It is how Perch speaks to a chat: nothing else does.
   static var cli: String? {
@@ -110,23 +118,72 @@ enum T3 {
     var st: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { return [:] }
     defer { sqlite3_finalize(st) }
-    let iso = ISO8601DateFormatter()
-    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
     func text(_ i: Int32) -> String { sqlite3_column_text(st, i).map { String(cString: $0) } ?? "" }
     let want = repo.lowercased()
     let byHead = Dictionary(heads.filter { !["main", "master", "develop"].contains($0.value) }.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
     var out: [Int: [Chat]] = [:]
     while sqlite3_step(st) == SQLITE_ROW {
-      let chat = Chat(id: text(0), title: text(1), updated: iso.date(from: text(2)) ?? .distantPast,
+      let chat = Chat(id: text(0), title: text(1), updated: fastISO8601(text(2)) ?? .distantPast,
                       working: sqlite3_column_int(st, 6) != 0, archived: sqlite3_column_int(st, 3) != 0)
       var numbers: Set<Int> = []
-      if let list = try? JSONSerialization.jsonObject(with: Data(text(4).utf8)) as? [[String: Any]] {
+      let prJson = text(4)
+      if !prJson.isEmpty, let list = try? JSONSerialization.jsonObject(with: Data(prJson.utf8)) as? [[String: Any]] {
         for p in list where (p["repository"] as? String)?.lowercased() == want { if let n = p["number"] as? Int, heads[n] != nil { numbers.insert(n) } }
       }
-      if let n = byHead[text(5)] { numbers.insert(n) }
+      let br = text(5)
+      if !br.isEmpty, let n = byHead[br] { numbers.insert(n) }
       for n in numbers { out[n, default: []].append(chat) }
     }
     // The one that is working first, then the one touched last. Put-away chats go to the end.
+    return out.mapValues { $0.sorted { ($0.working ? 0 : 1, $0.archived ? 1 : 0, $1.updated) < ($1.working ? 0 : 1, $1.archived ? 1 : 0, $0.updated) } }
+  }
+  /// Single-connection batch read across multiple repositories.
+  static func chatsBatch(_ lists: [(repo: String, heads: [Int: String])]) -> [Int: [Chat]] {
+    let active = lists.filter { !$0.heads.isEmpty }
+    guard !active.isEmpty, installed else { return [:] }
+    let file = dir.appendingPathComponent("statev2.sqlite").path
+    guard FileManager.default.fileExists(atPath: file) else { return [:] }
+    var db: OpaquePointer?
+    guard sqlite3_open_v2(file, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { return [:] }
+    defer { sqlite3_close(db) }
+    sqlite3_busy_timeout(db, 300)
+    let sql = """
+    select t.thread_id, t.title, t.updated_at, t.archived_at is not null,
+      json_extract(t.payload_json,'$.pullRequests'), json_extract(t.payload_json,'$.branch'),
+      exists(select 1 from orchestration_v2_projection_runs r where r.thread_id = t.thread_id and r.status in ('running','starting','queued','preparing','waiting'))
+    from orchestration_v2_projection_threads t
+    where t.deleted_at is null and json_extract(t.payload_json,'$.lineage.parentThreadId') is null
+      and (json_type(t.payload_json,'$.pullRequests[0]') is not null or json_extract(t.payload_json,'$.branch') is not null)
+    """
+    var st: OpaquePointer?
+    guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK, let st else { return [:] }
+    defer { sqlite3_finalize(st) }
+    func text(_ i: Int32) -> String { sqlite3_column_text(st, i).map { String(cString: $0) } ?? "" }
+    var repoHeads: [String: (repo: String, heads: [Int: String])] = [:]
+    var byHead: [String: [Int]] = [:]
+    for (repo, heads) in active {
+      repoHeads[repo.lowercased()] = (repo, heads)
+      for (num, br) in heads where !["main", "master", "develop"].contains(br) {
+        byHead[br, default: []].append(Repos.id(repo, num))
+      }
+    }
+    var out: [Int: [Chat]] = [:]
+    while sqlite3_step(st) == SQLITE_ROW {
+      let chat = Chat(id: text(0), title: text(1), updated: fastISO8601(text(2)) ?? .distantPast,
+                      working: sqlite3_column_int(st, 6) != 0, archived: sqlite3_column_int(st, 3) != 0)
+      var ids: Set<Int> = []
+      let prJson = text(4)
+      if !prJson.isEmpty, let list = try? JSONSerialization.jsonObject(with: Data(prJson.utf8)) as? [[String: Any]] {
+        for p in list {
+          guard let r = (p["repository"] as? String)?.lowercased(), let entry = repoHeads[r],
+                let n = p["number"] as? Int, entry.heads[n] != nil else { continue }
+          ids.insert(Repos.id(entry.repo, n))
+        }
+      }
+      let br = text(5)
+      if !br.isEmpty, let matched = byHead[br] { for id in matched { ids.insert(id) } }
+      for id in ids { out[id, default: []].append(chat) }
+    }
     return out.mapValues { $0.sorted { ($0.working ? 0 : 1, $0.archived ? 1 : 0, $1.updated) < ($1.working ? 0 : 1, $1.archived ? 1 : 0, $0.updated) } }
   }
 }
@@ -201,11 +258,7 @@ extension PRStore {
     // Each repository on its own: T3 Code records a pull request by its repository and number.
     let lists = Repos.all.map { repo in (repo, Dictionary(lastList.filter { $0.repo == repo }.map { ($0.number, $0.head) }, uniquingKeysWith: { a, _ in a })) }
     Task.detached(priority: .utility) {
-      var found: [Int: [Chat]] = [:]
-      for (repo, heads) in lists where !heads.isEmpty {
-        for (n, chats) in T3.chats(repo: repo, heads: heads) { found[Repos.id(repo, n)] = chats }
-      }
-      let all = found
+      let all = T3.chatsBatch(lists)
       await MainActor.run { if self.chats != all { self.chats = all } }
     }
   }

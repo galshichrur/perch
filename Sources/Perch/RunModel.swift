@@ -260,8 +260,9 @@ final class RunStore: ObservableObject {
   /// checkout that holds it. A clone of a project's repository somewhere else on the disk counts as that
   /// project's. Whatever is left and runs from a folder of the user's is a dev server of no project.
   nonisolated static func find(_ projects: [Project]) -> (mine: [String: [Server]], others: [Server]) {
-    let all = Scan.listeners()
-    let wins = Scan.named("Electron")
+    let scan = Scan.listenersAndNamed("Electron")
+    let all = scan.listeners
+    let wins = scan.named
     var roots: [(project: String, root: String)] = []
     var origins: [String: String] = [:]
     for p in projects {

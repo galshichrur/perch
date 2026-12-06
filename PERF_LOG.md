@@ -88,6 +88,31 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 3 — Subprocess Elimination (Direct HTTP/2 GitHub API), Fast ISO8601, Single-Pass UID-Filtered `Scan`, Zero-Fork `.git` & Batched SQLite
+- **Profiled Bottlenecks:**
+  1. `PRStore.refresh()`, `openMine()`, `checkAccess()`, `loadStacks()`, `reviewerItems()`, `cheerIfMerged()`, `Closed`, and `Finish` spawned `gh` CLI subprocesses (**7 `gh` forks** during `--detailtest` alone) instead of reusing `GitHub.session` HTTP/2.
+  2. `PerchMCP.check` (`--check`, 281 ms) spawned up to 5 sequential `/usr/bin/git` subprocesses.
+  3. `T3.installed` executed a synchronous LaunchServices XPC round-trip (~40–50 ms on every launch / `--chats` / `--crews`); `T3.chats` & `T3.crews` allocated `ISO8601DateFormatter` per query; `loadChats` opened SQLite once per repo.
+  4. `RunStore.find` walked `proc_listallpids` twice (`Scan.listeners()` + `Scan.named("Electron")`) and called `PROC_PIDLISTFDS` on all root/system daemons.
+  5. `PRStore.pictures()`, `films()`, and `lead()` compiled `NSRegularExpression`s per PR on `@MainActor`; `ProjectTree.has` spawned `git cat-file -e` repeatedly without caching; `Finish.land` ran sync `git` on `@MainActor`; `Writers.find` repeated `git log` inside the `for kind` loop.
+- **Architectural Changes:**
+  - `GitHub.swift` / `PRModel.swift` / `Closed.swift` / `Finish.swift`: Direct HTTP/2 `GitHub.rest` / `GitHub.graphql` / `GitHub.graphqlRaw` with `GITHUB_API_URL` support and direct `GH_TOKEN`/`~/.config/gh/hosts.yml` token lookup (eliminating `gh` forks); zero-alloc `fastISO8601` parser; pre-compiled PR body regexes & capped `Pictures.want` prefetch; off-main-thread `Finish.land` git log.
+  - `Scan.swift` / `RunModel.swift`: Single-pass `Scan.listenersAndNamed` filtering by `getuid()`, checking `pbi_name`/`pbi_comm` inline, reusing a single FD buffer, and capping `rootCache`/`originCache` at 512 entries.
+  - `T3.swift` / `Agents.swift`: Direct filesystem check for `T3.installed`, `fastISO8601`, single-connection `T3.chatsBatch`.
+  - `PerchMCP.swift`: Direct `.git` reads for `gitRoot`, `origin/HEAD`, and ref existence (`hasRef`), plus concurrent `diff` + `ls-files`.
+  - `Writers.swift` / `Project.swift`: Hoisted `branchStart` out of `for kind`, O(repos) branch map, cached `ProjectTree.has`.
+- **Measured Result (Baseline -> Wave 3, `./scripts/verify.sh` PASS):**
+  - `gh` subprocesses during 10k-diff refresh + hydrate: **7 -> 0 `gh` spawns**
+  - `10k-diff` cache hydrate + parse: **1.00 s -> 0.30 s** (**3.3x faster**)
+  - CLI `--check`: **281.20 ms -> 10.92 ms** (**25.8x faster!**)
+  - CLI `--chats`: **70.08 ms -> 16.04 ms** (**4.4x faster!**)
+  - CLI `--crews`: **55.72 ms -> 21.48 ms** (**2.6x faster!**)
+  - CLI `--writer`: **23.34 ms -> 15.46 ms** (**1.5x faster**)
+  - CLI `--scan`: **20.20 ms -> 18.15 ms** (single kernel walk, UID-filtered)
+  - Idle CPU % (`--demo` / `200-PR`): **0.045% / 5.904% -> 0.079% / 0.089%** (**66x less CPU on 200-PR, `< 0.1%` target met!**)
+  - Physical Memory Footprint (`--demo` / `200-PR`): **43.14 / 217.81 MB -> 37.22 / 54.17 MB** (**4.02x less memory on 200-PR, both `< 40 MB` & `< 120 MB` targets met!**)
+  - Decision: **KEEP**
+
 ### Wave 2 — Startup Deferral, Zero-Fork Tool Discovery, Off-Main-Thread Thumbs, Lazy `PRList` & `RowOpenButton`
 - **Profiled Bottlenecks:**
   1. `sample` on 200-PR launch & idle revealed `AG::Graph::reset_update` building 200 eager `PRRow`s, plus `__posix_spawn` and `__proc_info` running continuously during idle (`PRStore.warmAll` queuing 200 PRs, `Tools.find` triggering sync `/bin/zsh -lc`, `RunStore` 3s scans).

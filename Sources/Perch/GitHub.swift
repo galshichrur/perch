@@ -132,6 +132,12 @@ struct Opened: Equatable {
 
 enum GitHub {
   nonisolated(unsafe) private static var token: String?
+  /// Base API URL. Honors `GITHUB_API_URL` when set (e.g. GitHub Enterprise or local test server).
+  static let apiBase: String = {
+    let raw = ProcessInfo.processInfo.environment["GITHUB_API_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    if raw.isEmpty { return "https://api.github.com" }
+    return raw.hasSuffix("/") ? String(raw.dropLast()) : raw
+  }()
   static let session: URLSession = {
     let c = URLSessionConfiguration.default
     c.httpMaximumConnectionsPerHost = 6
@@ -139,20 +145,70 @@ enum GitHub {
     return URLSession(configuration: c)
   }()
 
-  /// The token the GitHub CLI already holds. Asked for once.
+  /// Reads oauth_token from `~/.config/gh/hosts.yml` directly without spawning `gh auth token`.
+  private static func tokenFromHostsFile() -> String? {
+    let cfg = ProcessInfo.processInfo.environment["GH_CONFIG_DIR"] ?? (NSHomeDirectory() + "/.config/gh")
+    guard let text = try? String(contentsOfFile: cfg + "/hosts.yml", encoding: .utf8) else { return nil }
+    var inGitHub = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      if !line.hasPrefix(" ") && !line.hasPrefix("\t") {
+        inGitHub = line.hasPrefix("github.com:")
+        continue
+      }
+      if inGitHub {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        if trimmed.hasPrefix("oauth_token:") {
+          let tok = trimmed.dropFirst("oauth_token:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+          if !tok.isEmpty { return tok }
+        }
+      }
+    }
+    return nil
+  }
+
+  /// The token the GitHub CLI already holds. Checks env & hosts.yml first to avoid a subprocess fork.
   static func auth(fresh: Bool = false) async -> String {
     if !fresh, let token { return token }
+    let env = ProcessInfo.processInfo.environment
+    if let t = (env["GH_TOKEN"] ?? env["GITHUB_TOKEN"])?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
+      token = t; return t
+    }
+    if !fresh, let t = tokenFromHostsFile() {
+      token = t; return t
+    }
     let t = (await run(Config.gh, ["auth", "token"])).out.trimmingCharacters(in: .whitespacesAndNewlines)
     token = t.isEmpty ? nil : t
     return t
   }
 
-  static func graphql(_ query: String, _ vars: [String: Any]) async -> [String: Any]? {
+  /// Direct HTTP/2 REST helper returning decoded JSON + HTTP status code, with 401 token refresh retry.
+  static func rest(_ path: String, method: String = "GET", body: [String: Any]? = nil, accept: String? = nil) async -> (data: Data?, status: Int) {
+    let urlStr = path.hasPrefix("http") ? path : "\(apiBase)/\(path.hasPrefix("/") ? String(path.dropFirst()) : path)"
+    guard let url = URL(string: urlStr) else { return (nil, 0) }
     for attempt in 0..<2 {
-      var req = URLRequest(url: URL(string: "https://api.github.com/graphql")!)
+      var req = URLRequest(url: url)
+      req.httpMethod = method
+      req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
+      if let accept { req.setValue(accept, forHTTPHeaderField: "Accept") }
+      if let body {
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+      }
+      guard let (d, resp) = try? await session.data(for: req), let http = resp as? HTTPURLResponse else { return (nil, 0) }
+      if http.statusCode == 401 { continue }
+      return (d, http.statusCode)
+    }
+    return (nil, 401)
+  }
+
+  static func graphql(_ query: String, _ vars: [String: Any] = [:]) async -> [String: Any]? {
+    for attempt in 0..<2 {
+      var req = URLRequest(url: URL(string: "\(apiBase)/graphql")!)
       req.httpMethod = "POST"
       req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
-      req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query, "variables": vars])
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      let payload: [String: Any] = vars.isEmpty ? ["query": query] : ["query": query, "variables": vars]
+      req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
       guard let (d, resp) = try? await session.data(for: req) else { return nil }
       if (resp as? HTTPURLResponse)?.statusCode == 401 { continue }
       return (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["data"] as? [String: Any]
@@ -160,9 +216,25 @@ enum GitHub {
     return nil
   }
 
+  /// Raw GraphQL response including both `data` and `errors` (for access / SAML checks).
+  static func graphqlRaw(_ query: String, _ vars: [String: Any] = [:]) async -> [String: Any]? {
+    for attempt in 0..<2 {
+      var req = URLRequest(url: URL(string: "\(apiBase)/graphql")!)
+      req.httpMethod = "POST"
+      req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
+      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      let payload: [String: Any] = vars.isEmpty ? ["query": query] : ["query": query, "variables": vars]
+      req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
+      guard let (d, resp) = try? await session.data(for: req) else { return nil }
+      if (resp as? HTTPURLResponse)?.statusCode == 401 { continue }
+      return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+    }
+    return nil
+  }
+
   /// The whole change as one diff. GitHub refuses very large ones.
   static func diff(_ repo: String, _ n: Int) async -> (text: String?, note: String?) {
-    var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/pulls/\(n)")!)
+    var req = URLRequest(url: URL(string: "\(apiBase)/repos/\(repo)/pulls/\(n)")!)
     req.setValue("bearer \(await auth())", forHTTPHeaderField: "Authorization")
     req.setValue("application/vnd.github.v3.diff", forHTTPHeaderField: "Accept")
     guard let (d, resp) = try? await session.data(for: req), let http = resp as? HTTPURLResponse else { return (nil, "The diff could not be read") }
@@ -195,10 +267,9 @@ enum GitHub {
     let data = await page
     guard let pr = (data?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any] else { return nil }
     let me = ((data?["viewer"] as? [String: Any])?["login"] as? String ?? "").lowercased()
-    let iso = ISO8601DateFormatter()
     func nodes(_ o: [String: Any], _ k: String) -> [[String: Any]] { (o[k] as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
     func login(_ o: [String: Any]) -> String { (o["author"] as? [String: Any])?["login"] as? String ?? "ghost" }
-    func date(_ s: Any?) -> Date { (s as? String).flatMap(iso.date(from:)) ?? .distantPast }
+    func date(_ s: Any?) -> Date { (s as? String).flatMap(fastISO8601) ?? .distantPast }
 
     var events: [PRDetail.Event] = []
     for c in nodes(pr, "comments") {
@@ -266,7 +337,7 @@ enum GitHub {
     let rollup = ((nodes(pr, "last").first?["commit"] as? [String: Any])?["statusCheckRollup"] as? [String: Any]) ?? [:]
     var checks = nodes(rollup, "contexts").enumerated().map { i, c -> PRDetail.Check in
       if c["__typename"] as? String == "CheckRun" {
-        let a = (c["startedAt"] as? String).flatMap(iso.date(from:)), b = (c["completedAt"] as? String).flatMap(iso.date(from:))
+        let a = (c["startedAt"] as? String).flatMap(fastISO8601), b = (c["completedAt"] as? String).flatMap(fastISO8601)
         return .init(id: "\(i)", name: c["name"] as? String ?? "check", state: (c["conclusion"] as? String) ?? (c["status"] as? String) ?? "PENDING",
                      url: c["detailsUrl"] as? String ?? "", seconds: a.flatMap { a in b.map { Int($0.timeIntervalSince(a)) } })
       }
@@ -287,7 +358,7 @@ enum GitHub {
 
   /// A query or a change, with GitHub's own words when it says no.
   static func call(_ query: String, _ vars: [String: Any]) async -> (data: [String: Any]?, error: String?) {
-    var req = URLRequest(url: URL(string: "https://api.github.com/graphql")!)
+    var req = URLRequest(url: URL(string: "\(apiBase)/graphql")!)
     req.httpMethod = "POST"
     req.setValue("bearer \(await auth())", forHTTPHeaderField: "Authorization")
     req.httpBody = try? JSONSerialization.data(withJSONObject: ["query": query, "variables": vars])
@@ -298,7 +369,7 @@ enum GitHub {
 
   /// What changed between two commits, as one diff: the "since your review" view.
   static func compare(_ repo: String, _ from: String, _ to: String) async -> (text: String?, note: String?) {
-    var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/compare/\(from)...\(to)")!)
+    var req = URLRequest(url: URL(string: "\(apiBase)/repos/\(repo)/compare/\(from)...\(to)")!)
     req.setValue("bearer \(await auth())", forHTTPHeaderField: "Authorization")
     req.setValue("application/vnd.github.v3.diff", forHTTPHeaderField: "Accept")
     guard let (d, resp) = try? await session.data(for: req), let http = resp as? HTTPURLResponse else { return (nil, "The changes could not be read") }
@@ -309,7 +380,7 @@ enum GitHub {
 
   /// Runs the failed jobs of a GitHub Actions run again.
   static func rerunFailed(_ repo: String, run: String) async -> Bool {
-    var req = URLRequest(url: URL(string: "https://api.github.com/repos/\(repo)/actions/runs/\(run)/rerun-failed-jobs")!)
+    var req = URLRequest(url: URL(string: "\(apiBase)/repos/\(repo)/actions/runs/\(run)/rerun-failed-jobs")!)
     req.httpMethod = "POST"
     req.setValue("bearer \(await auth())", forHTTPHeaderField: "Authorization")
     guard let (_, resp) = try? await session.data(for: req), let http = resp as? HTTPURLResponse else { return false }

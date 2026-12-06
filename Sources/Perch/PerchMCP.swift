@@ -56,22 +56,58 @@ enum PerchMCP {
     return p.terminationStatus == 0 ? String(data: d, encoding: .utf8) ?? "" : ""
   }
 
+  /// Fast direct `.git` lookup for whether a ref exists (loose ref or packed-refs), avoiding unnecessary `git` forks.
+  private static func hasRef(_ root: String, _ ref: String) -> Bool {
+    let gd = Scan.gitDir(of: root, common: true)
+    let candidates = ref.hasPrefix("refs/") ? [ref] : ["refs/remotes/\(ref)", "refs/heads/\(ref)"]
+    let fm = FileManager.default
+    for c in candidates {
+      if fm.fileExists(atPath: gd + "/" + c) { return true }
+    }
+    if let packed = try? String(contentsOfFile: gd + "/packed-refs", encoding: .utf8) {
+      for c in candidates where packed.contains(" " + c) { return true }
+    }
+    return false
+  }
+
   /// The report for the change in a folder: everything since the branch left its base, saved or not.
   static func check(_ folder: String) -> String {
-    let root = git(folder, ["rev-parse", "--show-toplevel"]).trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !root.isEmpty else { return "Not a git folder: \(folder)" }
+    guard let root = Scan.gitRoot(of: folder) else { return "Not a git folder: \(folder)" }
     let base = base(root)
+    guard hasRef(root, base) else { return "Could not find where this branch left \(base)." }
     let fork = git(root, ["merge-base", "HEAD", base]).trimmingCharacters(in: .whitespacesAndNewlines)
     guard !fork.isEmpty else { return "Could not find where this branch left \(base)." }
-    let files = DiffFile.parse(git(root, ["diff", "--no-color", "--no-ext-diff", fork]))
-    let loose = git(root, ["ls-files", "--others", "--exclude-standard"]).split(separator: "\n").count
+    // Run `git diff` and `git ls-files` concurrently instead of sequentially.
+    var diffOut = ""
+    var looseOut = ""
+    let group = DispatchGroup()
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      diffOut = git(root, ["diff", "--no-color", "--no-ext-diff", fork])
+      group.leave()
+    }
+    group.enter()
+    DispatchQueue.global(qos: .userInitiated).async {
+      looseOut = git(root, ["ls-files", "--others", "--exclude-standard"])
+      group.leave()
+    }
+    group.wait()
+    let files = DiffFile.parse(diffOut)
+    let loose = looseOut.split(separator: "\n").count
     return report(files, base: base, loose: loose)
   }
 
   /// The branch a change is measured against: the remote's main branch, or origin/main when it names none.
+  /// Reads `.git/refs/remotes/origin/HEAD` directly with zero subprocess fork.
   static func base(_ folder: String) -> String {
-    let head = git(folder, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
-    return head.isEmpty ? "origin/main" : head
+    let gd = Scan.gitDir(of: folder, common: true)
+    if let sym = try? String(contentsOfFile: gd + "/refs/remotes/origin/HEAD", encoding: .utf8) {
+      let trimmed = sym.trimmingCharacters(in: .whitespacesAndNewlines)
+      if trimmed.hasPrefix("ref: refs/remotes/") {
+        return String(trimmed.dropFirst("ref: refs/remotes/".count))
+      }
+    }
+    return "origin/main"
   }
 
   /// The committed change on `ref` since it left `base`. Nil when git cannot tell, so a failure never reads as clean.

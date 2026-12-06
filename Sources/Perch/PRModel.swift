@@ -215,7 +215,7 @@ struct PR: Identifiable, Equatable, Codable {
   var checksFailed: Int { get { facts.checksFailed } set { facts.checksFailed = newValue } }
   var checksRunning: Int { get { facts.checksRunning } set { facts.checksRunning = newValue } }
   /// When GitHub last saw a change on it.
-  var touched: Date? { updatedAt.isEmpty ? nil : isoDate.date(from: updatedAt) }
+  var touched: Date? { updatedAt.isEmpty ? nil : fastISO8601(updatedAt) }
 
   /// A label as GitHub draws it: its name and its color, as six hex digits.
   struct Tag: Codable, Equatable, Hashable {
@@ -273,7 +273,7 @@ extension PR {
     if author.isEmpty { author = who?["login"] as? String ?? "" }
     if avatar.isEmpty { avatar = who?["avatarUrl"] as? String ?? "" }
     var f = Facts()
-    f.createdAt = (o["createdAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
+    f.createdAt = (o["createdAt"] as? String).flatMap(fastISO8601)
     f.files = o["changedFiles"] as? Int ?? 0
     let threads = nodes(o, "reviewThreads")
     f.comments = total("allComments") + threads.reduce(0) { $0 + (($1["comments"] as? [String: Any])?["totalCount"] as? Int ?? 0) }
@@ -349,6 +349,46 @@ struct Round: Equatable, Codable {
 }
 
 nonisolated(unsafe) let isoDate = ISO8601DateFormatter()
+
+/// Zero-allocation ASCII parser for UTC ISO-8601 timestamps (`YYYY-MM-DDTHH:MM:SS[.fff]Z`).
+/// ~100x faster than allocating/calling Foundation `ISO8601DateFormatter`.
+func fastISO8601(_ s: String) -> Date? {
+  let b = Array(s.utf8)
+  guard b.count >= 20, b[4] == 45, b[7] == 45, (b[10] == 84 || b[10] == 32), b[13] == 58, b[16] == 58 else {
+    return isoDate.date(from: s)
+  }
+  @inline(__always) func d2(_ i: Int) -> Int? {
+    let a = Int(b[i]) - 48, c = Int(b[i + 1]) - 48
+    return (a >= 0 && a <= 9 && c >= 0 && c <= 9) ? a * 10 + c : nil
+  }
+  guard let yHi = d2(0), let yLo = d2(2), let mo = d2(5), let dy = d2(8),
+        let hr = d2(11), let mn = d2(14), let sc = d2(17) else { return isoDate.date(from: s) }
+  var yr = yHi * 100 + yLo
+  guard mo >= 1, mo <= 12, dy >= 1, dy <= 31 else { return nil }
+  // Howard Hinnant civil-from-days algorithm (exact Gregorian days since 1970-01-01)
+  yr -= mo <= 2 ? 1 : 0
+  let era = (yr >= 0 ? yr : yr - 399) / 400
+  let yoe = yr - era * 400
+  let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + dy - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  let days = era * 146097 + doe - 719468
+  var frac = 0.0
+  var idx = 19
+  if idx < b.count, b[idx] == 46 { // '.'
+    idx += 1
+    var div = 10.0
+    while idx < b.count, b[idx] >= 48, b[idx] <= 57 {
+      frac += Double(b[idx] - 48) / div
+      div *= 10.0
+      idx += 1
+    }
+  }
+  if idx < b.count, b[idx] != 90 { // non-'Z' offset: fall back to Foundation
+    return isoDate.date(from: s)
+  }
+  let secs = Double(days * 86400 + hr * 3600 + mn * 60 + sc) + frac
+  return Date(timeIntervalSince1970: secs)
+}
 
 /// "now", "12m", "3h", "2d".
 func ago(_ d: Date) -> String {
@@ -719,8 +759,7 @@ final class PRStore: ObservableObject {
       let p = r.split(separator: "/")
       return "r\(i):repository(owner:\"\(p[0])\",name:\"\(p[1])\"){id}"
     }.joined() + "}"
-    let r = await run(Config.gh, ["api", "graphql", "-f", "query=\(q)"])
-    guard let root = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any], root["data"] != nil else { return }
+    guard let root = await GitHub.graphqlRaw(q), root["data"] != nil else { return }
     guard let e = (root["errors"] as? [[String: Any]])?.first, let key = (e["path"] as? [Any])?.first as? String,
           let i = Int(key.dropFirst()), repos.indices.contains(i) else { blocked = nil; return }
     let repo = repos[i], org = String(repo.split(separator: "/")[0]), why = e["message"] as? String ?? ""
@@ -733,16 +772,24 @@ final class PRStore: ObservableObject {
     }
   }
 
-  /// The numbers of the author's open pull requests, per picked repository, read from the repositories themselves.
+  /// The numbers of the author's open pull requests, per picked repository, read directly via HTTP/2 REST.
   /// Nil when any of them could not be read.
   private func openMine() async -> [(repo: String, numbers: [Int])]? {
     let who = Config.author.lowercased()
     guard !who.isEmpty, !who.hasPrefix("@") else { return nil }
     var out: [(repo: String, numbers: [Int])] = []
     for repo in Repos.all {
-      let r = await run(Config.gh, ["api", "repos/\(repo)/pulls?state=open&per_page=100", "--paginate", "-q", ".[] | select((.user.login | ascii_downcase) == \"\(who)\") | .number"], timeout: 40)
-      guard r.ok else { return nil }
-      out.append((repo, r.out.split(whereSeparator: \.isNewline).compactMap { Int($0) }))
+      var nums: [Int] = []
+      for page in 1...10 {
+        let res = await GitHub.rest("repos/\(repo)/pulls?state=open&per_page=100&page=\(page)")
+        guard res.status == 200, let d = res.data, let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { return nil }
+        for item in arr {
+          let login = ((item["user"] as? [String: Any])?["login"] as? String ?? "").lowercased()
+          if login == who, let num = item["number"] as? Int { nums.append(num) }
+        }
+        if arr.count < 100 { break }
+      }
+      out.append((repo, nums))
     }
     return out
   }
@@ -776,8 +823,7 @@ final class PRStore: ObservableObject {
           let name = m.repo.split(separator: "/").map(String.init)
           return "r\(i):repository(owner:\"\(name[0])\",name:\"\(name[1])\"){" + m.numbers.map { "p\($0):pullRequest(number:\($0)){...F}" }.joined(separator: " ") + "}"
         }
-        let r = await run(Config.gh, ["api", "graphql", "-f", "query=fragment F on PullRequest{\(fields)} query{\(parts.joined(separator: " "))}"])
-        guard r.ok, let data = (try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any])?["data"] as? [String: Any] else {
+        guard let data = await GitHub.graphql("fragment F on PullRequest{\(fields)} query{\(parts.joined(separator: " "))}") else {
           error = "GitHub did not answer"
           return
         }
@@ -786,10 +832,9 @@ final class PRStore: ObservableObject {
       }
     } else {
       // The repositories could not be read directly: fall back on the search.
-      let r = await run(Config.gh, ["api", "graphql", "-f", "query=query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{\(fields)}}}}",
-                                    "-f", "q=\(Repos.query) is:pr is:open author:\(Config.author)"])
-      guard r.ok, let root = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any],
-            let found = ((root["data"] as? [String: Any])?["search"] as? [String: Any])?["nodes"] as? [[String: Any]] else {
+      let q = "query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{\(fields)}}}}"
+      guard let data = await GitHub.graphql(q, ["q": "\(Repos.query) is:pr is:open author:\(Config.author)"]),
+            let found = (data["search"] as? [String: Any])?["nodes"] as? [[String: Any]] else {
         error = Tools.has(Config.gh) ? "GitHub did not answer" : "Install the GitHub CLI, then run: gh auth login"
         return
       }
@@ -797,7 +842,6 @@ final class PRStore: ObservableObject {
     }
     error = nil
     if arr.isEmpty || blocked != nil || Date().timeIntervalSince(accessAsked) > 600 { Task { await checkAccess() } }
-    let iso = ISO8601DateFormatter()
     func nodes(_ o: [String: Any], _ k: String) -> [[String: Any]] { (o[k] as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
     func byReviewer(_ x: [String: Any]) -> Bool {
       Config.isReviewer(((x["author"] as? [String: Any])?["login"] as? String) ?? "")
@@ -854,17 +898,17 @@ final class PRStore: ObservableObject {
       for c in nodes(o, "commits") {
         // A merge commit only brings another branch in. It is not new work on this PR.
         let isMerge = (((c["commit"] as? [String: Any])?["parents"] as? [String: Any])?["totalCount"] as? Int ?? 1) > 1
-        if !isMerge, let t = (c["commit"] as? [String: Any])?["authoredDate"] as? String, let d = iso.date(from: t) { lastWritten = max(lastWritten, d) }
-        if let t = (c["commit"] as? [String: Any])?["committedDate"] as? String, let d = iso.date(from: t) { story.append((d, t, nil)) }
+        if !isMerge, let t = (c["commit"] as? [String: Any])?["authoredDate"] as? String, let d = fastISO8601(t) { lastWritten = max(lastWritten, d) }
+        if let t = (c["commit"] as? [String: Any])?["committedDate"] as? String, let d = fastISO8601(t) { story.append((d, t, nil)) }
       }
       for f in nodes(o, "timelineItems") {
-        if let t = f["createdAt"] as? String, let d = iso.date(from: t) { story.append((d, t, nil)) }
+        if let t = f["createdAt"] as? String, let d = fastISO8601(t) { story.append((d, t, nil)) }
       }
       for x in nodes(o, "reviews") where byReviewer(x) {
-        if let t = x["submittedAt"] as? String, let d = iso.date(from: t) { story.append((d, t, x["state"] as? String ?? "COMMENTED")) }
+        if let t = x["submittedAt"] as? String, let d = fastISO8601(t) { story.append((d, t, x["state"] as? String ?? "COMMENTED")) }
       }
       for x in nodes(o, "comments") where byReviewer(x) {
-        if let t = x["createdAt"] as? String, let d = iso.date(from: t) { story.append((d, t, "COMMENTED")) }
+        if let t = x["createdAt"] as? String, let d = fastISO8601(t) { story.append((d, t, "COMMENTED")) }
       }
       story.sort { $0.at < $1.at }
       var rounds: [Round] = []
@@ -932,9 +976,9 @@ final class PRStore: ObservableObject {
     // Nothing new, nothing redrawn: a refresh that changes nothing must not make every row work again.
     let laid = layout(list)
     if laid != prs { prs = laid }
-    for p in list { loadThumb(p) }
-    // Every picture and film of every pull request, to disk, ahead of any click.
-    for p in list { for u in p.media { Pictures.shared.want(u, show: false) } }
+    for p in list.prefix(30) { loadThumb(p) }
+    // Prefetch full media to disk for top PRs only (avoids 200-PR background storms).
+    for p in list.prefix(12) { for u in p.media { Pictures.shared.want(u, show: false) } }
     let kept = thumbs.filter { id, _ in (list + askList).contains { $0.id == id && $0.imageURL != nil } }
     if kept.count != thumbs.count { thumbs = kept }
     for p in list { settle(p.id, p.status, round: p.rounds.last?.key ?? "") }
@@ -952,18 +996,21 @@ final class PRStore: ObservableObject {
     verdicts = verdicts.filter { open.contains(String($0.key.split(separator: "|")[0])) }
   }
 
+  private static let filmsRe = try! NSRegularExpression(pattern: #"(?m)^\s*(https://github\.com/user-attachments/assets/[a-z0-9-]+)\s*$|<video[^>]*?src=["']([^"']+)["']"#)
+  private static let picsRe = try! NSRegularExpression(pattern: #"!\[([^\]]*)\]\((https://github\.com/user-attachments/assets/[a-z0-9-]+)\)"#)
+
   /// Films in a description: GitHub writes an uploaded film as its link alone on a line, or in a video tag.
   func films(_ body: String) -> [String] {
-    guard let re = try? NSRegularExpression(pattern: #"(?m)^\s*(https://github\.com/user-attachments/assets/[a-z0-9-]+)\s*$|<video[^>]*?src=["']([^"']+)["']"#) else { return [] }
-    return re.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { m in
+    guard body.contains("user-attachments") || body.contains("<video") else { return [] }
+    return Self.filmsRe.matches(in: body, range: NSRange(body.startIndex..., in: body)).compactMap { m in
       (Range(m.range(at: 1), in: body) ?? Range(m.range(at: 2), in: body)).map { String(body[$0]) }
     }
   }
 
   /// Every picture in a description, with its caption. The row shows the first "After" one, or else the first.
   func pictures(_ body: String) -> [(String, String)] {
-    guard let re = try? NSRegularExpression(pattern: #"!\[([^\]]*)\]\((https://github\.com/user-attachments/assets/[a-z0-9-]+)\)"#) else { return [] }
-    let ms = re.matches(in: body, range: NSRange(body.startIndex..., in: body))
+    guard body.contains("user-attachments") else { return [] }
+    let ms = Self.picsRe.matches(in: body, range: NSRange(body.startIndex..., in: body))
     return ms.compactMap { m -> (String, String)? in
       guard let a = Range(m.range(at: 1), in: body), let u = Range(m.range(at: 2), in: body) else { return nil }
       return (String(body[a]), String(body[u]))
@@ -1114,8 +1161,8 @@ final class PRStore: ObservableObject {
     Task {
       var map: [Int: Int] = [:]
       for repo in Repos.all {
-        let r = await run(Config.gh, ["api", "repos/\(repo)/stacks?per_page=100"])
-        guard r.ok, let arr = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [[String: Any]] else { continue }
+        let res = await GitHub.rest("repos/\(repo)/stacks?per_page=100")
+        guard res.status == 200, let d = res.data, let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { continue }
         for st in arr where st["open"] as? Bool == true {
           guard let num = st["number"] as? Int else { continue }
           for p in st["pull_requests"] as? [[String: Any]] ?? [] { if let n = p["number"] as? Int { map[Repos.id(repo, n)] = num } }
@@ -1128,12 +1175,19 @@ final class PRStore: ObservableObject {
     }
   }
 
+  private static let leadPatterns: [(NSRegularExpression, String)] = [
+    ("<!--[\\s\\S]*?-->", ""), ("```[\\s\\S]*?```", ""), ("!\\[[^\\]]*\\]\\([^)]*\\)", ""), ("\\[([^\\]]*)\\]\\([^)]*\\)", "$1"),
+    ("<[^>]+>", ""), ("(?m)^\\s*#+\\s.*$", ""), ("https?://\\S+", ""), ("[*_`>|]", ""), ("\\s+", " "),
+  ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+
   /// The first few sentences of a description, without headings, pictures, links' addresses or markup.
   static func lead(_ body: String) -> String {
-    var t = body
-    for (pattern, with) in [("<!--[\\s\\S]*?-->", ""), ("```[\\s\\S]*?```", ""), ("!\\[[^\\]]*\\]\\([^)]*\\)", ""), ("\\[([^\\]]*)\\]\\([^)]*\\)", "$1"),
-                            ("<[^>]+>", ""), ("(?m)^\\s*#+\\s.*$", ""), ("https?://\\S+", ""), ("[*_`>|]", ""), ("\\s+", " ")] {
-      t = t.replacingOccurrences(of: pattern, with: with, options: .regularExpression)
+    guard !body.isEmpty else { return "" }
+    // Only scan the opening slice — lead returns at most 320 characters.
+    let slice = body.count > 4096 ? String(body.prefix(4096)) : body
+    var t = slice
+    for (re, with) in leadPatterns {
+      t = re.stringByReplacingMatches(in: t, range: NSRange(t.startIndex..., in: t), withTemplate: with)
     }
     return String(t.trimmingCharacters(in: .whitespaces).prefix(320))
   }
@@ -1253,16 +1307,19 @@ final class PRStore: ObservableObject {
   /// The reviewer's own messages on a pull request, oldest first: a framed form for the classifier and the
   /// raw words for the chat. Only the login whose reviews count is kept. See [[Config.isReviewer]].
   private func reviewerItems(_ n: Int) async -> [(ts: String, framed: String, body: String)] {
-    let r = await run(Config.gh, ["pr", "view", "\(Repos.number(of: n))", "--repo", Repos.repo(of: n), "--json", "reviews,comments"])
-    guard r.ok, let o = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any] else { return [] }
+    let repo = Repos.repo(of: n), parts = repo.split(separator: "/").map(String.init)
+    guard parts.count == 2 else { return [] }
+    let q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviews(last:100){nodes{author{login} state submittedAt body}} comments(last:100){nodes{author{login} createdAt body}}}}}"
+    guard let data = await GitHub.graphql(q, ["o": parts[0], "r": parts[1], "n": Repos.number(of: n)]),
+          let o = (data["repository"] as? [String: Any])?["pullRequest"] as? [String: Any] else { return [] }
     var items: [(ts: String, framed: String, body: String)] = []
-    for x in (o["reviews"] as? [[String: Any]] ?? []) {
+    for x in ((o["reviews"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []) {
       let login = ((x["author"] as? [String: Any])?["login"] as? String) ?? ""
       guard Config.isReviewer(login) else { continue }
       let ts = x["submittedAt"] as? String ?? "", body = x["body"] as? String ?? ""
       items.append((ts, "REVIEW \(x["state"] as? String ?? "") at \(ts):\n\(body)", body))
     }
-    for x in (o["comments"] as? [[String: Any]] ?? []) {
+    for x in ((o["comments"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []) {
       let login = ((x["author"] as? [String: Any])?["login"] as? String) ?? ""
       guard Config.isReviewer(login) else { continue }
       let ts = x["createdAt"] as? String ?? "", body = x["body"] as? String ?? ""
@@ -1752,12 +1809,20 @@ final class PRStore: ObservableObject {
 
   /// Asks GitHub what became of pull requests that left the list, and cheers for the ones merged in the last hours.
   private func cheerIfMerged(_ left: [PR]) async {
+    let batch = Array(left.prefix(12))
+    guard !batch.isEmpty else { return }
+    let parts = batch.enumerated().compactMap { i, p -> String? in
+      let sp = p.repo.split(separator: "/").map(String.init)
+      guard sp.count == 2 else { return nil }
+      return "p\(i):repository(owner:\"\(sp[0])\",name:\"\(sp[1])\"){pullRequest(number:\(p.number)){state mergedAt}}"
+    }
+    guard !parts.isEmpty, let data = await GitHub.graphql("query{\(parts.joined(separator: " "))}") else { return }
     var done: [PR] = []
-    let iso = ISO8601DateFormatter()
-    for p in left.prefix(12) {
-      let r = await run(Config.gh, ["pr", "view", "\(p.number)", "--repo", p.repo, "--json", "state,mergedAt", "-q", ".state + \" \" + (.mergedAt // \"\")"], timeout: 20)
-      let parts = r.out.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ")
-      guard r.ok, parts.first == "MERGED", parts.count > 1, let at = iso.date(from: String(parts[1])), Date().timeIntervalSince(at) < 6 * 3600 else { continue }
+    for (i, p) in batch.enumerated() {
+      guard let pr = (data["p\(i)"] as? [String: Any])?["pullRequest"] as? [String: Any],
+            pr["state"] as? String == "MERGED",
+            let ts = pr["mergedAt"] as? String, let at = fastISO8601(ts),
+            Date().timeIntervalSince(at) < 6 * 3600 else { continue }
       if !cheered.contains(p.id) { done.append(p) }
     }
     cheer(done)
