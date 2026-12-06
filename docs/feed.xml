@@ -6,7 +6,7 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Sun, 06 Dec 2026 22:48:49 +0000</lastBuildDate>
+  <lastBuildDate>Sun, 06 Dec 2026 22:58:39 +0000</lastBuildDate>
   <item>
     <title>I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.</title>
     <link>https://perchgit.com/blog/gemini-4-neon-347x-faster/</link>

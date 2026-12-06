@@ -316,6 +316,98 @@ PullBar groups pull requests into categories you define, including any GitHub se
 
 
 
+### Perch vs Gitify: which GitHub menu bar app fits your workflow? (https://perchgit.com/gitify-alternative/)
+Gitify is built for GitHub notifications of every kind. Perch is a native Swift Mac app built specifically to review, check, and merge pull requests — including PRs opened by AI coding agents — without opening a browser.
+
+Both Perch and Gitify are free, open source menu bar apps. The difference is what happens after you click a row. Details below were verified in December 2026.
+
+| Feature | Perch | Gitify |
+
+| --- | --- | --- |
+
+| Primary job | Pull request finish line: review, verify, merge stacks, run local dev servers | All GitHub notifications (issues, releases, discussions, mentions, PRs) |
+
+| Built with | Native Swift (AppKit + SwiftUI), zero dependencies | Electron (cross-platform: macOS, Windows, Linux) |
+
+| Idle resource footprint | ~0.075% CPU, ~77 MB RAM (measured on 200 PRs) | Electron runtime footprint |
+
+| Read PR diffs & comments in-app | Yes — full PR description, inline comments, checks, commits, and diff | No — opens GitHub in your browser |
+
+| Approve / Request changes / Merge in-app | Yes — plus one-click stacked PR merge and 5-second Undo | No — mark read/done, then act in the browser |
+
+| AI coding agent loop (ACP) | Yes — sends changes back to Claude Code, Codex, Gemini CLI, Copilot, OpenCode | No |
+
+| Deterministic Proof Card | Yes — flags skipped/deleted tests, CI edits, risky migrations | No |
+
+| GitHub Enterprise / Issues / Linux | No (github.com PRs on macOS 14+ only) | Yes (Enterprise, issues, discussions, Windows/Linux) |
+
+| Price & license | Free, MIT open source | Free, MIT open source |
+
+#### When Gitify is the better choice
+
+- You want every GitHub notification in one inbox: issues, release alerts, discussions, security advisories, and @mentions.
+- You use Windows, Linux, or GitHub Enterprise: Gitify runs cross-platform and supports Enterprise servers.
+- You prefer reviewing inside GitHub in your browser and only want a lightweight menu bar alert counter.
+
+#### When Perch is the better choice
+
+- You want to finish pull requests without browser tabs: read descriptions, check inline comments, inspect diffs, and approve or merge inside one native Mac window.
+- You work with AI coding agents: Perch checks agent diffs for skipped tests and risky changes, then routes review comments back to Claude Code, Codex, Gemini CLI, Copilot, or OpenCode.
+- You ship stacked PRs: stacks stay grouped in landing order and merge together via gh stack without losing approvals.
+- You want native Mac speed: 120 fps scrolling, Option-Space Quick Look, and 0% idle CPU with no Electron memory overhead.
+
+#### Can you run both?
+
+Yes. Many developers keep Gitify for issues, discussions, and repo mentions while using Perch as their pull request review and merge cockpit. They do not conflict.
+
+#### Try Perch in under a minute
+
+Perch needs no account or server — it reuses your local GitHub CLI (gh) sign-in. Run one line in Terminal:
+
+```
+curl -fsSL https://perchgit.com/install.sh | sh
+```
+
+
+
+### How to review and land pull requests from Claude Code, Codex and Gemini (https://perchgit.com/coding-agent-pull-requests/)
+Running three or more coding agents in parallel creates a new bottleneck: nine open pull requests, green CI ticks that hide skipped tests, and endless context switching. Perch is the native Mac finish line built for that workflow.
+
+Writing code got cheap. Checking what an agent actually changed is the job now. In 2026 industry data from LinearB across 8.1 million pull requests, AI-written PRs waited 5.3x longer for review and merged at less than half the rate of human PRs. Passing CI alone does not settle it — an agent can make a failing check go green by adding XCTSkip or weakening an assertion.
+
+#### 1. Catch what green checks hide with the Proof Card
+
+Every pull request in Perch opens with a deterministic Proof Card computed directly from the diff (no LLM, instant, consistent every time). Before you read a single file, it flags:
+
+- Test tampering: deleted test files, skipped tests, removed assertions, or large code changes with no test edits.
+- CI modifications: changes to GitHub Actions workflows or check configurations.
+- One-way doors: database migrations, secrets, auth, payment paths, or bulk file deletions.
+- Scope & evidence: lines, files, folders touched, plus a direct link to the agent session that opened the PR.
+
+#### 2. Send reviews straight back to the coding agent
+
+Perch connects to Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through the open Agent Client Protocol (ACP) — whether you ran them in a terminal, Zed, VS Code, Cursor, T3 Code, Orca, or Conductor.
+
+- When you or a teammate request changes, Perch sends the review back to the exact session that wrote the pull request with full context.
+- Perch caps automatic fix loops at three rounds so an agent stuck in a bad plan hands the decision back to you: send once more or close with a reason.
+- Agents can also call Perch's perch_check MCP tool before opening a PR to catch skipped tests or risky edits before they ever hit your queue.
+
+#### 3. Open any file in your IDE and merge with a 5-second undo
+
+Review diffs directly inside Perch's 120 fps native Core Text viewer, or click one button to jump straight to the changed line in Zed, VS Code, Cursor, Xcode, or 20+ other Mac editors. When a PR or whole stack is ready:
+
+- 5-second Undo countdown: pressing Merge counts down 5, 4, 3 so you can cancel immediately before touching main.
+- Exact-commit verification: Perch checks the PR head SHA before merging so a late agent push cannot sneak in unreviewed.
+- One-way door lock: PRs touching migrations, secrets, or auth ask for explicit confirmation first.
+
+#### Install in one command
+
+```
+curl -fsSL https://perchgit.com/install.sh | sh
+```
+
+
+
 ## Recent Releases
 
 ### Perch 2.3.0 (2026-12-06)

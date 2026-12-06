@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Perch vs Gitify: a native Mac alternative for GitHub pull requests</title>
+<meta name="description" content="Comparing Perch and Gitify on macOS (December 2026). Both are free and open source, built for different jobs: full GitHub notifications vs reviewing and merging pull requests in-app.">
+<link rel="canonical" href="https://perchgit.com/gitify-alternative/">
+<meta name="robots" content="index, follow, max-image-preview:large">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Perch">
+<meta property="og:title" content="Perch vs Gitify: a native Mac alternative for GitHub pull requests">
+<meta property="og:description" content="Comparing Perch and Gitify on macOS (December 2026). Both are free and open source, built for different jobs: full GitHub notifications vs reviewing and merging pull requests in-app.">
+<meta property="og:url" content="https://perchgit.com/gitify-alternative/">
+<meta property="og:image" content="https://perchgit.com/og/home.jpg?v=2">
+<meta property="og:image:type" content="image/jpeg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Perch vs Gitify: which GitHub menu bar app fits your workflow?. Perch, a free Mac menu bar app for GitHub pull requests.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://perchgit.com/og/home.jpg?v=2">
+<meta name="twitter:image:alt" content="Perch vs Gitify: which GitHub menu bar app fits your workflow?. Perch, a free Mac menu bar app for GitHub pull requests.">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="apple-mobile-web-app-title" content="Perch">
+<meta name="application-name" content="Perch">
+<meta name="theme-color" content="#1c1c1f">
+<link rel="alternate" type="text/plain" title="LLMs.txt" href="https://perchgit.com/llms.txt">
+<link rel="alternate" type="application/rss+xml" title="Perch Blog &amp; Releases" href="https://perchgit.com/feed.xml">
+<link rel="preload" href="../fonts/OpenRunde-Semibold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/OpenRunde-Regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../site.css?v=f6720e78">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage","@id":"https://perchgit.com/gitify-alternative/","url":"https://perchgit.com/gitify-alternative/","name":"Perch vs Gitify: a native Mac alternative for GitHub pull requests","description":"Comparing Perch and Gitify on macOS (December 2026). Both are free and open source, built for different jobs: full GitHub notifications vs reviewing and merging pull requests in-app.","isPartOf":{"@id":"https://perchgit.com/#site"},"about":{"@id":"https://perchgit.com/#app"},"dateModified":"2026-12-07"},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Perch","item":"https://perchgit.com/"},{"@type":"ListItem","position":2,"name":"Perch vs Gitify: which GitHub menu bar app fits your workflow?","item":"https://perchgit.com/gitify-alternative/"}]},{"@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Is Perch a drop-in replacement for Gitify?","acceptedAnswer":{"@type":"Answer","text":"For pull requests on macOS, yes — and it goes further by letting you read diffs, review, merge stacks, and loop back to coding agents in-app. For GitHub issues, discussions, releases, or Windows/Linux, keep Gitify."}},{"@type":"Question","name":"Does Perch use Electron?","acceptedAnswer":{"@type":"Answer","text":"No. Perch is written in ~20,500 lines of native Swift (AppKit and SwiftUI) with zero third-party packages."}},{"@type":"Question","name":"Is Perch free like Gitify?","acceptedAnswer":{"@type":"Answer","text":"Yes. Perch is $0 forever under the MIT license, with no account and no Pro tier."}}]}]}</script>
+<script type="speculationrules">{"prerender":[{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":"/install.sh"}}]},"eagerness":"moderate"}]}</script>
+<link rel="preconnect" href="https://cloud.umami.is" crossorigin>
+<script defer id="umami-js" src="https://cloud.umami.is/script.js" data-website-id="f08a43e1-d91c-4442-9b62-c82270e47dec" data-domains="perchgit.com"></script>
+<script>(function(){
+function init(){
+var page=location.pathname,q=[];
+function flush(){if(!window.umami||!q.length)return;q.forEach(function(x){umami.track(x[0],x[1])});q=[]}
+function t(n,d){d=d||{};d.page=page;window.umami?umami.track(n,d):q.push([n,d])}
+var us=document.getElementById("umami-js");if(us)us.addEventListener("load",flush,{once:true});
+var u=new URLSearchParams(location.search),src=u.get("ref")||u.get("utm_source");
+if(src)t("Arrived from",{source:src.toLowerCase().slice(0,30),campaign:(u.get("utm_campaign")||"").slice(0,40)});
+if(document.title.indexOf("Page not found")===0)t("Missing page",{path:page,from:document.referrer.slice(0,120)});
+document.addEventListener("click",function(e){
+  var a=e.target.closest&&e.target.closest("a,button");if(!a)return;
+  var h=a.href||"",l=(a.textContent||"").trim().slice(0,40),inFoot=!!a.closest("footer"),spot=inFoot?"footer":(a.closest("section,header,article")||{}).id||(a.closest("header")?"header":"");
+  var d={label:l,spot:spot};
+  if(a.classList.contains("copycmd"))t("Copy install command",d);
+  else if(h.indexOf("Perch.zip")>-1)t("Download zip",d);
+  else if(h.indexOf("install.sh")>-1)t("Open install script",d);
+  else if(h.indexOf("github.com/")>-1){d.to=h.replace("https://github.com/","").slice(0,60);t("GitHub",d)}
+  else if(h&&a.hostname&&a.hostname!==location.hostname){d.to=a.hostname;t("Outbound",d)}
+  else if(h&&a.hostname===location.hostname&&a.pathname!==location.pathname){d.to=a.pathname;t("Page link",d)}
+  else if(h&&a.hash){d.to=a.hash;t("Jump",d)}
+},true);
+document.addEventListener("copy",function(){var x=String(getSelection()).trim();if(x)t("Copy text",{text:x.slice(0,60),command:x.indexOf("install.sh")>-1})});
+document.addEventListener("toggle",function(e){var el=e.target;if(el.tagName==="DETAILS"&&el.open){var s=el.querySelector("summary");t("FAQ open",{question:(s?s.textContent:"").trim().slice(0,80)})}},true);
+function ready(){
+flush();
+document.querySelectorAll("video").forEach(function(v){var half=false;
+  v.addEventListener("play",function(){t("Film play",{at:Math.round(v.currentTime)})});
+  v.addEventListener("timeupdate",function(){if(!half&&v.duration&&v.currentTime/v.duration>.5){half=true;t("Film half")}});
+  v.addEventListener("ended",function(){t("Film end")})});
+if("IntersectionObserver"in window){var seen={};var o=new IntersectionObserver(function(es){es.forEach(function(x){
+  var id=x.target.id||x.target.tagName.toLowerCase();if(x.isIntersecting&&!seen[id]){seen[id]=1;o.unobserve(x.target);t(id==="footer"?"Read to end":"Section seen",{section:id})}})},{rootMargin:"0px 0px -50% 0px"});
+  document.querySelectorAll("section[id]").forEach(function(s){o.observe(s)});var f=document.querySelector("footer");if(f)o.observe(f)}}
+document.readyState==="loading"?document.addEventListener("DOMContentLoaded",ready):ready();
+}
+if(document.prerendering)document.addEventListener("prerenderingchange",init,{once:true});else init();
+})()</script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" decoding="async" alt="">Perch</a>
+  <nav><a href="../blog/">Blog</a><a href="../changelog/">Changelog</a><a href="../careers/">Careers</a></nav>
+  <div class="acts"><a class="gh" href="https://github.com/galshichrur/perch" aria-label="Perch on GitHub"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 .297c-6.630 0-12 5.373-12 12 0 5.303 3.438 9.800 8.205 11.385.600.113.820-.258.820-.577 0-.285-.010-1.040-.015-2.040-3.338.724-4.042-1.610-4.042-1.610C4.422 18.070 3.633 17.700 3.633 17.700c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.070 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.760-1.605-2.665-.300-5.466-1.332-5.466-5.930 0-1.310.465-2.380 1.235-3.220-.135-.303-.540-1.523.105-3.176 0 0 1.005-.322 3.300 1.230.960-.267 1.980-.399 3-.405 1.020.006 2.040.138 3 .405 2.280-1.552 3.285-1.230 3.285-1.230.645 1.653.240 2.873.120 3.176.765.840 1.230 1.910 1.230 3.220 0 4.610-2.805 5.625-5.475 5.920.420.360.810 1.096.810 2.220 0 1.606-.015 2.896-.015 3.286 0 .315.210.690.825.570C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a class="btn" href="../install/">Install</a></div>
+</header>
+<main>
+<article>
+  <div class="head"><h1>Perch vs Gitify: which GitHub menu bar app fits your workflow?</h1><p class="lead">Gitify is built for GitHub notifications of every kind. Perch is a native Swift Mac app built specifically to review, check, and merge pull requests — including PRs opened by AI coding agents — without opening a browser.</p></div>
+  <div class="prose">
+<p>Both Perch and <a href="https://gitify.io">Gitify</a> are free, open source menu bar apps. The difference is what happens after you click a row. Details below were verified in December 2026.</p>
+<div class="tbl"><table><thead><tr><th>Feature</th><th>Perch</th><th>Gitify</th></tr></thead><tbody><tr><td>Primary job</td><td>Pull request finish line: review, verify, merge stacks, run local dev servers</td><td>All GitHub notifications (issues, releases, discussions, mentions, PRs)</td></tr><tr><td>Built with</td><td>Native Swift (AppKit + SwiftUI), zero dependencies</td><td>Electron (cross-platform: macOS, Windows, Linux)</td></tr><tr><td>Idle resource footprint</td><td>~0.075% CPU, ~77 MB RAM (measured on 200 PRs)</td><td>Electron runtime footprint</td></tr><tr><td>Read PR diffs & comments in-app</td><td>Yes — full PR description, inline comments, checks, commits, and diff</td><td>No — opens GitHub in your browser</td></tr><tr><td>Approve / Request changes / Merge in-app</td><td>Yes — plus one-click stacked PR merge and 5-second Undo</td><td>No — mark read/done, then act in the browser</td></tr><tr><td>AI coding agent loop (ACP)</td><td>Yes — sends changes back to Claude Code, Codex, Gemini CLI, Copilot, OpenCode</td><td>No</td></tr><tr><td>Deterministic Proof Card</td><td>Yes — flags skipped/deleted tests, CI edits, risky migrations</td><td>No</td></tr><tr><td>GitHub Enterprise / Issues / Linux</td><td>No (github.com PRs on macOS 14+ only)</td><td>Yes (Enterprise, issues, discussions, Windows/Linux)</td></tr><tr><td>Price & license</td><td>Free, MIT open source</td><td>Free, MIT open source</td></tr></tbody></table></div>
+<h2 id="when-gitify-is-the-better-choice">When Gitify is the better choice</h2>
+<ul><li><b>You want every GitHub notification in one inbox:</b> issues, release alerts, discussions, security advisories, and @mentions.</li><li><b>You use Windows, Linux, or GitHub Enterprise:</b> Gitify runs cross-platform and supports Enterprise servers.</li><li><b>You prefer reviewing inside GitHub in your browser</b> and only want a lightweight menu bar alert counter.</li></ul>
+<h2 id="when-perch-is-the-better-choice">When Perch is the better choice</h2>
+<ul><li><b>You want to finish pull requests without browser tabs:</b> read descriptions, check inline comments, inspect diffs, and approve or merge inside one native Mac window.</li><li><b>You work with AI coding agents:</b> Perch checks agent diffs for skipped tests and risky changes, then routes review comments back to Claude Code, Codex, Gemini CLI, Copilot, or OpenCode.</li><li><b>You ship stacked PRs:</b> stacks stay grouped in landing order and merge together via <code>gh stack</code> without losing approvals.</li><li><b>You want native Mac speed:</b> 120 fps scrolling, Option-Space Quick Look, and 0% idle CPU with no Electron memory overhead.</li></ul>
+<h2 id="can-you-run-both">Can you run both?</h2>
+<p>Yes. Many developers keep Gitify for issues, discussions, and repo mentions while using Perch as their pull request review and merge cockpit. They do not conflict.</p>
+<h2 id="try-perch-in-under-a-minute">Try Perch in under a minute</h2>
+<p>Perch needs no account or server — it reuses your local GitHub CLI (<code>gh</code>) sign-in. Run one line in Terminal:</p>
+<pre><code>curl -fsSL https://perchgit.com/install.sh | sh</code></pre>
+  <h2 id="questions">Questions</h2>
+  <div class="faq"><details><summary>Is Perch a drop-in replacement for Gitify?</summary><p>For pull requests on macOS, yes — and it goes further by letting you read diffs, review, merge stacks, and loop back to coding agents in-app. For GitHub issues, discussions, releases, or Windows/Linux, keep Gitify.</p></details><details><summary>Does Perch use Electron?</summary><p>No. Perch is written in ~20,500 lines of native Swift (AppKit and SwiftUI) with zero third-party packages.</p></details><details><summary>Is Perch free like Gitify?</summary><p>Yes. Perch is $0 forever under the MIT license, with no account and no Pro tier.</p></details></div>
+  </div>
+</article>
+<section class="more"><h2>Keep reading</h2><div class="cards"><a class="card" href="../alternatives/"><i class="tile sm" style="background:#ef6a5b;color:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg></i><b>Mac menu bar apps for GitHub, compared</b><span>An honest look at four free Mac menu bar apps for GitHub: Perch, Gitify, Trailer and PullBar. What each one is for, and when to pick which.</span></a><a class="card" href="../github-menu-bar-app/"><i class="tile sm" style="background:#fff;color:#18181a"><svg class="f" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .3a12 12 0 00-3.8 23.39c.6.11.82-.26.82-.58v-2.04c-3.34.73-4.04-1.61-4.04-1.61-.55-1.39-1.34-1.76-1.34-1.76-1.09-.74.08-.73.08-.73 1.2.08 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.5 1 .1-.78.41-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.14-.3-.54-1.52.1-3.18 0 0 1-.32 3.3 1.23a11.5 11.5 0 016 0c2.28-1.55 3.29-1.23 3.29-1.23.64 1.66.24 2.88.12 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.8 5.63-5.48 5.92.42.36.81 1.1.81 2.22v3.29c0 .32.21.69.83.57A12 12 0 0012 .3z"/></svg></i><b>GitHub pull requests in your Mac menu bar</b><span>Perch puts your GitHub pull requests in the Mac menu bar. Three dots show what is approved, waiting or blocked. Free and open source, macOS 14 or later.</span></a><a class="card" href="../coding-agent-pull-requests/"><i class="tile sm" style="background:#5b8def;color:#fff"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 13.5h6L10 21l8-10.5h-6z"/></svg></i><b>How to review and land pull requests from Claude Code, Codex and Gemini</b><span>Coding agents open pull requests faster than you can review them in browser tabs. Perch is a free native Mac app that verifies agent diffs, catches skipped tests, sends feedback back over ACP, and merges safely.</span></a></div></section>
+<section class="get">
+  <img src="../img/icon-128.png" width="64" height="64" loading="lazy" decoding="async" alt="">
+  <h2>Get Perch</h2>
+  <button class="cmdbar" type="button" data-copy="curl -fsSL https://perchgit.com/install.sh | sh"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"/></svg><code>curl -fsSL https://perchgit.com/install.sh | sh</code><span>Copy</span></button>
+  <p class="fine">Version 2.3.0. Free and open source. <a href="../install/">Other ways to install</a></p>
+</section>
+</main>
+<footer>
+  <div><a class="brand" href="../"><img src="../img/icon-128.png" width="24" height="24" loading="lazy" decoding="async" alt="">Perch</a><p>A free, open source app for Mac. Made by <a href="https://github.com/galshichrur">galshichrur</a>.</p></div>
+  <div><h3>Guides</h3><ul><li><a href="../github-menu-bar-app/">Menu bar app</a></li><li><a href="../code-review/">Code review</a></li><li><a href="../stacked-pull-requests/">Stacked PRs</a></li><li><a href="../dev-servers/">Dev servers</a></li><li><a href="../ai/">AI tools</a></li><li><a href="../install/">Install</a></li><li><a href="../alternatives/">Alternatives</a></li><li><a href="../gitify-alternative/">Perch vs Gitify</a></li><li><a href="../coding-agent-pull-requests/">Agent PR workflow</a></li><li><a href="../changelog/">Changelog</a></li></ul></div>
+  <div><h3>Perch</h3><ul><li><a href="../blog/">Blog</a></li><li><a href="../careers/">Careers</a></li><li><a href="../privacy/">Privacy</a></li><li><a href="../terms/">Terms</a></li></ul></div>
+  <div><h3>Open source</h3><ul><li><a href="https://github.com/galshichrur/perch">Source on GitHub</a></li><li><a href="https://github.com/galshichrur/perch/releases">Releases</a></li><li><a href="https://github.com/galshichrur/perch/issues">Report a bug</a></li><li><a href="https://github.com/galshichrur/perch/blob/main/LICENSE">MIT license</a></li></ul></div>
+</footer>
+<script>document.querySelectorAll("[data-copy]").forEach(function(b){var s=b.querySelector("span"),t;b.addEventListener("click",function(){var c=b.dataset.copy;(navigator.clipboard?navigator.clipboard.writeText(c):Promise.reject()).catch(function(){var a=document.createElement("textarea");a.value=c;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove()});s.textContent="Copied";clearTimeout(t);t=setTimeout(function(){s.textContent="Copy"},1800)})});
+(function(){var d=location.hash&&document.getElementById(location.hash.slice(1));if(d&&d.tagName==="DETAILS")d.open=true})();</script>
+</body>
+</html>

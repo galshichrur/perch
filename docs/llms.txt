@@ -15,6 +15,8 @@
 - [Perch works with Claude Code, Codex and Gemini](https://perchgit.com/ai/): Perch uses the AI tool already signed in on your Mac (Claude Code, Codex or Gemini) to name stacks, sum up each pull request and read reviews. No key needed.
 - [Install Perch on your Mac](https://perchgit.com/install/): Install Perch with one Terminal command. If macOS says "Apple could not verify Perch", here is the fix: Open Anyway in Privacy & Security.
 - [Mac menu bar apps for GitHub, compared](https://perchgit.com/alternatives/): An honest look at four free Mac menu bar apps for GitHub: Perch, Gitify, Trailer and PullBar. What each one is for, and when to pick which.
+- [Perch vs Gitify: which GitHub menu bar app fits your workflow?](https://perchgit.com/gitify-alternative/): Comparing Perch and Gitify on macOS (December 2026). Both are free and open source, built for different jobs: full GitHub notifications vs reviewing and merging pull requests in-app.
+- [How to review and land pull requests from Claude Code, Codex and Gemini](https://perchgit.com/coding-agent-pull-requests/): Coding agents open pull requests faster than you can review them in browser tabs. Perch is a free native Mac app that verifies agent diffs, catches skipped tests, sends feedback back over ACP, and merges safely.
 - [Changelog](https://perchgit.com/changelog/): every release, newest first
 
 ## Blog
