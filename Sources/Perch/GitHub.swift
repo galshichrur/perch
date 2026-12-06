@@ -108,15 +108,64 @@ struct Parsed: @unchecked Sendable {
   var events: [String: [MDBlock]] = [:]
   var notes: [String: [MDBlock]] = [:]
   var files: [DiffFile] = []
+  /// Precomputed once off-main-thread so DetailView.body / MergeBoard / Files tab do O(1) lookups.
+  var pictureURLs: [String] = []
+  var threadsByFile: [String: [PRDetail.Thread]] = [:]
+  var threadCountsByFile: [String: Int] = [:]
+  var passedChecks: Int = 0
+  var failedChecks: Int = 0
+  var runningChecks: Int = 0
+  var unresolvedThreads: Int = 0
+  var totalThreads: Int = 0
+  var commentCount: Int = 0
+  /// First few unfolded files pre-cut into unified `Drawn` blocks off-main-thread for instant Files tab open.
+  var initialDrawn: [String: Drawn] = [:]
 
   static func make(_ d: PRDetail) -> Parsed {
     var p = Parsed()
     p.body = Markdown.parse(d.body)
+    var urls: [String] = []
+    for b in p.body { if case .image(let u, _) = b.kind { urls.append(u) } }
+    var byFile: [String: [PRDetail.Thread]] = [:]
+    var countsByFile: [String: Int] = [:]
+    var totalT = 0, unresolvedT = 0, comments = 0
     for e in d.events {
-      p.events[e.id] = Markdown.parse(e.body)
-      for t in e.threads { for n in t.notes { p.notes[n.id] = Markdown.parse(n.body) } }
+      if !e.body.isEmpty { comments += 1 }
+      let eb = Markdown.parse(e.body)
+      p.events[e.id] = eb
+      for b in eb { if case .image(let u, _) = b.kind { urls.append(u) } }
+      for t in e.threads {
+        totalT += 1
+        if !t.resolved { unresolvedT += 1 }
+        comments += t.notes.count
+        if !t.outdated {
+          byFile[t.path, default: []].append(t)
+          countsByFile[t.path, default: 0] += t.notes.count
+        }
+        for n in t.notes { p.notes[n.id] = Markdown.parse(n.body) }
+      }
+    }
+    p.pictureURLs = urls
+    p.threadsByFile = byFile
+    p.threadCountsByFile = countsByFile
+    p.totalThreads = totalT
+    p.unresolvedThreads = unresolvedT
+    p.commentCount = comments
+    for c in d.checks {
+      switch c.rank {
+      case 0: p.failedChecks += 1
+      case 1: p.runningChecks += 1
+      case 2: p.passedChecks += 1
+      default: break
+      }
     }
     p.files = DiffFile.parse(d.diff ?? "")
+    var prebuilt = 0
+    for f in p.files where !f.folded {
+      p.initialDrawn[f.path] = Drawn.make(file: f, text: nil, shown: [:])
+      prebuilt += 1
+      if prebuilt >= 64 { break }
+    }
     return p
   }
 }

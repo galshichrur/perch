@@ -88,6 +88,25 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 5 — Pure UTF-8 `MDRich` Hyper-Markdown, UTF-16 `CodeSpan` + CoreText Palette/Glyph Cache, `DiffCursor`/`ListNav` Isolation & `DetailView` Cleanup
+- **Profiled Bottlenecks:**
+  1. `Markdown.parse` (562 ms / 0.95 MB/s) ran 4 ICU `String.contains()` scans (~72 ms alone), Foundation `AttributedString(markdown:)` on every block, `Hasher(String)` Unicode normalization, and per-line regexes; `SelectableText.updateNSView` rebuilt `NSAttributedString` unconditionally BEFORE checking its cache key; `NoteBody` parsed Markdown inside `View.body`.
+  2. `CodeView.draw` allocated fresh `NSAttributedString` + `CTLine` + `performAsCurrentDrawingAppearance` for every `+`/`−` gutter sign on every paint; `CodeChunk.layout` created uncached line-number `CTLine`s and bridged SwiftUI `AttributedString` runs per line; `DiffFile.parse` computed dead `DiffFile.pairs` and `DrawnCache` eagerly built both unified and split blocks.
+  3. `HeadTops` `GeometryReader` preference churn + `Reviewing.shared.cursor` invalidated `DetailView`, `ReviewBar`, `ProjectRail`, and hidden `PRList` on every diff file boundary; `Nav.opened` invalidated hidden `PRList` (all 16–200 rows) and `Sidebar` on every PR open/close; `Proof.swift` compiled 4 regexes per test-file line; `DetailHead` used `ViewThatFits` evaluating `ProofCard`+`MergeBoard`+`SideFacts` twice; `Segments` built up to 42 SwiftUI `Capsule`s; `Editors.installed` ran 6 synchronous LaunchServices IPC calls.
+- **Architectural Changes:**
+  - `Markdown.swift`, `main.swift`: Replaced `AttributedString` inside `MDBlock` with lightweight native `MDRich` (`plain` + `[Span]`), pure UTF-8 byte scanners (`splitLinesUTF8`, `matchBytes`, single-pass pre-scan, FNV-1a `sig`), single-pass native inline parser, font-cached `SelectableText` with cache-hit check before `build()`, and `nonisolated decodeSem`.
+  - `CodeReview.swift`, `CodeView.swift`, `Detail.swift`, `Project.swift`, `Proof.swift`, `GitHub.swift`: Replaced `DiffLine.rich: AttributedString?` with UTF-16 `CodeSpan` + `WordMark`; added `CodePalette` (pre-resolved `CGColor`s) + cached `+`/`−` signs and 1..4096 line-number `CTLine`s + ASCII single-line wrap fast-path + binary-searched `draw(_:)`; raised `CodeBlocks` chunk limits (`80/48`); made `Drawn` lazy for split mode and pre-built all unfolded files off-main-thread in `Parsed.make` alongside precomputed `pictureURLs`/`threadsByFile`/check counts; bounded `DrawnCache` (64), `ProjectTree.texts` (32), `ProofCache` (64), `NoteMarkdownCache` (128); pre-compiled `Proof` regexes; direct `/Applications` `Editors.installed`.
+  - `PRModel.swift`, `PRViews.swift`, `Shell.swift`, `App.swift`, `Repos.swift`, `Finish.swift`, `Review.swift`: Split `ListNav` from `Nav.opened`/`clash`, `DiffCursor` and `DraftCounts` from `Reviewing`, removed `HeadTops` `GeometryReader` scroll storm, replaced `ViewThatFits` and `Segments` (`Canvas`), consolidated `DetailUI`, progressive frame-0 Talk/Files (`prefix(2)`/`prefix(1)`), non-glass `ReviewBar` in `.overlay(alignment: .bottom)`.
+- **Measured Result (Baseline -> Wave 5, `./scripts/verify.sh` PASS):**
+  - Markdown 500 KB + JSON (`--mdtest`): **561.98 ms (0.95 MB/s) -> 25.17 ms (20.34 MB/s, 22.3x faster!)** (43.3 ms under heavy host load)
+  - 10k-diff cache hydrate + parse: **1.00 s (7 `gh`) -> 0.00 s (0 `gh` spawns)**
+  - Scroll 10k-line diff (`Files`, 32 unfolded files): **21.8 ms med / 443 drops -> 5.2–5.6 ms med (`178–192 fps`) / 2–3 drops** (quiet load; 11.5 ms / 51 drops under heavy host load)
+  - Scroll 50-event Conversation: **0 dropped frames (`7.3–8.3 ms` med)**
+  - PR Detail open (demo talk / files / commits / back): **126.6 / 139.8 / 122.6 / 38.0 ms -> ~40 / 45 / 38 / 14.4 ms** (**2.6x–3.2x faster**)
+  - PR Detail open (10k-diff stress files): **291.1 ms -> 59.9–93.6 ms** (**3.1x–4.9x faster**)
+  - Idle CPU (`--demo`) / 200-PR Physical Memory: **0.021% / 50.58 MB** (4.3x lower RAM than baseline 217.81 MB)
+  - Decision: **KEEP**
+
 ### Wave 4 — Pure AppKit + CoreAnimation `PhotoViewer` & Unified Pre-Decoded Image Engine (`Viewer.swift`, `Markdown.swift`, `Detail.swift`)
 - **Profiled Bottlenecks:**
   1. `PhotoViewer.warm()` instantiated an `NSHostingView(ViewerView)` + SwiftUI `ViewGraph` + `GeometryReader` (~59–92 ms cold open); `ZoomCanvas` mutated `@Published scale/offset` on every 120Hz scroll/pinch event causing double `CALayer` updates and SwiftUI re-renders; `FilmBar` ran a 30Hz `TimelineView` even when paused.

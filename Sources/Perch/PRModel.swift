@@ -478,15 +478,11 @@ Answer with one line of JSON and nothing else:
 {"extra":"<at most 9 plain words, or empty>","todo":"<at most 9 plain words, or empty>","owed":"<at most 9 plain words, or empty>"}
 """
 
-final class Nav: ObservableObject {
-  @Published var opened: Opened?
-  /// The pull request whose conflicts page is open.
-  @Published var clash: Int?
-  /// Settings fill the app's window.
-  @Published var settings = false
+/// List filtering and sidebar selection state, decoupled from `Nav.opened`/`Nav.clash` so opening or
+/// closing a PR detail page never invalidates `PRList`, `Sidebar`, or `PeopleStrip`.
+final class ListNav: ObservableObject {
   /// With several repositories: the one the list is narrowed to, or nil for all of them.
   @Published var focus: String?
-  /// On the task board: the task being read, or the memory page.
   /// On the review side: the one author whose pull requests the list is narrowed to.
   @Published var person: String?
   /// Sections the user folded or opened by hand, by side and repository. The rest fold when nothing in them needs you.
@@ -497,6 +493,19 @@ final class Nav: ObservableObject {
   @Published var side: Side = CommandLine.arguments.contains("--review") ? .review : CommandLine.arguments.contains("--team") ? .team : CommandLine.arguments.contains("--mine") ? .mine : CommandLine.arguments.contains("--finish-line") ? .finish : Side(rawValue: UserDefaults.standard.string(forKey: "side") ?? "") ?? .finish {
     didSet { UserDefaults.standard.set(side.rawValue, forKey: "side") }
   }
+}
+
+final class Nav: ObservableObject {
+  @Published var opened: Opened?
+  /// The pull request whose conflicts page is open.
+  @Published var clash: Int?
+  /// Settings fill the app's window.
+  @Published var settings = false
+  let list = ListNav()
+  var focus: String? { get { list.focus } set { list.focus = newValue } }
+  var person: String? { get { list.person } set { list.person = newValue } }
+  var folded: [String: Bool] { get { list.folded } set { list.folded = newValue } }
+  var side: Side { get { list.side } set { list.side = newValue } }
 }
 final class Pages: ObservableObject {
   @Published var details: [Int: PRDetail] = [:]
@@ -726,7 +735,7 @@ final class PRStore: ObservableObject {
   /// Settings changed: forget the old list and read again.
   func settingsChanged() {
     closed = []; closedTotal = 0; closedCursor = nil; details = [:]; parsed = [:]; opened = nil
-    nav.focus = nil; nav.objectWillChange.send()
+    nav.focus = nil; nav.list.objectWillChange.send(); nav.objectWillChange.send()
     lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; teamError = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
     Task { await refresh() }
   }

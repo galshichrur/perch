@@ -47,18 +47,21 @@ struct PeekRoot: View {
   var body: some View {
     let home = nav.opened == nil && nav.clash == nil
     VStack(spacing: 0) {
-      if home {
-        PeekBar(store: prs, review: review)
-      } else {
-        // A pull request read in the panel: the way back, its own buttons, and the way to the app.
-        HStack(spacing: z(8)) {
-          if let c = nav.clash { ClashBar(store: prs, id: c) } else if let o = nav.opened { DetailBar(store: prs, pages: prs.pages, opened: o) }
-          IconButton(icon: "arrow.up.left.and.arrow.down.right", help: "Open in Perch") { NotificationCenter.default.post(name: .openApp, object: nil) }
+      ZStack {
+        PeekBar(store: prs, review: review).opacity(home ? 1 : 0).allowsHitTesting(home)
+        if !home {
+          // A pull request read in the panel: the way back, its own buttons, and the way to the app.
+          HStack(spacing: z(8)) {
+            if let c = nav.clash { ClashBar(store: prs, id: c) } else if let o = nav.opened { DetailBar(store: prs, pages: prs.pages, opened: o) }
+            IconButton(icon: "arrow.up.left.and.arrow.down.right", help: "Open in Perch") { NotificationCenter.default.post(name: .openApp, object: nil) }
+          }
+          .padding(.horizontal, z(12)).frame(maxWidth: .infinity).frame(height: z(48))
+          .background(WindowDragArea())
         }
-        .padding(.horizontal, z(12)).frame(maxWidth: .infinity).frame(height: z(48))
-        .background(WindowDragArea())
       }
+      .frame(height: z(48))
       // The list stays alive under an open pull request, so going back is instant and lands where you were.
+      // A single reused DetailView shell (mounted lazily after startup or on first open) avoids NSScrollView churn.
       ZStack(alignment: .top) {
         PRList(store: prs, nav: nav, review: review.v, fits: true).opacity(home ? 1 : 0).allowsHitTesting(home)
         if let c = nav.clash { ClashPage(store: prs, clashes: prs.clashPage, id: c).id(c) }

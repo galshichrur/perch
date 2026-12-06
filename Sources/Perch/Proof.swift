@@ -187,22 +187,24 @@ struct Proof: Equatable {
     return l.hasSuffix("[bot]") || l.hasSuffix("-bot")
       || ["copilot", "coderabbitai", "greptile-apps", "claude", "codex", "cursor", "devin-ai-integration", "graphite-app"].contains(l)
   }
+  private static func re(_ pattern: String) -> NSRegularExpression { try! NSRegularExpression(pattern: pattern) }
+  private static let skipsRe = re(#"(\.skip\(|\bx(it|describe|test)\(|\.only\(|@Disabled|@Ignore|XCTSkip|\.disabled\(|pytest\.mark\.skip|unittest\.skip|\bt\.Skip\(|#\[ignore\]|\bpending\()"#)
+  private static let declaresRe = re(#"(\bfunc test\w*\(|@Test\b|^\s*(it|test)\(|\bdef test_\w*\(|\bfn test_\w*\(|\bfunc Test\w*\()"#)
+  private static let alwaysPassesRe = re(#"(XCTAssertTrue\(true\)|XCTAssert\(true\)|#expect\(true\)|expect\(true\)\.toBe\(true\)|assert True\b|assert\(true\)|assertTrue\(true\))"#)
+  private static let assertsRe = re(#"(\bassert|\bexpect\(|XCTAssert|#expect\(|#require\(|\.should\b|\bassertThat\()"#)
+
+  @inline(__always) private static func matches(_ r: NSRegularExpression, _ s: String) -> Bool {
+    r.firstMatch(in: s, range: NSRange(location: 0, length: s.utf16.count)) != nil
+  }
+
   /// An added line that turns a test off, in the common test frameworks.
-  static func skips(_ line: String) -> Bool {
-    line.range(of: #"(\.skip\(|\bx(it|describe|test)\(|\.only\(|@Disabled|@Ignore|XCTSkip|\.disabled\(|pytest\.mark\.skip|unittest\.skip|\bt\.Skip\(|#\[ignore\]|\bpending\()"#, options: .regularExpression) != nil
-  }
+  static func skips(_ line: String) -> Bool { matches(skipsRe, line) }
   /// A line that starts a test, in the common test frameworks.
-  static func declares(_ line: String) -> Bool {
-    line.range(of: #"(\bfunc test\w*\(|@Test\b|^\s*(it|test)\(|\bdef test_\w*\(|\bfn test_\w*\(|\bfunc Test\w*\()"#, options: .regularExpression) != nil
-  }
+  static func declares(_ line: String) -> Bool { matches(declaresRe, line) }
   /// A check written so it cannot fail.
-  static func alwaysPasses(_ line: String) -> Bool {
-    line.range(of: #"(XCTAssertTrue\(true\)|XCTAssert\(true\)|#expect\(true\)|expect\(true\)\.toBe\(true\)|assert True\b|assert\(true\)|assertTrue\(true\))"#, options: .regularExpression) != nil
-  }
+  static func alwaysPasses(_ line: String) -> Bool { matches(alwaysPassesRe, line) }
   /// A line that checks something, in the common test frameworks.
-  static func asserts(_ line: String) -> Bool {
-    line.range(of: #"(\bassert|\bexpect\(|XCTAssert|#expect\(|#require\(|\.should\b|\bassertThat\()"#, options: .regularExpression) != nil
-  }
+  static func asserts(_ line: String) -> Bool { matches(assertsRe, line) }
 }
 
 // MARK: - The store's side
@@ -219,15 +221,25 @@ extension PRStore {
     let key = "\(d.stamp)|\(d.fetched.timeIntervalSince1970)|\(chats.count)|\(writer?.id ?? "")|\(sentBack(id))|\(pr.media.count)"
     if let hit = ProofCache.shared.items[id], hit.key == key { return hit.proof }
     let p = Proof.make(pr: pr, d: d, files: files, chats: chats, writer: writer, sentBack: sentBack(id))
-    ProofCache.shared.items[id] = (key, p)
+    ProofCache.shared.put(id, key: key, proof: p)
     return p
   }
 }
 
-/// Not published: reading it never makes a view draw again.
+/// Not published: reading it never makes a view draw again. Bounded at 64 entries.
 @MainActor final class ProofCache {
   static let shared = ProofCache()
   var items: [Int: (key: String, proof: Proof)] = [:]
+  private var order: [Int] = []
+  func put(_ id: Int, key: String, proof: Proof) {
+    items[id] = (key, proof)
+    order.removeAll { $0 == id }
+    order.append(id)
+    while order.count > 64 {
+      let old = order.removeFirst()
+      items[old] = nil
+    }
+  }
 }
 
 // MARK: - The card

@@ -9,22 +9,26 @@ struct CodeMetrics {
   let s: CGFloat
   let font: NSFont
   let small: NSFont
-  let line: CGFloat    // one visual line of code
+  let charWidth: CGFloat  // advance of one ASCII monospace glyph
+  let line: CGFloat       // one visual line of code
   let ascent: CGFloat
-  let pad: CGFloat     // above and below each row
-  let num: CGFloat     // a line number column
-  let one: CGFloat     // the single line number column of a file read whole
-  let sign: CGFloat    // the + or − column
+  let pad: CGFloat        // above and below each row
+  let num: CGFloat        // a line number column
+  let one: CGFloat        // the single line number column of a file read whole
+  let sign: CGFloat       // the + or − column
   let halfSign: CGFloat
   let trail: CGFloat
-  let hunk: CGFloat    // the "@@" row
+  let hunk: CGFloat       // the "@@" row
 
   private static var cached: CodeMetrics?
   static var current: CodeMetrics {
     if let c = cached, c.s == Zoom.s { return c }
     let s = Zoom.s
     let font = NSFont.monospacedSystemFont(ofSize: s * 11.5, weight: .regular)
+    let sample = CTLineCreateWithAttributedString(NSAttributedString(string: "0", attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
+    let cw = CGFloat(CTLineGetTypographicBounds(sample, nil, nil, nil))
     let m = CodeMetrics(s: s, font: font, small: .monospacedSystemFont(ofSize: s * 10.5, weight: .regular),
+                        charWidth: max(cw, 4),
                         line: ceil(font.ascender - font.descender + font.leading), ascent: font.ascender,
                         pad: z(1.5), num: z(36), one: z(44), sign: z(18), halfSign: z(16), trail: z(8), hunk: z(22))
     cached = m
@@ -51,7 +55,12 @@ final class CodeChunk {
     var h: CGFloat
     var a: [CTLine] = []  // the text, or the left half
     var b: [CTLine] = []  // the right half
-    var numA: CTLine?, numB: CTLine?
+    var numA: CTLine?
+    var numAW: CGFloat = 0
+    var numB: CTLine?
+    var numBW: CGFloat = 0
+    var hasBackA: Bool = false
+    var hasBackB: Bool = false
   }
 
   private var key: (w: CGFloat, s: CGFloat, dark: Bool) = (-1, -1, false)
@@ -72,19 +81,25 @@ final class CodeChunk {
         if let l = p.left, l.kind == 3 {
           out.append(Row(y: y, h: m.hunk, a: [paint.hunk(l.text)])); y += m.hunk; continue
         }
-        let a = p.left.map { wrap(paint.text($0), tw) } ?? []
-        let b = p.right.map { wrap(paint.text($0), tw) } ?? []
+        let a = p.left.map { wrap(paint.text($0), text: $0.text, tw, m) } ?? []
+        let b = p.right.map { wrap(paint.text($0), text: $0.text, tw, m) } ?? []
         let h = CGFloat(max(1, a.count, b.count)) * m.line + 2 * m.pad
-        out.append(Row(y: y, h: h, a: a, b: b, numA: p.left.flatMap { paint.number($0.old) }, numB: p.right.flatMap { paint.number($0.new) }))
+        let na = p.left.flatMap { paint.number($0.old) }
+        let nb = p.right.flatMap { paint.number($0.new) }
+        out.append(Row(y: y, h: h, a: a, b: b, numA: na?.0, numAW: na?.1 ?? 0, numB: nb?.0, numBW: nb?.1 ?? 0,
+                       hasBackA: p.left?.mark != nil, hasBackB: p.right?.mark != nil))
         y += h
       }
     } else {
       let tw = width - (one ? m.one : 2 * m.num) - m.sign - m.trail
       for l in lines {
         if l.kind == 3 { out.append(Row(y: y, h: m.hunk, a: [paint.hunk(l.text)])); y += m.hunk; continue }
-        let a = wrap(paint.text(l), tw)
+        let a = wrap(paint.text(l), text: l.text, tw, m)
         let h = CGFloat(max(1, a.count)) * m.line + 2 * m.pad
-        out.append(Row(y: y, h: h, a: a, numA: one ? nil : paint.number(l.old), numB: paint.number(l.new)))
+        let na = one ? nil : paint.number(l.old)
+        let nb = paint.number(l.new)
+        out.append(Row(y: y, h: h, a: a, numA: na?.0, numAW: na?.1 ?? 0, numB: nb?.0, numBW: nb?.1 ?? 0,
+                       hasBackA: l.mark != nil))
         y += h
       }
     }
@@ -99,10 +114,13 @@ final class CodeChunk {
     return rows[r.upperBound - 1].y + rows[r.upperBound - 1].h - rows[r.lowerBound].y
   }
 
-  /// Breaks a line's text into the visual lines it takes at a width. A short line, the usual case, is one line.
-  private func wrap(_ s: NSAttributedString, _ w: CGFloat) -> [CTLine] {
+  /// Breaks a line's text into the visual lines it takes at a width. Fast-paths ASCII single-line strings without typographic bounds traversal.
+  private func wrap(_ s: NSAttributedString, text: String, _ w: CGFloat, _ m: CodeMetrics) -> [CTLine] {
     guard s.length > 0 else { return [] }
     let whole = CTLineCreateWithAttributedString(s)
+    // Monospace ASCII fast path: if character count * charWidth fits comfortably, skip CoreText bounds check.
+    let utf8Count = text.utf8.count
+    if utf8Count == s.length, CGFloat(utf8Count) * m.charWidth <= w - 2 { return [whole] }
     if CTLineGetTypographicBounds(whole, nil, nil, nil) <= Double(w) { return [whole] }
     let ts = CTTypesetterCreateWithAttributedString(s)
     var out: [CTLine] = []
@@ -116,55 +134,173 @@ final class CodeChunk {
   }
 }
 
-/// The colors and attributed text of the code, for the light look or the dark one. Core Text takes plain CGColors, so
-/// each one is read for the look the view is drawn in, and a change of look lays the text out again.
+/// Pre-resolved CGColors and cached CoreText glyphs/line numbers per appearance & zoom scale.
+/// Eliminates all per-row NSColor bridging and CTLine allocation during draw(_:) and scroll layout.
+struct CodePalette {
+  let dark: Bool
+  let label: CGColor
+  let secondary: CGColor
+  let tertiary: CGColor
+  let syntax: [CGColor]
+  let green: CGColor
+  let red: CGColor
+  let greenBg: CGColor
+  let redBg: CGColor
+  let greenWordBg: CGColor
+  let redWordBg: CGColor
+  let pickedBg: CGColor
+  let wellBg: CGColor
+  let emptyBg: CGColor
+  let hunkBg: CGColor
+  let divider: CGColor
+
+  private static let looks = [NSAppearance(named: .aqua), NSAppearance(named: .darkAqua)]
+  private static var cached: [Bool: CodePalette] = [:]
+
+  static func forLook(dark: Bool) -> CodePalette {
+    if let hit = cached[dark] { return hit }
+    func rgbCG(_ v: UInt32) -> CGColor {
+      CGColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    }
+    var label = NSColor.labelColor.cgColor
+    var secondary = NSColor.secondaryLabelColor.cgColor
+    var tertiary = NSColor.tertiaryLabelColor.cgColor
+    var green = NSColor.systemGreen.cgColor
+    var red = NSColor.systemRed.cgColor
+    var greenBg = green
+    var redBg = red
+    var greenWordBg = green
+    var redWordBg = red
+    var pickedBg = NSColor.controlAccentColor.cgColor
+    var wellBg = NSColor.clear.cgColor
+    var emptyBg = NSColor.clear.cgColor
+    var hunkBg = NSColor.clear.cgColor
+    var divider = NSColor.clear.cgColor
+    looks[dark ? 1 : 0]?.performAsCurrentDrawingAppearance {
+      label = NSColor.labelColor.cgColor
+      secondary = NSColor.secondaryLabelColor.cgColor
+      tertiary = NSColor.tertiaryLabelColor.cgColor
+      let g = NSColor(Status.approved.color)
+      let r = NSColor(Status.blocked.color)
+      green = g.cgColor
+      red = r.cgColor
+      greenBg = g.withAlphaComponent(0.15).cgColor
+      redBg = r.withAlphaComponent(0.15).cgColor
+      greenWordBg = g.withAlphaComponent(0.38).cgColor
+      redWordBg = r.withAlphaComponent(0.38).cgColor
+      pickedBg = NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+      wellBg = NSColor(Tone.well).cgColor
+      emptyBg = NSColor.labelColor.withAlphaComponent(0.04).cgColor
+      hunkBg = NSColor.labelColor.withAlphaComponent(0.05).cgColor
+      divider = NSColor.labelColor.withAlphaComponent(0.08).cgColor
+    }
+    let syn = Syntax.rgb.map { dark ? rgbCG($0.dark) : rgbCG($0.light) }
+    let pal = CodePalette(
+      dark: dark, label: label, secondary: secondary, tertiary: tertiary, syntax: syn,
+      green: green, red: red, greenBg: greenBg, redBg: redBg,
+      greenWordBg: greenWordBg, redWordBg: redWordBg,
+      pickedBg: pickedBg, wellBg: wellBg, emptyBg: emptyBg, hunkBg: hunkBg, divider: divider
+    )
+    cached[dark] = pal
+    return pal
+  }
+}
+
+/// The colors and attributed text of the code, for the light look or the dark one.
 struct CodePaint {
   static let back = NSAttributedString.Key("PerchCodeBack")
   let dark: Bool
   let m: CodeMetrics
+  let pal: CodePalette
 
-  private static let looks = [NSAppearance(named: .aqua), NSAppearance(named: .darkAqua)]
-  private static var seen: [Bool: [Color: CGColor]] = [:]
-  private static var plain: [Bool: [NSColor: CGColor]] = [:]
-
-  func cg(_ c: NSColor) -> CGColor {
-    if let hit = Self.plain[dark]?[c] { return hit }
-    var out = c.cgColor
-    Self.looks[dark ? 1 : 0]?.performAsCurrentDrawingAppearance { out = c.cgColor }
-    Self.plain[dark, default: [:]][c] = out
-    return out
+  init(dark: Bool, m: CodeMetrics) {
+    self.dark = dark
+    self.m = m
+    self.pal = CodePalette.forLook(dark: dark)
   }
 
-  /// A color the syntax painter set, read once for each look.
-  func cg(_ c: Color) -> CGColor {
-    if let hit = Self.seen[dark]?[c] { return hit }
-    let out = cg(NSColor(c))
-    Self.seen[dark, default: [:]][c] = out
-    return out
+  /// Cached gutter signs (+ / −) and line numbers per (zoomScale, dark) to eliminate allocations across files.
+  private final class GlyphCache {
+    let s: CGFloat
+    let dark: Bool
+    let plus: (CTLine, CGFloat)
+    let minus: (CTLine, CGFloat)
+    var numbers: [Int: (CTLine, CGFloat)] = [:]
+    let numAttrs: [NSAttributedString.Key: Any]
+
+    init(s: CGFloat, dark: Bool, m: CodeMetrics, pal: CodePalette) {
+      self.s = s
+      self.dark = dark
+      let pLine = CTLineCreateWithAttributedString(NSAttributedString(string: "+", attributes: [
+        kCTFontAttributeName as NSAttributedString.Key: m.font, kCTForegroundColorAttributeName as NSAttributedString.Key: pal.green
+      ]))
+      let mLine = CTLineCreateWithAttributedString(NSAttributedString(string: "−", attributes: [
+        kCTFontAttributeName as NSAttributedString.Key: m.font, kCTForegroundColorAttributeName as NSAttributedString.Key: pal.red
+      ]))
+      self.plus = (pLine, CGFloat(CTLineGetTypographicBounds(pLine, nil, nil, nil)))
+      self.minus = (mLine, CGFloat(CTLineGetTypographicBounds(mLine, nil, nil, nil)))
+      self.numAttrs = [
+        kCTFontAttributeName as NSAttributedString.Key: m.font,
+        kCTForegroundColorAttributeName as NSAttributedString.Key: pal.tertiary
+      ]
+    }
+
+    func number(_ n: Int) -> (CTLine, CGFloat) {
+      if let hit = numbers[n] { return hit }
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: String(n), attributes: numAttrs))
+      let w = CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+      if n <= 4096 {
+        if numbers.count > 4096 { numbers.removeAll(keepingCapacity: true) }
+        numbers[n] = (line, w)
+      }
+      return (line, w)
+    }
+  }
+
+  private static var caches: [Bool: GlyphCache] = [:]
+  private static func cache(m: CodeMetrics, dark: Bool, pal: CodePalette) -> GlyphCache {
+    if let c = caches[dark], c.s == m.s { return c }
+    let c = GlyphCache(s: m.s, dark: dark, m: m, pal: pal)
+    caches[dark] = c
+    return c
+  }
+
+  static func signGlyph(added: Bool, m: CodeMetrics, dark: Bool) -> (CTLine, CGFloat) {
+    let c = cache(m: m, dark: dark, pal: CodePalette.forLook(dark: dark))
+    return added ? c.plus : c.minus
   }
 
   func text(_ l: DiffLine) -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [kCTFontAttributeName as NSAttributedString.Key: m.font, kCTForegroundColorAttributeName as NSAttributedString.Key: cg(.labelColor)]
-    guard let rich = l.rich else { return NSAttributedString(string: l.text, attributes: base) }
-    let out = NSMutableAttributedString()
-    for run in rich.runs {
-      var a = base
-      if let c = run[AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] { a[kCTForegroundColorAttributeName as NSAttributedString.Key] = cg(c) }
-      if let c = run[AttributeScopes.SwiftUIAttributes.BackgroundColorAttribute.self] { a[CodePaint.back] = cg(c) }
-      out.append(NSAttributedString(string: String(rich[run.range].characters), attributes: a))
+    let base: [NSAttributedString.Key: Any] = [
+      kCTFontAttributeName as NSAttributedString.Key: m.font,
+      kCTForegroundColorAttributeName as NSAttributedString.Key: pal.label
+    ]
+    if l.spans.isEmpty && l.mark == nil {
+      return NSAttributedString(string: l.text, attributes: base)
+    }
+    let out = NSMutableAttributedString(string: l.text, attributes: base)
+    let total = out.length
+    let fgKey = kCTForegroundColorAttributeName as NSAttributedString.Key
+    for sp in l.spans {
+      guard sp.start >= 0, sp.start + sp.len <= total, Int(sp.kind) < pal.syntax.count else { continue }
+      out.addAttribute(fgKey, value: pal.syntax[Int(sp.kind)], range: NSRange(location: sp.start, length: sp.len))
+    }
+    if let mk = l.mark, mk.start >= 0, mk.start + mk.len <= total {
+      out.addAttribute(CodePaint.back, value: mk.added ? pal.greenWordBg : pal.redWordBg, range: NSRange(location: mk.start, length: mk.len))
     }
     return out
   }
 
   func hunk(_ s: String) -> CTLine {
     CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [
-      kCTFontAttributeName as NSAttributedString.Key: m.small, kCTForegroundColorAttributeName as NSAttributedString.Key: cg(.secondaryLabelColor)]))
+      kCTFontAttributeName as NSAttributedString.Key: m.small,
+      kCTForegroundColorAttributeName as NSAttributedString.Key: pal.secondary
+    ]))
   }
 
-  func number(_ n: Int) -> CTLine? {
+  func number(_ n: Int) -> (CTLine, CGFloat)? {
     guard n > 0 else { return nil }
-    return CTLineCreateWithAttributedString(NSAttributedString(string: String(n), attributes: [
-      kCTFontAttributeName as NSAttributedString.Key: m.font, kCTForegroundColorAttributeName as NSAttributedString.Key: cg(.tertiaryLabelColor)]))
+    return Self.cache(m: m, dark: dark, pal: pal).number(n)
   }
 }
 
@@ -279,63 +415,85 @@ final class CodeView: NSView {
 
   override func draw(_ dirty: NSRect) {
     guard let chunk, let ctx = NSGraphicsContext.current?.cgContext else { return }
-    let rs = rows()
+    let isDark = dark
+    let rs = chunk.layout(bounds.width, dark: isDark)
     guard range.upperBound <= rs.count, !range.isEmpty else { return }
     let m = CodeMetrics.current
+    let pal = CodePalette.forLook(dark: isDark)
     let y0 = rs[range.lowerBound].y
-    let green = NSColor(Status.approved.color), red = NSColor(Status.blocked.color)
-    let well = NSColor(Tone.well)
     ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-    for i in range {
+
+    // Binary search first visible row in `range` whose bottom > dirty.minY
+    var lo = range.lowerBound, hi = range.upperBound
+    while lo < hi {
+      let mid = (lo + hi) >> 1
+      if rs[mid].y - y0 + rs[mid].h <= dirty.minY { lo = mid + 1 } else { hi = mid }
+    }
+    let plusSign = CodePaint.signGlyph(added: true, m: m, dark: isDark)
+    let minusSign = CodePaint.signGlyph(added: false, m: m, dark: isDark)
+
+    for i in lo..<range.upperBound {
       let r = rs[i]
       let top = r.y - y0
-      guard top < dirty.maxY, top + r.h > dirty.minY else { continue }
-      let rowRect = NSRect(x: 0, y: top, width: bounds.width, height: r.h)
+      if top >= dirty.maxY { break }
+      let rowRect = CGRect(x: 0, y: top, width: bounds.width, height: r.h)
       if chunk.split {
         let p = chunk.pairs[i]
-        if let l = p.left, l.kind == 3 { hunkRow(ctx, r, rowRect, m); continue }
+        if let l = p.left, l.kind == 3 { hunkRow(ctx, r, rowRect, m, pal); continue }
         let half = (bounds.width - 1) / 2
-        side(ctx, r.a, r.numA, p.left, left: true, x: 0, w: half, top: top, h: r.h, m: m, green: green, red: red, well: well, picked: picked.contains(i * 2))
-        NSColor.labelColor.withAlphaComponent(0.08).setFill()
-        NSRect(x: half, y: top, width: 1, height: r.h).fill()
-        side(ctx, r.b, r.numB, p.right, left: false, x: half + 1, w: bounds.width - half - 1, top: top, h: r.h, m: m, green: green, red: red, well: well, picked: picked.contains(i * 2 + 1))
+        side(ctx, r.a, r.numA, r.numAW, r.hasBackA, p.left, left: true, x: 0, w: half, top: top, h: r.h, m: m, pal: pal,
+             sign: minusSign, picked: picked.contains(i * 2))
+        ctx.setFillColor(pal.divider)
+        ctx.fill(CGRect(x: half, y: top, width: 1, height: r.h))
+        side(ctx, r.b, r.numB, r.numBW, r.hasBackB, p.right, left: false, x: half + 1, w: bounds.width - half - 1, top: top, h: r.h, m: m, pal: pal,
+             sign: plusSign, picked: picked.contains(i * 2 + 1))
       } else {
         let l = chunk.lines[i]
-        if l.kind == 3 { hunkRow(ctx, r, rowRect, m); continue }
+        if l.kind == 3 { hunkRow(ctx, r, rowRect, m, pal); continue }
         let changed = l.kind == 1 || l.kind == 2
         let isPicked = picked.contains(i * 2) || picked.contains(i * 2 + 1)
-        (isPicked ? NSColor.controlAccentColor.withAlphaComponent(0.16) : l.kind == 1 ? green.withAlphaComponent(0.15) : l.kind == 2 ? red.withAlphaComponent(0.15) : well).setFill()
-        rowRect.fill()
-        if changed { (l.kind == 1 ? green : red).setFill(); NSRect(x: 0, y: top, width: z(3), height: r.h).fill() }
+        ctx.setFillColor(isPicked ? pal.pickedBg : l.kind == 1 ? pal.greenBg : l.kind == 2 ? pal.redBg : pal.wellBg)
+        ctx.fill(rowRect)
+        if changed {
+          ctx.setFillColor(l.kind == 1 ? pal.green : pal.red)
+          ctx.fill(CGRect(x: 0, y: top, width: z(3), height: r.h))
+        }
         let base = top + m.pad + m.ascent
         var x: CGFloat = 0
-        if !chunk.one { number(ctx, r.numA, right: x + m.num, base: base); x += m.num }
+        if !chunk.one { number(ctx, r.numA, w: r.numAW, right: x + m.num, base: base); x += m.num }
         let numW = chunk.one ? m.one : m.num
-        number(ctx, r.numB, right: x + numW, base: base); x += numW
-        if changed { glyph(ctx, l.kind == 1 ? "+" : "−", color: l.kind == 1 ? green : red, center: x + m.sign / 2, base: base, m: m) }
+        number(ctx, r.numB, w: r.numBW, right: x + numW, base: base); x += numW
+        if changed {
+          let sg = l.kind == 1 ? plusSign : minusSign
+          ctx.textPosition = CGPoint(x: x + m.sign / 2 - sg.1 / 2, y: base)
+          CTLineDraw(sg.0, ctx)
+        }
         x += m.sign
-        text(ctx, r.a, x: x, top: top, m: m)
+        text(ctx, r.a, hasBack: r.hasBackA, x: x, top: top, m: m)
       }
     }
     if let h = hover, let pr = plusRect(h), pr.intersects(dirty) { plus(pr) }
   }
 
-  private func side(_ ctx: CGContext, _ lines: [CTLine], _ num: CTLine?, _ l: DiffLine?, left: Bool, x: CGFloat, w: CGFloat, top: CGFloat, h: CGFloat,
-                    m: CodeMetrics, green: NSColor, red: NSColor, well: NSColor, picked: Bool) {
+  private func side(_ ctx: CGContext, _ lines: [CTLine], _ num: CTLine?, _ numW: CGFloat, _ hasBack: Bool, _ l: DiffLine?,
+                    left: Bool, x: CGFloat, w: CGFloat, top: CGFloat, h: CGFloat,
+                    m: CodeMetrics, pal: CodePalette, sign: (CTLine, CGFloat), picked: Bool) {
     let changed = l.map { left ? $0.kind == 2 : $0.kind == 1 } ?? false
-    let color = left ? red : green
-    (picked ? NSColor.controlAccentColor.withAlphaComponent(0.16) : l == nil ? NSColor.labelColor.withAlphaComponent(0.04) : changed ? color.withAlphaComponent(0.15) : well).setFill()
-    NSRect(x: x, y: top, width: w, height: h).fill()
+    ctx.setFillColor(picked ? pal.pickedBg : l == nil ? pal.emptyBg : changed ? (left ? pal.redBg : pal.greenBg) : pal.wellBg)
+    ctx.fill(CGRect(x: x, y: top, width: w, height: h))
     guard l != nil else { return }
     let base = top + m.pad + m.ascent
-    number(ctx, num, right: x + m.num, base: base)
-    if changed { glyph(ctx, left ? "−" : "+", color: color, center: x + m.num + m.halfSign / 2, base: base, m: m) }
-    text(ctx, lines, x: x + m.num + m.halfSign, top: top, m: m)
+    number(ctx, num, w: numW, right: x + m.num, base: base)
+    if changed {
+      ctx.textPosition = CGPoint(x: x + m.num + m.halfSign / 2 - sign.1 / 2, y: base)
+      CTLineDraw(sign.0, ctx)
+    }
+    text(ctx, lines, hasBack: hasBack, x: x + m.num + m.halfSign, top: top, m: m)
   }
 
-  private func hunkRow(_ ctx: CGContext, _ r: CodeChunk.Row, _ rect: NSRect, _ m: CodeMetrics) {
-    NSColor.labelColor.withAlphaComponent(0.05).setFill()
-    rect.fill()
+  private func hunkRow(_ ctx: CGContext, _ r: CodeChunk.Row, _ rect: CGRect, _ m: CodeMetrics, _ pal: CodePalette) {
+    ctx.setFillColor(pal.hunkBg)
+    ctx.fill(rect)
     guard let line = r.a.first else { return }
     ctx.saveGState()
     ctx.clip(to: rect.insetBy(dx: z(10), dy: 0))
@@ -345,35 +503,28 @@ final class CodeView: NSView {
     ctx.restoreGState()
   }
 
-  private func text(_ ctx: CGContext, _ lines: [CTLine], x: CGFloat, top: CGFloat, m: CodeMetrics) {
+  private func text(_ ctx: CGContext, _ lines: [CTLine], hasBack: Bool, x: CGFloat, top: CGFloat, m: CodeMetrics) {
     for (k, line) in lines.enumerated() {
       let lineTop = top + m.pad + CGFloat(k) * m.line
-      // The changed words of a changed line: a soft block behind them, as the line's runs say.
-      for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-        let attrs = CTRunGetAttributes(run) as NSDictionary
-        guard let c = attrs[CodePaint.back] else { continue }
-        let sr = CTRunGetStringRange(run)
-        let a = CTLineGetOffsetForStringIndex(line, sr.location, nil), b = CTLineGetOffsetForStringIndex(line, sr.location + sr.length, nil)
-        ctx.setFillColor(c as! CGColor)
-        ctx.fill(CGRect(x: x + a, y: lineTop, width: b - a, height: m.line))
+      if hasBack {
+        // The changed words of a changed line: a soft block behind them, as the line's runs say.
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+          let attrs = CTRunGetAttributes(run) as NSDictionary
+          guard let c = attrs[CodePaint.back] else { continue }
+          let sr = CTRunGetStringRange(run)
+          let a = CTLineGetOffsetForStringIndex(line, sr.location, nil), b = CTLineGetOffsetForStringIndex(line, sr.location + sr.length, nil)
+          ctx.setFillColor(c as! CGColor)
+          ctx.fill(CGRect(x: x + a, y: lineTop, width: b - a, height: m.line))
+        }
       }
       ctx.textPosition = CGPoint(x: x, y: lineTop + m.ascent)
       CTLineDraw(line, ctx)
     }
   }
 
-  private func number(_ ctx: CGContext, _ line: CTLine?, right: CGFloat, base: CGFloat) {
+  private func number(_ ctx: CGContext, _ line: CTLine?, w: CGFloat, right: CGFloat, base: CGFloat) {
     guard let line else { return }
-    ctx.textPosition = CGPoint(x: right - CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), y: base)
-    CTLineDraw(line, ctx)
-  }
-
-  private func glyph(_ ctx: CGContext, _ s: String, color: NSColor, center: CGFloat, base: CGFloat, m: CodeMetrics) {
-    var c = color.cgColor
-    effectiveAppearance.performAsCurrentDrawingAppearance { c = color.cgColor }
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [
-      kCTFontAttributeName as NSAttributedString.Key: m.font, kCTForegroundColorAttributeName as NSAttributedString.Key: c]))
-    ctx.textPosition = CGPoint(x: center - CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) / 2, y: base)
+    ctx.textPosition = CGPoint(x: right - w, y: base)
     CTLineDraw(line, ctx)
   }
 
@@ -420,16 +571,16 @@ struct CodeBlock: NSViewRepresentable {
 enum CodeBlocks {
   enum Kind { case fold(DiffLine), code(CodeChunk) }
   struct Block: Identifiable { let id: String; let kind: Kind }
-  static let most = 40
-  /// A run inside a change stays short, so a long change is not one tall view.
-  static let change = 12
+  static let most = 80
+  /// A run inside a change stays bounded, while avoiding excessive NSView churn on 10k-line diffs.
+  static let change = 48
 
   static func cut(_ dr: Drawn, path: String, split: Bool) -> [Block] {
     var out: [Block] = []
     if split {
       var run: [Pair] = [], runId = "", inChange = false
       func flush() { if !run.isEmpty { out.append(Block(id: runId, kind: .code(CodeChunk(pairs: run, split: true)))); run = [] } }
-      for p in dr.pairs {
+      for p in dr.ensurePairs() {
         if let l = p.left, l.kind == 4 { flush(); inChange = false; out.append(Block(id: "fold:\(path):\(p.id)", kind: .fold(l))); continue }
         let start = dr.starts.contains(p.right?.id ?? 0) || dr.starts.contains(p.left?.id ?? 0)
         let changed = (p.left?.kind ?? 0) == 2 || (p.right?.kind ?? 0) == 1

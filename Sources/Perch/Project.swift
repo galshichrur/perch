@@ -11,8 +11,9 @@ import SwiftUI
   /// Why a commit has no list: GitHub cut it short, or it could not be read.
   @Published private(set) var notes: [String: String] = [:]
   private var reading: Set<String> = []
-  /// Published, so a fold that waits for its file opens the moment the file is in.
+  /// Published, so a fold that waits for its file opens the moment the file is in. Bounded at 32 files.
   @Published private(set) var texts: [String: [String]] = [:]       // "owner/repo@sha:path": its lines
+  private var textOrder: [String] = []
   private var waits: [String: Task<[String]?, Never>] = [:]
 
   static func key(_ repo: String, _ sha: String) -> String { "\(repo)@\(sha)" }
@@ -38,7 +39,15 @@ import SwiftUI
     waits[k] = w
     let t = await w.value
     waits[k] = nil
-    if let t { texts[k] = t }
+    if let t {
+      texts[k] = t
+      textOrder.removeAll { $0 == k }
+      textOrder.append(k)
+      while textOrder.count > 32 {
+        let old = textOrder.removeFirst()
+        texts[old] = nil
+      }
+    }
     return t
   }
 
@@ -226,7 +235,7 @@ extension DiffFile {
     func line(_ n: Int, _ delta: Int) {
       guard let text, n >= 1, n <= text.count else { return }
       let t = text[n - 1]
-      out.append(DiffLine(id: fake, kind: 0, old: n - delta, new: n, text: t, rich: lang.map { Syntax.paint(t, $0) })); fake -= 1
+      out.append(DiffLine(id: fake, kind: 0, old: n - delta, new: n, text: t, spans: lang.map { Syntax.paint(t, $0) } ?? [])); fake -= 1
     }
     for g in 0...hs.count {
       // The gap is the new file's lines from `from` up to, not including, `to`.
@@ -333,24 +342,14 @@ enum Words {
   }
 
   private static func pair(_ a: inout DiffLine, _ b: inout DiffLine) {
-    let x = Array(a.text), y = Array(b.text)
+    let x = Array(a.text.utf16), y = Array(b.text.utf16)
     var p = 0; while p < x.count, p < y.count, x[p] == y[p] { p += 1 }
     var s = 0; while s < x.count - p, s < y.count - p, x[x.count - 1 - s] == y[y.count - 1 - s] { s += 1 }
     let ga = x.count - p - s, gb = y.count - p - s
     // Nothing kept, or more than four fifths of the line changed: no marks.
     guard p + s > 0, Double(max(ga, gb)) <= 0.8 * Double(max(x.count, y.count)) else { return }
-    a.rich = paint(a, p, ga, Status.blocked.color)
-    b.rich = paint(b, p, gb, Status.approved.color)
-  }
-
-  private static func paint(_ l: DiffLine, _ from: Int, _ count: Int, _ c: Color) -> AttributedString {
-    var r = l.rich ?? AttributedString(l.text)
-    guard count > 0 else { return r }
-    let chars = r.characters
-    guard from + count <= chars.count else { return r }
-    let a = chars.index(chars.startIndex, offsetBy: from), b = chars.index(a, offsetBy: count)
-    r[a..<b].backgroundColor = c.opacity(0.38)
-    return r
+    if ga > 0 { a.mark = WordMark(start: p, len: ga, added: false) }
+    if gb > 0 { b.mark = WordMark(start: p, len: gb, added: true) }
   }
 }
 
@@ -384,13 +383,14 @@ func letterColor(_ c: Character) -> Color {
 struct ProjectRail: View {
   @ObservedObject var rv: Reviewing
   @ObservedObject var project = ProjectTree.shared
+  @ObservedObject private var cursor = DiffCursor.shared
   let store: PRStore
   let id: Int
   let key: String          // the project's "owner/repo@sha"
   let files: [DiffFile]
   let d: PRDetail?
   let notes: [String: Int]
-  let current: String?     // the file on screen
+  let browse: String?      // non-nil when browsing an unchanged file
   @ObservedObject var focus: Box<Int>  // a new number puts the cursor in the filter
   let go: (String) -> Void
   @StateObject private var all = Box(CommandLine.arguments.contains("--rail-all") || UserDefaults.standard.bool(forKey: "railAll"))
@@ -399,6 +399,8 @@ struct ProjectRail: View {
   @StateObject private var closed = Box(Set<String>())
   @StateObject private var pick = Box(0)
   @FocusState private var typing: Bool
+
+  private var current: String? { browse ?? files[safe: cursor.index[id] ?? -1]?.path }
 
   var body: some View {
     let changed = Dictionary(files.map { ($0.path, $0.letter) }, uniquingKeysWith: { a, _ in a })
@@ -576,29 +578,64 @@ private struct RailLine: View {
 }
 
 /// A file's lines as drawn, with its folds opened as asked, kept until something about them changes.
-struct Drawn {
-  var lines: [DiffLine]
-  var pairs: [Pair]
-  var starts: Set<Int>  // the first line of each change: where n and p land
-  var one: [CodeBlocks.Block] = []  // the lines cut into runs of code, in one column
-  var two: [CodeBlocks.Block] = []  // and side by side
+/// Split pairs and split blocks are computed lazily only when side-by-side mode is requested.
+final class Drawn: @unchecked Sendable {
+  let path: String
+  let lines: [DiffLine]
+  let starts: Set<Int>  // the first line of each change: where n and p land
+  var one: [CodeBlocks.Block] = []
+  private var _pairs: [Pair]?
+  private var _two: [CodeBlocks.Block]?
+
+  init(path: String, lines: [DiffLine], starts: Set<Int>) {
+    self.path = path
+    self.lines = lines
+    self.starts = starts
+  }
+
+  func ensurePairs() -> [Pair] {
+    if let p = _pairs { return p }
+    let p = DiffFile.pair(lines)
+    _pairs = p
+    return p
+  }
+
+  func blocks(split: Bool) -> [CodeBlocks.Block] {
+    if !split { return one }
+    if let t = _two { return t }
+    let t = CodeBlocks.cut(self, path: path, split: true)
+    _two = t
+    return t
+  }
+
+  static func make(file f: DiffFile, text: [String]?, shown: [Int: Shown]) -> Drawn {
+    let lines = (text == nil && shown.isEmpty && !f.lines.contains { $0.kind == 3 }) ? f.lines : f.expanded(text, shown, lang: Syntax.lang(f.path))
+    var starts: Set<Int> = []
+    var before: UInt8 = 0
+    for l in lines { if (l.kind == 1 || l.kind == 2) && before != 1 && before != 2 { starts.insert(l.id) }; before = l.kind }
+    let d = Drawn(path: f.path, lines: lines, starts: starts)
+    d.one = CodeBlocks.cut(d, path: f.path, split: false)
+    return d
+  }
 }
 
 @MainActor final class DrawnCache {
   static let shared = DrawnCache()
   private var items: [String: (key: String, drawn: Drawn)] = [:]
-  func get(_ id: Int, _ from: String, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown]) -> Drawn {
+  private var order: [String] = []
+
+  func get(_ id: Int, _ from: String, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown], prebuilt: Drawn? = nil) -> Drawn {
     let slot = "\(id)|\(f.path)"
     let key = "\(from)|\(f.lines.count)|\(f.lines.last?.id ?? 0)|\(text?.count ?? -1)|\(shown.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.top):\($0.value.bottom)" }.joined(separator: ","))"
     if let hit = items[slot], hit.key == key { return hit.drawn }
-    let lines = (text == nil && shown.isEmpty && !f.lines.contains { $0.kind == 3 }) ? f.lines : f.expanded(text, shown, lang: Syntax.lang(f.path))
-    var starts: Set<Int> = []
-    var before: UInt8 = 0
-    for l in lines { if (l.kind == 1 || l.kind == 2) && before != 1 && before != 2 { starts.insert(l.id) }; before = l.kind }
-    var d = Drawn(lines: lines, pairs: DiffFile.pair(lines), starts: starts)
-    d.one = CodeBlocks.cut(d, path: f.path, split: false)
-    d.two = CodeBlocks.cut(d, path: f.path, split: true)
+    let d = (text == nil && shown.isEmpty ? prebuilt : nil) ?? Drawn.make(file: f, text: text, shown: shown)
     items[slot] = (key, d)
+    order.removeAll { $0 == slot }
+    order.append(slot)
+    while order.count > 64 {
+      let old = order.removeFirst()
+      items[old] = nil
+    }
     return d
   }
 

@@ -250,7 +250,8 @@ private extension String { var nonEmpty: String? { isEmpty ? nil : self } }
 
 struct FinishLine: View {
   @ObservedObject var store: PRStore
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
   @ObservedObject private var local = LocalWorks.shared
   @ObservedObject private var writers = Writers.shared
   @ObservedObject private var runs = AgentRuns.shared
@@ -258,6 +259,11 @@ struct FinishLine: View {
   @StateObject private var showWaiting = Box(false)
   /// One pile alone, picked on the bar at the top, or nil for all of them.
   @StateObject private var only = Box<Pile?>(nil)
+
+  init(store: PRStore, nav: Nav) {
+    self.store = store; self.nav = nav
+    self._listNav = ObservedObject(wrappedValue: nav.list)
+  }
 
   /// Everything the Finish line can show, before a repository or a pile is picked.
   static func everything(_ store: PRStore) -> [PR] {

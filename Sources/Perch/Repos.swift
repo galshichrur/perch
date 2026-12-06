@@ -178,23 +178,29 @@ struct RepoHead: View {
 /// Which repository the list shows: all of them, or one. One control, at the right of the bar.
 struct RepoMenu: View {
   @ObservedObject var store: PRStore
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
+
+  init(store: PRStore, nav: Nav) {
+    self.store = store; self.nav = nav
+    self._listNav = ObservedObject(wrappedValue: nav.list)
+  }
 
   var body: some View {
-    let all = nav.side == .finish ? FinishLine.everything(store) : nav.side == .team ? store.team : nav.side == .review ? store.asks : store.prs
+    let all = listNav.side == .finish ? FinishLine.everything(store) : listNav.side == .team ? store.team : listNav.side == .review ? store.asks : store.prs
     Menu {
       item(nil, "All repositories", all.count, 0)
       Divider()
       ForEach(Array(Repos.all.enumerated()), id: \.element) { i, r in item(r, Repos.short(r), all.filter { $0.repo == r }.count, i + 1) }
     } label: {
       HStack(spacing: z(6)) {
-        if let f = nav.focus { RepoTile(repo: f, size: 16) }
-        Text(nav.focus.map(Repos.short) ?? "All repositories").font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1)
+        if let f = listNav.focus { RepoTile(repo: f, size: 16) }
+        Text(listNav.focus.map(Repos.short) ?? "All repositories").font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1)
         Image(systemName: "chevron.up.chevron.down").font(.system(size: Zoom.s * 9, weight: .semibold)).foregroundStyle(.secondary)
       }
-      .foregroundStyle(nav.focus == nil ? Color.secondary : Color.primary)
+      .foregroundStyle(listNav.focus == nil ? Color.secondary : Color.primary)
       .padding(.horizontal, z(10)).frame(height: z(28))
-      .background { if nav.focus != nil { Capsule().fill(Color.primary.opacity(0.12)) } }
+      .background { if listNav.focus != nil { Capsule().fill(Color.primary.opacity(0.12)) } }
       .contentShape(Capsule())
     }
     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -202,7 +208,7 @@ struct RepoMenu: View {
   }
 
   private func item(_ repo: String?, _ title: String, _ count: Int, _ key: Int) -> some View {
-    let on = Binding(get: { nav.focus == repo }, set: { _ in nav.focus = repo })
+    let on = Binding(get: { listNav.focus == repo }, set: { _ in listNav.focus = repo })
     let row = Toggle(isOn: on) { Text(count > 0 ? "\(title)   \(count)" : title) }
     return Group {
       if key <= 9 { row.keyboardShortcut(KeyEquivalent(Character("\(key)")), modifiers: [.command, .option]) } else { row }

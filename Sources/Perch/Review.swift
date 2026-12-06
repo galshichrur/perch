@@ -399,7 +399,13 @@ struct Face: View {
 /// The one bar above the list. Left: whose pull requests. Right: which repository.
 struct SideSwitch: View {
   @ObservedObject var store: PRStore
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
+
+  init(store: PRStore, nav: Nav) {
+    self.store = store; self.nav = nav
+    self._listNav = ObservedObject(wrappedValue: nav.list)
+  }
 
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
@@ -414,8 +420,8 @@ struct SideSwitch: View {
   }
 
   private func part(_ side: Side, _ title: String, _ count: Int, _ mark: Color?) -> some View {
-    let on = nav.side == side
-    return Button { if nav.side != side { Feel.play(.step) }; nav.side = side } label: {
+    let on = listNav.side == side
+    return Button { if listNav.side != side { Feel.play(.step) }; listNav.side = side } label: {
       HStack(spacing: z(6)) {
         Text(title).font(.system(size: Zoom.s * 13, weight: .semibold)).foregroundStyle(on ? Color.primary : Color.secondary)
         if count > 0 {

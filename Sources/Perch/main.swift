@@ -23,18 +23,21 @@ if let i = CommandLine.arguments.firstIndex(of: "--signcheck"), CommandLine.argu
 if let i = CommandLine.arguments.firstIndex(of: "--mdtest"), CommandLine.arguments.count > i + 2,
    let d = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[i + 1])), let page = try? JSONDecoder().decode(PRDetail.self, from: d),
    let e = page.events.first(where: { $0.author.contains(CommandLine.arguments[i + 2]) }) {
+  var buf = ""
+  buf.reserveCapacity(min(e.body.utf8.count, 512_000))
   for b in Markdown.parse(e.body) {
     let q = b.quoted ? "> " : ""
     switch b.kind {
-    case .heading(let n, let t): print("\(q)H\(n): \(String(t.characters))")
-    case .para(let t): print("\(q)P: \(String(t.characters).prefix(110))")
-    case .item(_, let m, _, let t): print("\(q)\(m) \(String(t.characters).prefix(100))")
-    case .code(let c): print("\(q)CODE \(c.count) chars")
-    case .image(let u, _): print("\(q)IMAGE \(u.prefix(70))")
-    case .rule: print("\(q)RULE")
-    case .table(let h, let r): print("\(q)TABLE \(h.count)x\(r.count)")
+    case .heading(let n, let t): buf += "\(q)H\(n): \(t.plain)\n"
+    case .para(let t): buf += "\(q)P: \(t.plain.prefix(110))\n"
+    case .item(_, let m, _, let t): buf += "\(q)\(m) \(t.plain.prefix(100))\n"
+    case .code(let c): buf += "\(q)CODE \(c.count) chars\n"
+    case .image(let u, _): buf += "\(q)IMAGE \(u.prefix(70))\n"
+    case .rule: buf += "\(q)RULE\n"
+    case .table(let h, let r): buf += "\(q)TABLE \(h.count)x\(r.count)\n"
     }
   }
+  FileHandle.standardOutput.write(Data(buf.utf8))
   exit(0)
 }
 

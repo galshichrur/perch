@@ -176,7 +176,13 @@ private struct SideServers: View {
 struct Sidebar: View {
   @ObservedObject var runs: RunStore
   @ObservedObject var store: PRStore
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
+
+  init(runs: RunStore, store: PRStore, nav: Nav) {
+    self.runs = runs; self.store = store; self.nav = nav
+    self._listNav = ObservedObject(wrappedValue: nav.list)
+  }
 
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
@@ -190,7 +196,7 @@ struct Sidebar: View {
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
       HStack(spacing: z(6)) {
-        if T3.installed || demo { tool("person.2", "Agents: what each chat's helpers were told, and what came of it (⌘5)", key: "⌘5", on: nav.side == .agents) { go(.agents) } }
+        if T3.installed || demo { tool("person.2", "Agents: what each chat's helpers were told, and what came of it (⌘5)", key: "⌘5", on: listNav.side == .agents) { go(.agents) } }
         tool("arrow.clockwise", "Refresh (⌘R)", key: "⌘R", spin: store.loading) { Task { await store.refresh() } }
         tool("gearshape", "Settings (⌘,)", key: "⌘,") { NotificationCenter.default.post(name: .openSettings, object: nil) }
         Spacer()
@@ -208,7 +214,7 @@ struct Sidebar: View {
   private func go(_ side: Side) { store.show(side) }
 
   private func row(_ side: Side, _ icon: String, _ title: String, _ count: Int, _ mark: Color?, _ key: String) -> some View {
-    SideRow(icon: icon, title: title, count: count, mark: mark, on: nav.side == side, key: key) { go(side) }
+    SideRow(icon: icon, title: title, count: count, mark: mark, on: listNav.side == side, key: key) { go(side) }
   }
 
   private func tool(_ icon: String, _ help: String, key: String, on: Bool = false, spin: Bool = false, _ action: @escaping () -> Void) -> some View {
@@ -257,39 +263,13 @@ struct Desk: View {
       Sidebar(runs: runs, store: prs, nav: nav).frame(width: z(212))
       Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1)
       ZStack(alignment: .top) {
-        // The list stays alive under an open page, so the way back is instant and lands where you were.
-        home.opacity(page == nil ? 1 : 0).allowsHitTesting(page == nil)
+        // The list stays alive under an open page, isolated to `nav.list` so opening/closing a PR never re-evaluates it.
+        DeskHome(prs: prs, nav: nav, listNav: nav.list, crews: crews)
+          .opacity(page == nil ? 1 : 0).allowsHitTesting(page == nil)
         if page != nil { opened }
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-  }
-
-  /// One of the lists, in a width that reads well, with air around it.
-  private var home: some View {
-    VStack(spacing: 0) {
-      Color.clear.frame(height: titleBarHeight).background(WindowDragArea())
-      Group {
-        switch nav.side {
-        case .agents:
-          DeskAgents(prs: prs, crews: crews)
-        case .finish:
-          column { ListTitle(title: "Finish line") { if Repos.many { RepoMenu(store: prs, nav: nav) } }; FinishLine(store: prs, nav: nav) }
-        default:
-          column {
-            ListTitle(title: nav.side == .team ? "Team" : nav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }
-            PRList(store: prs, nav: nav, review: nav.side == .review, team: nav.side == .team, calm: true)
-          }
-        }
-      }
-      PRFooter(store: prs, quiet: true)
-    }
-  }
-
-  private func column<C: View>(@ViewBuilder _ content: () -> C) -> some View {
-    VStack(spacing: 0, content: content)
-      .frame(maxWidth: z(820)).padding(.top, z(10))
-      .frame(maxWidth: .infinity)
   }
 
   /// The page of what you picked. It takes the place of the list, and its bar holds the way back.
@@ -308,6 +288,40 @@ struct Desk: View {
       PRFooter(store: prs, quiet: true)
     }
     .background(deskColor)
+  }
+}
+
+/// Isolated Desk list home observing only `ListNav` so `nav.opened` changes never re-render the hidden list.
+private struct DeskHome: View {
+  let prs: PRStore
+  let nav: Nav
+  @ObservedObject var listNav: ListNav
+  let crews: Crews
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Color.clear.frame(height: titleBarHeight).background(WindowDragArea())
+      Group {
+        switch listNav.side {
+        case .agents:
+          DeskAgents(prs: prs, crews: crews)
+        case .finish:
+          column { ListTitle(title: "Finish line") { if Repos.many { RepoMenu(store: prs, nav: nav) } }; FinishLine(store: prs, nav: nav) }
+        default:
+          column {
+            ListTitle(title: listNav.side == .team ? "Team" : listNav.side == .review ? "Review" : "My PRs") { if Repos.many { RepoMenu(store: prs, nav: nav) } }
+            PRList(store: prs, nav: nav, review: listNav.side == .review, team: listNav.side == .team, calm: true)
+          }
+        }
+      }
+      PRFooter(store: prs, quiet: true)
+    }
+  }
+
+  private func column<C: View>(@ViewBuilder _ content: () -> C) -> some View {
+    VStack(spacing: 0, content: content)
+      .frame(maxWidth: z(820)).padding(.top, z(10))
+      .frame(maxWidth: .infinity)
   }
 }
 

@@ -473,21 +473,35 @@ struct PRHeader: View {
 /// Every open pull request, in cards: stacks first, then groups, then the ones on their own.
 struct PRList: View {
   @ObservedObject var store: PRStore
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
   var review = false  // the pull requests that wait for you, in the same cards
   var team = false    // the team's other open pull requests
   var fits = false    // in the panel: the panel takes the list's height
   var calm = false    // the app's list: plain rows on the sheet, no boxes
   var mini = false    // under the menu bar: one dot a row, the last one
   var measured: ((CGFloat) -> Void)? = nil  // the sheet under the menu bar takes the height itself
-  @ObservedObject private var rv = Reviewing.shared
+  @ObservedObject private var draftCounts = DraftCounts.shared
   @ObservedObject private var openPrefs = OpenPrefs.shared
   @ObservedObject private var writers = Writers.shared
   @ObservedObject private var checkouts = Checkouts.shared
+
+  init(store: PRStore, nav: Nav, review: Bool = false, team: Bool = false, fits: Bool = false, calm: Bool = false, mini: Bool = false, measured: ((CGFloat) -> Void)? = nil) {
+    self.store = store
+    self.nav = nav
+    self._listNav = ObservedObject(wrappedValue: nav.list)
+    self.review = review
+    self.team = team
+    self.fits = fits
+    self.calm = calm
+    self.mini = mini
+    self.measured = measured
+  }
+
   private var shown: [PR] {
     var all = team ? store.team : review ? store.asks : store.prs
-    if Repos.many, let f = nav.focus { all = all.filter { $0.repo == f } }
-    if review || team, let who = nav.person, all.contains(where: { $0.author == who }) { all = all.filter { $0.author == who } }
+    if Repos.many, let f = listNav.focus { all = all.filter { $0.repo == f } }
+    if review || team, let who = listNav.person, all.contains(where: { $0.author == who }) { all = all.filter { $0.author == who } }
     return all
   }
   /// With several repositories, each one is a section. The ones where something needs you come first.
@@ -500,8 +514,8 @@ struct PRList: View {
   private func key(_ s: RepoSection) -> String { (team ? "t:" : review ? "r:" : "") + s.id }
   /// Open unless folded by hand. Left alone, a section is open when something in it needs you.
   private func isOpen(_ s: RepoSection) -> Bool {
-    if !Repos.many || nav.focus == s.id { return true }
-    return !(nav.folded[key(s)] ?? (!team && s.needs == 0))
+    if !Repos.many || listNav.focus == s.id { return true }
+    return !(listNav.folded[key(s)] ?? (!team && s.needs == 0))
   }
 
   var groups: [[PR]] {
@@ -525,14 +539,15 @@ struct PRList: View {
     // Every pull request opens its own work, in a stack too: a stack can be made in several chats.
     let chats: [Chat] = store.chats[p.id] ?? []
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
-    let open: Bool = nav.opened?.id == p.id
+    // PRList is hidden behind opacity(0) whenever a detail page is open, so observing `nav.opened` is redundant.
+    let open = false
     // Your own pull requests carry the proof's warning. On the review side the review itself is the look.
     let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
     let target = store.target(p.id, chats: chats)
     let app = target.isEmpty ? nil : target.best(openPrefs)
     return PRRow(pr: p, first: first, last: last, thumb: store.thumbs[p.id], merging: store.merging[p.id], merged: store.merged.contains(p.id),
                  sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
-                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0,
+                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: draftCounts.counts[p.id] ?? 0,
                  minute: Int(Date().timeIntervalSince1970 / 60), openTarget: target, openApp: app, store: store).equatable()
   }
 

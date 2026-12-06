@@ -35,6 +35,26 @@ struct SinceDiff {
   var loading = true
 }
 
+/// Active file index while navigating or scrolling a diff. Kept out of `Reviewing` so moving between
+/// files only updates `ProjectRail` and the two affected file headers, never the whole diff or PR list.
+@MainActor
+final class DiffCursor: ObservableObject {
+  static let shared = DiffCursor()
+  @Published var index: [Int: Int] = [:]
+}
+
+/// Draft comment counts per PR, separated from `Reviewing` so diff review actions never invalidate `PRList`.
+@MainActor
+final class DraftCounts: ObservableObject {
+  static let shared = DraftCounts()
+  @Published var counts: [Int: Int] = [:]
+  func sync(from drafts: [Int: [Draft]]) {
+    var next: [Int: Int] = [:]
+    for (k, v) in drafts where !v.isEmpty { next[k] = v.count }
+    if counts != next { counts = next }
+  }
+}
+
 @MainActor
 final class Reviewing: ObservableObject {
   static let shared = Reviewing()
@@ -43,7 +63,7 @@ final class Reviewing: ObservableObject {
   private struct Mark { var state: String; var at: Date }
 
   /// Comments not sent yet, by pull request. Kept on disk, so a quit or a crash loses none of them.
-  @Published var drafts: [Int: [Draft]] = [:] { didSet { save() } }
+  @Published var drafts: [Int: [Draft]] = [:] { didSet { DraftCounts.shared.sync(from: drafts); save() } }
   /// The words of a review being written, by pull request.
   var summary: [Int: String] = [:] { didSet { save() } }
   /// A Viewed box ticked here, until GitHub's own copy has caught up with it.
@@ -56,8 +76,6 @@ final class Reviewing: ObservableObject {
   @Published var sinceFiles: [Int: SinceDiff] = [:]
   @Published var split = !demo && UserDefaults.standard.bool(forKey: "splitDiff") { didSet { if !demo { UserDefaults.standard.set(split, forKey: "splitDiff") } } }
   @Published var finishing: Int?
-  /// The file the keys act on, by its place in the list.
-  @Published var cursor: [Int: Int] = [:]
   @Published var sending: Set<Int> = []
   @Published var busy: Set<String> = []  // threads being answered or resolved
 
@@ -65,6 +83,7 @@ final class Reviewing: ObservableObject {
     guard !demo, let d = try? Data(contentsOf: Self.file), let s = try? JSONDecoder().decode(Saved.self, from: d) else { return }
     drafts = s.drafts.filter { !$0.value.isEmpty }
     summary = s.summary
+    DraftCounts.shared.sync(from: drafts)
   }
 
   private func save() {
@@ -212,8 +231,8 @@ final class Reviewing: ObservableObject {
 /// A light coloring of code by its kind of word: enough to read a diff the way it reads in an editor, done once
 /// when the diff is read, off the main thread.
 enum Syntax {
-  enum Kind { case key, str, com, num, type, fn }
-  struct Lang: Sendable { var words: Set<String>; var line: [[Character]]; var block: Bool }
+  enum Kind: UInt8 { case key = 0, str = 1, com = 2, num = 3, type = 4, fn = 5 }
+  struct Lang: Sendable { var words: Set<String>; var line: [[UInt16]]; var block: Bool }
 
   private static let cWords: Set<String> = [
     "func", "let", "var", "if", "else", "guard", "return", "for", "while", "in", "switch", "case", "default", "break", "continue",
@@ -242,15 +261,15 @@ enum Syntax {
   static func lang(_ path: String) -> Lang? {
     let name = (path as NSString).lastPathComponent.lowercased()
     let ext = (path as NSString).pathExtension.lowercased()
-    if name == "dockerfile" || name == "makefile" { return Lang(words: scriptWords, line: [["#"]], block: false) }
+    if name == "dockerfile" || name == "makefile" { return Lang(words: scriptWords, line: [[35]], block: false) }
     switch ext {
     case "swift", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "rs", "java", "kt", "kts", "c", "h", "cc", "cpp", "hpp", "m", "mm",
          "cs", "scala", "dart", "php", "css", "scss", "less", "zig", "vue", "svelte":
-      return Lang(words: cWords, line: [["/", "/"]], block: true)
+      return Lang(words: cWords, line: [[47, 47]], block: true)
     case "py", "rb", "sh", "bash", "zsh", "fish", "pl", "r", "toml", "yml", "yaml", "ex", "exs", "nix", "conf", "ini", "tf":
-      return Lang(words: scriptWords, line: [["#"]], block: false)
+      return Lang(words: scriptWords, line: [[35]], block: false)
     case "sql", "lua", "hs":
-      return Lang(words: sqlWords, line: [["-", "-"]], block: false)
+      return Lang(words: sqlWords, line: [[45, 45]], block: false)
     case "json", "jsonc":
       return Lang(words: ["true", "false", "null"], line: [], block: false)
     default:
@@ -258,61 +277,72 @@ enum Syntax {
     }
   }
 
-  private static func tone(_ light: UInt32, _ dark: UInt32) -> Color {
-    func c(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
-    return Color(nsColor: Tone.of(dark: c(dark), light: c(light)))
-  }
-  // The colors code takes on GitHub, in light and in dark.
-  static let colors: [Kind: Color] = [
-    .key: tone(0xCF222E, 0xFF7B72), .str: tone(0x0A3069, 0xA5D6FF), .com: tone(0x6E7781, 0x8B949E),
-    .num: tone(0x0550AE, 0x79C0FF), .type: tone(0x953800, 0xFFA657), .fn: tone(0x8250DF, 0xD2A8FF),
+  /// GitHub syntax colors (light, dark) indexed by `Kind.rawValue` (0...5).
+  static let rgb: [(light: UInt32, dark: UInt32)] = [
+    (0xCF222E, 0xFF7B72), // key
+    (0x0A3069, 0xA5D6FF), // str
+    (0x6E7781, 0x8B949E), // com
+    (0x0550AE, 0x79C0FF), // num
+    (0x953800, 0xFFA657), // type
+    (0x8250DF, 0xD2A8FF), // fn
   ]
 
-  static func paint(_ s: String, _ l: Lang) -> AttributedString {
-    let c = Array(s)
-    var out = AttributedString()
-    var plain = ""
-    func flush() { if !plain.isEmpty { out += AttributedString(plain); plain = "" } }
-    func put(_ t: String, _ k: Kind) { flush(); var a = AttributedString(t); a.foregroundColor = colors[k]; out += a }
-    func at(_ i: Int, _ p: [Character]) -> Bool {
-      guard i + p.count <= c.count else { return false }
+  @inline(__always) private static func isAlpha(_ u: UInt16) -> Bool { (u >= 65 && u <= 90) || (u >= 97 && u <= 122) }
+  @inline(__always) private static func isUpper(_ u: UInt16) -> Bool { u >= 65 && u <= 90 }
+  @inline(__always) private static func isDigit(_ u: UInt16) -> Bool { u >= 48 && u <= 57 }
+  @inline(__always) private static func isHex(_ u: UInt16) -> Bool { isDigit(u) || (u >= 65 && u <= 70) || (u >= 97 && u <= 102) }
+  @inline(__always) private static func isIdentCont(_ u: UInt16) -> Bool { isAlpha(u) || isDigit(u) || u == 95 }
+
+  /// Fast UTF-16 offset tokenizer emitting lightweight `CodeSpan`s (zero `AttributedString` / `Character` overhead).
+  static func paint(_ s: String, _ l: Lang) -> [CodeSpan] {
+    let c = Array(s.utf16)
+    let n = c.count
+    guard n > 0 else { return [] }
+    var out: [CodeSpan] = []
+    out.reserveCapacity(12)
+    @inline(__always) func at(_ i: Int, _ p: [UInt16]) -> Bool {
+      guard i + p.count <= n else { return false }
       for j in 0..<p.count where c[i + j] != p[j] { return false }
       return true
     }
     var i = 0
-    while i < c.count {
+    while i < n {
       let ch = c[i]
-      if l.line.contains(where: { at(i, $0) }) { put(String(c[i...]), .com); break }
-      if l.block, at(i, ["/", "*"]) {
+      if !l.line.isEmpty, l.line.contains(where: { at(i, $0) }) {
+        out.append(CodeSpan(start: i, len: n - i, kind: Kind.com.rawValue))
+        break
+      }
+      if l.block, ch == 47, i + 1 < n, c[i + 1] == 42 { // "/*"
         var j = i + 2
-        while j < c.count, !at(j, ["*", "/"]) { j += 1 }
-        j = min(c.count, j + 2)
-        put(String(c[i..<j]), .com); i = j; continue
-      }
-      if ch == "\"" || ch == "'" || ch == "`" {
-        var j = i + 1
-        while j < c.count, c[j] != ch { if c[j] == "\\" { j += 1 }; j += 1 }
-        j = min(c.count, j + 1)
-        put(String(c[i..<j]), .str); i = j; continue
-      }
-      if ch.isNumber, i == 0 || !(c[i - 1].isLetter || c[i - 1] == "_") {
-        var j = i
-        while j < c.count, c[j].isHexDigit || c[j] == "." || c[j] == "_" || c[j] == "x" { j += 1 }
-        put(String(c[i..<j]), .num); i = j; continue
-      }
-      if ch.isLetter || ch == "_" || ch == "@" || ch == "$" {
-        var j = i + 1
-        while j < c.count, c[j].isLetter || c[j].isNumber || c[j] == "_" { j += 1 }
-        let w = String(c[i..<j])
-        if l.words.contains(w) { put(w, .key) }
-        else if ch.isUppercase { put(w, .type) }
-        else if j < c.count, c[j] == "(" { put(w, .fn) }
-        else { plain += w }
+        while j + 1 < n, !(c[j] == 42 && c[j + 1] == 47) { j += 1 }
+        j = min(n, j + 2)
+        out.append(CodeSpan(start: i, len: j - i, kind: Kind.com.rawValue))
         i = j; continue
       }
-      plain.append(ch); i += 1
+      if ch == 34 || ch == 39 || ch == 96 { // '"', '\'', '`'
+        var j = i + 1
+        while j < n, c[j] != ch { if c[j] == 92 { j += 1 }; j += 1 }
+        j = min(n, j + 1)
+        out.append(CodeSpan(start: i, len: j - i, kind: Kind.str.rawValue))
+        i = j; continue
+      }
+      if isDigit(ch), i == 0 || !(isAlpha(c[i - 1]) || c[i - 1] == 95) {
+        var j = i
+        while j < n, isHex(c[j]) || c[j] == 46 || c[j] == 95 || c[j] == 120 { j += 1 }
+        out.append(CodeSpan(start: i, len: j - i, kind: Kind.num.rawValue))
+        i = j; continue
+      }
+      if isAlpha(ch) || ch == 95 || ch == 64 || ch == 36 { // letter, '_', '@', '$'
+        var j = i + 1
+        while j < n, isIdentCont(c[j]) { j += 1 }
+        let w = String(utf16CodeUnits: Array(c[i..<j]), count: j - i)
+        if l.words.contains(w) { out.append(CodeSpan(start: i, len: j - i, kind: Kind.key.rawValue)) }
+        else if isUpper(ch) { out.append(CodeSpan(start: i, len: j - i, kind: Kind.type.rawValue)) }
+        else if j < n, c[j] == 40 { out.append(CodeSpan(start: i, len: j - i, kind: Kind.fn.rawValue)) }
+        i = j; continue
+      }
+      i += 1
     }
-    flush()
     return out
   }
 }
@@ -418,6 +448,7 @@ struct ToolIcon: View {
 /// Every file of the change, at the side of the diff: what is viewed, where the comments are, and a click to go there.
 struct FileRail: View {
   @ObservedObject var rv: Reviewing
+  @ObservedObject private var cursor = DiffCursor.shared
   let store: PRStore
   let id: Int
   let files: [DiffFile]
@@ -427,7 +458,7 @@ struct FileRail: View {
   @StateObject private var filter = Box("")
 
   var body: some View {
-    let cur = rv.cursor[id] ?? -1
+    let cur = cursor.index[id] ?? -1
     let q = filter.v.trimmingCharacters(in: .whitespaces).lowercased()
     VStack(alignment: .leading, spacing: z(6)) {
       HStack(spacing: z(6)) {
@@ -559,6 +590,24 @@ struct DraftCard: View {
   }
 }
 
+/// Bounded Markdown cache for `NoteBody` so comments are never re-parsed during SwiftUI view passes.
+@MainActor
+private enum NoteMarkdownCache {
+  private static var items: [String: [MDBlock]] = [:]
+  private static var order: [String] = []
+  static func parse(_ s: String) -> [MDBlock] {
+    if let hit = items[s] { return hit }
+    let parsed = Markdown.parse(s)
+    items[s] = parsed
+    order.append(s)
+    if order.count > 128 {
+      let old = order.removeFirst()
+      items[old] = nil
+    }
+    return parsed
+  }
+}
+
 /// The text of a comment. A suggested change shows as one: the lines it takes out and the ones it puts in.
 struct NoteBody: View {
   let text: String
@@ -574,7 +623,7 @@ struct NoteBody: View {
       let before = String(body[..<r.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
       let after = end.map { String(rest[$0.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
       VStack(alignment: .leading, spacing: z(6)) {
-        if !before.isEmpty { MarkdownView(blocks: Markdown.parse(before)) }
+        if !before.isEmpty { MarkdownView(blocks: NoteMarkdownCache.parse(before)) }
         VStack(alignment: .leading, spacing: 0) {
           Label("Suggested change", systemImage: "plus.forwardslash.minus").font(.system(size: Zoom.s * 10.5, weight: .semibold)).foregroundStyle(.secondary)
             .padding(.horizontal, z(9)).frame(height: z(24))
@@ -586,10 +635,10 @@ struct NoteBody: View {
         .padding(.bottom, z(4))
         .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(Color.primary.opacity(0.05)))
         .clipShape(RoundedRectangle(cornerRadius: z(8), style: .continuous))
-        if !after.isEmpty { MarkdownView(blocks: Markdown.parse(after)) }
+        if !after.isEmpty { MarkdownView(blocks: NoteMarkdownCache.parse(after)) }
       }
     } else {
-      MarkdownView(blocks: Markdown.parse(body))
+      MarkdownView(blocks: NoteMarkdownCache.parse(body))
     }
   }
 
@@ -791,7 +840,7 @@ struct ReviewBar: View {
       }
     }
     .padding(.horizontal, z(12)).padding(.vertical, z(9))
-    .plate(RoundedRectangle(cornerRadius: z(16), style: .continuous), glass: true)
+    .plate(RoundedRectangle(cornerRadius: z(16), style: .continuous))
     .padding(.horizontal, z(10)).padding(.bottom, z(10))
   }
 }
@@ -905,10 +954,16 @@ struct ReviewersRow: View {
 
 /// Above the list of pull requests to review: one chip for each author, to see only theirs.
 struct PeopleStrip: View {
-  @ObservedObject var nav: Nav
+  let nav: Nav
+  @ObservedObject private var listNav: ListNav
   let asks: [PR]
   var small = false
   var team = false  // the team's list: each chip counts all of that person's pull requests
+
+  init(nav: Nav, asks: [PR], small: Bool = false, team: Bool = false) {
+    self.nav = nav; self._listNav = ObservedObject(wrappedValue: nav.list)
+    self.asks = asks; self.small = small; self.team = team
+  }
 
   private func count(_ prs: [PR]) -> Int { team ? prs.count : prs.filter { $0.ask?.yours == true }.count }
 
@@ -932,8 +987,8 @@ struct PeopleStrip: View {
   }
 
   private func chip(_ login: String?, _ title: String, _ count: Int, avatar: String) -> some View {
-    let on = nav.person == login
-    return Button { Feel.play(.step); withAnimation(.snappy(duration: 0.2)) { nav.person = on ? nil : login } } label: {
+    let on = listNav.person == login
+    return Button { Feel.play(.step); withAnimation(.snappy(duration: 0.2)) { listNav.person = on ? nil : login } } label: {
       HStack(spacing: z(5)) {
         if let login { Face(login: login, url: avatar, size: small ? 14 : 16) }
         Text(title).font(.system(size: Zoom.s * (small ? 11 : 12), weight: .medium)).foregroundStyle(on ? Color.primary : Color.secondary)

@@ -2,14 +2,29 @@
 import AppKit
 import SwiftUI
 
+/// Compact UTF-16 syntax token span (16 bytes, zero heap refcount) replacing SwiftUI `AttributedString`.
+struct CodeSpan: Sendable {
+  let start: Int
+  let len: Int
+  let kind: UInt8
+}
+
+/// Optional word-level diff highlight range (UTF-16 offsets) on a changed line.
+struct WordMark: Sendable {
+  let start: Int
+  let len: Int
+  let added: Bool
+}
+
 struct DiffLine: Identifiable {
   let id: Int
   let kind: UInt8  // 0 unchanged, 1 added, 2 removed, 3 the "@@" line, 4 the fold between two changes
   let old: Int
   let new: Int
   let text: String
-  var rich: AttributedString? = nil  // the text in the colors of its language
-  var fold: Gap? = nil               // kind 4: which gap it is and how much of it is hidden
+  var spans: [CodeSpan] = []   // syntax color spans (UTF-16 ranges)
+  var mark: WordMark? = nil    // word-level diff highlight (UTF-16 range)
+  var fold: Gap? = nil         // kind 4: which gap it is and how much of it is hidden
 }
 
 /// The unchanged lines between two changes that are not shown, and the row that shows more of them.
@@ -34,7 +49,6 @@ struct DiffFile: Identifiable {
   var dels = 0
   var note = ""
   var lines: [DiffLine] = []
-  var pairs: [Pair] = []
   /// Long or machine-written files start folded, so the page opens on what a person wrote.
   var folded: Bool {
     lines.count > 400 || path.hasSuffix(".lock") || path.hasSuffix("lock.yaml") || path.hasSuffix("lock.json") || path.hasSuffix(".snap") || path.hasSuffix(".svg") || path.hasSuffix(".min.js")
@@ -74,14 +88,13 @@ struct DiffFile: Identifiable {
         n += 1
         // A line no person reads to the end: keep the page light.
         let text = line.count > 600 ? String(line.dropFirst().prefix(600)) + " …" : String(line.dropFirst())
-        let rich = files[i].lines.count < 3000 ? lang.map { Syntax.paint(text, $0) } : nil
-        if line.hasPrefix("+") { files[i].adds += 1; files[i].lines.append(DiffLine(id: n, kind: 1, old: 0, new: new, text: text, rich: rich)); new += 1 }
-        else if line.hasPrefix("-") { files[i].dels += 1; files[i].lines.append(DiffLine(id: n, kind: 2, old: old, new: 0, text: text, rich: rich)); old += 1 }
-        else { files[i].lines.append(DiffLine(id: n, kind: 0, old: old, new: new, text: text, rich: rich)); old += 1; new += 1 }
+        let spans = files[i].lines.count < 3000 ? (lang.map { Syntax.paint(text, $0) } ?? []) : []
+        if line.hasPrefix("+") { files[i].adds += 1; files[i].lines.append(DiffLine(id: n, kind: 1, old: 0, new: new, text: text, spans: spans)); new += 1 }
+        else if line.hasPrefix("-") { files[i].dels += 1; files[i].lines.append(DiffLine(id: n, kind: 2, old: old, new: 0, text: text, spans: spans)); old += 1 }
+        else { files[i].lines.append(DiffLine(id: n, kind: 0, old: old, new: new, text: text, spans: spans)); old += 1; new += 1 }
       }
     }
     for i in files.indices where files[i].lines.count < 3000 { Words.mark(&files[i].lines) }
-    for i in files.indices { files[i].pairs = pair(files[i].lines) }
     return files
   }
 
@@ -136,7 +149,10 @@ struct DetailBar: View {
       if store.detailBusy.contains(opened.id) { ProgressView().controlSize(.small).scaleEffect(0.7) }
       Spacer()
       if let w = writers.byPR[opened.id] { WriterPill(store: store, id: opened.id, session: w) }
-      OpenButton(store: store, id: opened.id, size: 26, glass: true).keyHint("⌘O")
+      let target = store.target(opened.id)
+      if !target.isEmpty, let app = target.best(OpenPrefs.shared) {
+        RowOpenButton(target: target, app: app, size: 26, glass: true).equatable().keyHint("⌘O")
+      }
       if let pr {
         bar("paperplane.fill", "Send the link to Slack") { store.sendToSlack(pr) }
         if pr.ask == nil { bar("xmark", "Close the pull request") { store.close(pr) } }
@@ -159,34 +175,41 @@ struct DetailBar: View {
   }
 }
 
+/// Consolidated per-PR UI state for `DetailView` (1 `@StateObject` instead of 13 separate `Box` observers).
+@MainActor
+private final class DetailUI: ObservableObject {
+  var tab: DetailTab
+  var flipped: Set<String> = []
+  var lit: String? = nil
+  var checkout: (root: String, exact: Bool)? = nil
+  var built: Int = 0
+  var whole: Bool = false
+  var width: CGFloat = 680
+  var shown: [String: [Int: Shown]] = [:]
+  var browse: String? = nil
+  var looked: Bool = false
+  var keys: Any? = nil
+  var change: Int = -1
+  let findFile = Box(0)
+  let hiddenRunsBox = Box(Set<UUID>())
+
+  init(tab: DetailTab) { self.tab = tab }
+  func bump() { objectWillChange.send() }
+}
+
 struct DetailView: View {
   @ObservedObject var store: PRStore
   @ObservedObject var pages: Pages
   @ObservedObject var rv = Reviewing.shared
-  @ObservedObject var project = ProjectTree.shared
-  @ObservedObject var runs = AgentRuns.shared
   let opened: Opened
-  @StateObject private var tab: Box<DetailTab>
-  @StateObject private var hiddenRuns = Box(Set<UUID>())
-  @StateObject private var flipped = Box(Set<String>())  // files folded or unfolded by hand, by path
-  @StateObject private var lit = Box<String?>(nil)
-  @StateObject private var checkout = Box<(root: String, exact: Bool)?>(nil)  // this repository on this Mac
-  @StateObject private var built = Box(0)  // how many comments and reviews are built so far
-  @StateObject private var whole = Box(false)  // false for the first frame: only the top of a long description is drawn
-  @StateObject private var width = Box<CGFloat>(0)
-  @StateObject private var keys = Box<Any?>(nil)
-  @StateObject private var shown = Box([String: [Int: Shown]]())  // per file: how much of each gap between changes is open
-  @StateObject private var browse = Box<String?>(nil)  // a file of the project opened from the tree that this pull request did not change
-  @StateObject private var findFile = Box(0)  // a new number puts the cursor in the tree's filter
-  @StateObject private var looked = Box(false)  // the copy on this Mac was looked for
-  @StateObject private var change = Box(-1)  // the change n and p last landed on
+  @StateObject private var ui: DetailUI
   private let home = WindowRef()
 
   init(store: PRStore, opened: Opened) {
     self.store = store
     self.pages = store.pages
     self.opened = opened
-    _tab = StateObject(wrappedValue: Box(opened.tab))
+    _ui = StateObject(wrappedValue: DetailUI(tab: opened.tab))
   }
 
   private var id: Int { opened.id }
@@ -203,115 +226,112 @@ struct DetailView: View {
   private var sha: String { store.details[id]?.headOid ?? "" }
   /// What the drawn lines were read from: the head commit, and whether only the changes since your review show.
   private var drawnFrom: String { sha + (rv.showsSince(id, pr, store.details[id]) ? "|since" : "") }
-  private var local: String { checkout.v?.root ?? "" }
+  private var local: String { ui.checkout?.root ?? "" }
   private var treeKey: String { ProjectTree.key(repo, sha) }
   /// Reads the project's list of files, once the copy on this Mac was looked for, so git answers when it can.
-  private func startProject() { if looked.v, tab.v == .files, !sha.isEmpty { project.load(repo, sha, local: local) } }
+  private func startProject() { if ui.looked, ui.tab == .files, !sha.isEmpty { ProjectTree.shared.load(repo, sha, local: local) } }
 
   /// The list of files stands at the side when the page is wide enough for it and the code.
-  private var rail: Bool { tab.v == .files && width.v >= z(900) && store.details[id] != nil }
-  private var canSplit: Bool { width.v - (rail ? z(270) : 0) >= z(760) }
+  private var rail: Bool { ui.tab == .files && ui.width >= z(900) && store.details[id] != nil }
+  private var canSplit: Bool { ui.width - (rail ? z(270) : 0) >= z(760) }
 
   var body: some View {
     let d = store.details[opened.id]
     let p = store.parsed[opened.id]
+    let isFiles = ui.tab == .files && d != nil
     ScrollViewReader { proxy in
       HStack(spacing: 0) {
         if rail {
           let files = shown(d, p)
-          ProjectRail(rv: rv, store: store, id: id, key: treeKey, files: files, d: d, notes: notes(d, files),
-                      current: browse.v ?? files[safe: rv.cursor[id] ?? -1]?.path, focus: findFile) { open($0, files, proxy) }
+          ProjectRail(rv: rv, store: store, id: id, key: treeKey, files: files, d: d, notes: notes(d, p),
+                      browse: ui.browse, focus: ui.findFile) { open($0, files, proxy) }
             .frame(width: z(270))
           Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1)
         }
         ScrollView(showsIndicators: true) {
-          // Only the diff, thousands of lines of the same height, is built as it scrolls into view. The rest is built
-          // whole: its blocks of text differ in height, and a lazy stack that guesses their heights scrolls past the end
-          // into empty space when the guesses come out too big.
           Group {
-            if tab.v == .files, d != nil {
-              LazyVStack(alignment: .leading, spacing: z(8), pinnedViews: [.sectionHeaders]) { page(d, p, proxy) }
+            if isFiles {
+              LazyVStack(alignment: .leading, spacing: z(8), pinnedViews: [.sectionHeaders]) { page(opened, d, p, proxy) }
             } else {
-              VStack(alignment: .leading, spacing: z(8)) { page(d, p, proxy) }
+              VStack(alignment: .leading, spacing: z(8)) { page(opened, d, p, proxy) }
             }
           }
           // The code takes all the room there is. Everything else keeps a width that reads well, in the middle.
-          .frame(maxWidth: tab.v == .files ? .infinity : z(860)).frame(maxWidth: .infinity)
-          .padding(.horizontal, z(tab.v == .files ? 10 : 22)).padding(.bottom, z(10))
+          .frame(maxWidth: isFiles ? .infinity : z(860)).frame(maxWidth: .infinity)
+          .padding(.horizontal, z(isFiles ? 10 : 22)).padding(.bottom, z(d?.state == "OPEN" ? 68 : 10))
           .background(QuietScroller())
         }
-        .coordinateSpace(name: "diff")
-        // The file whose header is at the top is the one being read: the tree follows it.
-        .onPreferenceChange(HeadTops.self) { tops in
-          guard tab.v == .files, browse.v == nil else { return }
-          let files = shown(store.details[id], store.parsed[id])
-          guard let at = tops.filter({ $0.value <= z(60) }).max(by: { $0.value < $1.value })?.key,
-                let i = files.firstIndex(where: { $0.path == at }), rv.cursor[id] != i else { return }
-          rv.cursor[id] = i
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
+        .overlay(alignment: .bottom) {
           VStack(spacing: z(6)) {
-            if let run = runs.run(for: id), !hiddenRuns.v.contains(run.id) {
-              AgentCard(run: run) { hiddenRuns.v.insert(run.id) }
-            }
+            DetailAgentBanner(id: id, hiddenRuns: ui.hiddenRunsBox)
             if let d, d.state == "OPEN" {
-              ReviewBar(rv: rv, store: store, id: id, d: d, files: p?.files ?? [], mine: mine) { tab.v = .files }
+              ReviewBar(rv: rv, store: store, id: id, d: d, files: p?.files ?? [], mine: mine) { ui.tab = .files; ui.bump() }
             }
           }
         }
       }
-      .background(GeometryReader { g in Color.clear.onAppear { width.v = g.size.width }.onChange(of: g.size.width) { _, w in width.v = w } })
+      .background(GeometryReader { g in
+        Color.clear
+          .onAppear { if g.size.width > 10, abs(ui.width - g.size.width) > 1 { ui.width = g.size.width; ui.bump() } }
+          .onChange(of: g.size.width) { _, w in if w > 10, abs(ui.width - w) > 1 { ui.width = w; ui.bump() } }
+      })
       .background(WindowReader(ref: home))
       .environment(\.pictureSet, p.map { p in
-        var blocks: [MDBlock] = p.body
-        for e in d?.events ?? [] { blocks += p.events[e.id] ?? [] }
-        var all: [String] = []
-        for b in blocks { if case .image(let u, _) = b.kind { all.append(u) } }
-        let films = Set(self.pr?.videos ?? [])
+        let all = p.pictureURLs
+        guard let vids = self.pr?.videos, !vids.isEmpty else { return all }
+        let films = Set(vids)
         return all.filter(films.contains) + all.filter { !films.contains($0) }
       } ?? [])
       // A link to another pull request of this repository opens here, not in the browser.
       .environment(\.openURL, OpenURLAction { url in store.follow(url); return .handled })
       // A page read after it opened, or read again with new comments: build what is not there yet.
       .onChange(of: pages.details[opened.id]?.fetched) { buildRest(); rv.loadSince(store, id); startProject() }
-      .onChange(of: tab.v) { startProject() }
+      .onChange(of: ui.tab) { startProject() }
       .onAppear {
-        // Where this pull request's code is on this Mac: a worktree on its branch if there is one, else the main folder.
-        let head = pages.details[opened.id]?.head ?? pr?.head ?? ""
-        let repo = Repos.repo(of: opened.id)
-        Task.detached(priority: .utility) {
-          let main = await Config.localRepo(repo)
-          let on = main.isEmpty ? nil : ([main] + Scan.worktrees(of: main)).first { Scan.branch(of: $0) == head }
-          await MainActor.run {
-            if !main.isEmpty { checkout.v = (on ?? main, on != nil) }
-            looked.v = true
-            startProject()
-          }
-        }
-        // The first frame shows what fits on screen. The rest of a long description follows right after.
-        DispatchQueue.main.async { whole.v = true }
-        // Pictures: `--browse <path>` opens a file of the project, `--whole <path>` shows a changed file whole.
-        let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--browse"), args.count > i + 1 { browse.v = args[i + 1] }
-        if let i = args.firstIndex(of: "--whole"), args.count > i + 1 { shown.v[args[i + 1]] = [-1: .all] }
-        buildRest()
-        rv.loadSince(store, id)
         listen(proxy)
-        guard let key = opened.focus else { return }
-        lit.v = key
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { proxy.scrollTo(key, anchor: .top) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { lit.v = nil }
+        activate(opened, proxy: proxy)
       }
-      .onDisappear { if let k = keys.v { NSEvent.removeMonitor(k); keys.v = nil } }
+      .onDisappear { if let k = ui.keys { NSEvent.removeMonitor(k); ui.keys = nil } }
     }
+  }
+
+  /// Runs deferred post-first-frame setup once the first frame is painted.
+  private func activate(_ o: Opened, proxy: ScrollViewProxy) {
+    let head = pages.details[o.id]?.head ?? store.find(o.id)?.head ?? ""
+    let repo = Repos.repo(of: o.id)
+    Task.detached(priority: .utility) {
+      let main = Config.localRepo(repo)
+      let on = main.isEmpty ? nil : ([main] + Scan.worktrees(of: main)).first { Scan.branch(of: $0) == head }
+      await MainActor.run {
+        if !main.isEmpty { ui.checkout = (on ?? main, on != nil) }
+        ui.looked = true
+        ui.bump()
+        startProject()
+      }
+    }
+    // The first frame shows what fits on screen. The rest of a long description or diff follows right after.
+    DispatchQueue.main.async {
+      ui.whole = true
+      ui.bump()
+    }
+    // Pictures: `--browse <path>` opens a file of the project, `--whole <path>` shows a changed file whole.
+    let args = CommandLine.arguments
+    if let i = args.firstIndex(of: "--browse"), args.count > i + 1 { ui.browse = args[i + 1]; ui.bump() }
+    if let i = args.firstIndex(of: "--whole"), args.count > i + 1 { ui.shown[args[i + 1]] = [-1: .all]; ui.bump() }
+    buildRest()
+    rv.loadSince(store, o.id)
+    guard let key = o.focus else { return }
+    ui.lit = key; ui.bump()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { proxy.scrollTo(key, anchor: .top) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { ui.lit = nil; ui.bump() }
   }
 
   // MARK: Keys
 
   /// The keys a reviewer keeps pressing, as on GitHub: j and k between files, v for viewed, and a few more.
   private func listen(_ proxy: ScrollViewProxy) {
-    guard keys.v == nil else { return }
-    keys.v = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+    guard ui.keys == nil else { return }
+    ui.keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
       MainActor.assumeIsolated { key(e, proxy) } ? nil : e
     }
   }
@@ -320,35 +340,35 @@ struct DetailView: View {
     guard let w = home.window, e.window === w, w.isKeyWindow else { return false }
     // Command P finds a file of the project, as in every editor.
     // Only where the list of files can stand: on a narrow page there is nothing to type in, so the key is left alone.
-    if e.modifierFlags.intersection([.command, .option, .control]) == .command, e.charactersIgnoringModifiers == "p", store.details[id] != nil, width.v >= z(900) {
-      tab.v = .files; findFile.v += 1; return true
+    if e.modifierFlags.intersection([.command, .option, .control]) == .command, e.charactersIgnoringModifiers == "p", store.details[id] != nil, ui.width >= z(900) {
+      ui.tab = .files; ui.bump(); ui.findFile.v += 1; return true
     }
     guard !typing(w) else { return false }
-    if e.keyCode == 53, browse.v != nil { browse.v = nil; return true }  // Escape: back to all the changes
+    if e.keyCode == 53, ui.browse != nil { ui.browse = nil; ui.bump(); return true }  // Escape: back to all the changes
     guard e.modifierFlags.intersection([.command, .option, .control]).isEmpty, let ch = e.charactersIgnoringModifiers else { return false }
     let d = store.details[id], p = store.parsed[id]
     let files = shown(d, p)
-    let cur = rv.cursor[id] ?? -1
+    let cur = DiffCursor.shared.index[id] ?? -1
     switch ch {
-    case "f": tab.v = .files
-    case "c": tab.v = .talk
+    case "f": ui.tab = .files; ui.bump()
+    case "c": ui.tab = .talk; ui.bump()
     case "r": if d?.state == "OPEN" { withAnimation(.snappy(duration: 0.22)) { rv.finishing = rv.finishing == id ? nil : id } }
-    case "j" where tab.v == .files: go(min(files.count - 1, cur + 1), files, proxy)
-    case "k" where tab.v == .files: go(max(0, cur - 1), files, proxy)
-    case "v" where tab.v == .files:
+    case "j" where ui.tab == .files: go(min(files.count - 1, cur + 1), files, proxy)
+    case "k" where ui.tab == .files: go(max(0, cur - 1), files, proxy)
+    case "v" where ui.tab == .files:
       let i = max(0, cur)
       guard files.indices.contains(i) else { return false }
       let was = rv.state(id, files[i].path, d) == "VIEWED"
       rv.toggleViewed(store, id, files[i].path)
       if !was { go(min(files.count - 1, i + 1), files, proxy) }
-    case "x" where tab.v == .files:
+    case "x" where ui.tab == .files:
       guard files.indices.contains(cur) else { return false }
-      flipped.v.formSymmetricDifference([files[cur].path])
-    case "s" where tab.v == .files && rv.canSince(d): rv.since[id] = !rv.showsSince(id, pr, d)
-    case "u" where tab.v == .files && canSplit: rv.split.toggle()
-    case "n" where tab.v == .files: step(1, files, proxy)
-    case "p" where tab.v == .files: step(-1, files, proxy)
-    case "t" where rail: findFile.v += 1
+      ui.flipped.formSymmetricDifference([files[cur].path]); ui.bump()
+    case "s" where ui.tab == .files && rv.canSince(d): rv.since[id] = !rv.showsSince(id, pr, d)
+    case "u" where ui.tab == .files && canSplit: rv.split.toggle()
+    case "n" where ui.tab == .files: step(1, files, proxy)
+    case "p" where ui.tab == .files: step(-1, files, proxy)
+    case "t" where rail: ui.findFile.v += 1
     default: return false
     }
     return true
@@ -356,38 +376,38 @@ struct DetailView: View {
 
   private func go(_ i: Int, _ files: [DiffFile], _ proxy: ScrollViewProxy) {
     guard files.indices.contains(i) else { return }
-    if tab.v != .files { tab.v = .files }
-    rv.cursor[id] = i
+    if ui.tab != .files { ui.tab = .files; ui.bump() }
+    DiffCursor.shared.index[id] = i
     withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("file:" + files[i].path, anchor: .top) }
   }
 
   /// A file picked in the tree: a changed one scrolls into view among the changes, any other opens on its own to read.
   private func open(_ path: String, _ files: [DiffFile], _ proxy: ScrollViewProxy) {
     if let i = files.firstIndex(where: { $0.path == path }) {
-      let back = browse.v != nil
-      browse.v = nil
+      let back = ui.browse != nil
+      ui.browse = nil; ui.bump()
       if back { DispatchQueue.main.async { go(i, files, proxy) } } else { go(i, files, proxy) }
     } else {
-      browse.v = path
-      Task { _ = await project.text(repo, sha, path, local: local) }
+      ui.browse = path; ui.bump()
+      Task { _ = await ProjectTree.shared.text(repo, sha, path, local: local) }
       DispatchQueue.main.async { proxy.scrollTo("browse", anchor: .top) }
     }
   }
 
   /// The next or the previous change, across every file, round to the first after the last. A folded file opens.
   private func step(_ by: Int, _ files: [DiffFile], _ proxy: ScrollViewProxy) {
-    if browse.v != nil { browse.v = nil }
+    if ui.browse != nil { ui.browse = nil; ui.bump() }
     var all: [(file: Int, key: String)] = []
     for (i, f) in files.enumerated() {
-      let dr = DrawnCache.shared.get(id, drawnFrom, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
+      let dr = DrawnCache.shared.get(id, drawnFrom, f, ProjectTree.shared.cached(repo, sha, f.path), ui.shown[f.path] ?? [:], prebuilt: store.parsed[id]?.initialDrawn[f.path])
       for l in dr.lines where dr.starts.contains(l.id) { all.append((i, "chg:\(f.path):\(l.id)")) }
     }
     guard !all.isEmpty else { return }
-    let next = change.v < 0 ? (by > 0 ? 0 : all.count - 1) : (change.v + by + all.count) % all.count
-    change.v = next
+    let next = ui.change < 0 ? (by > 0 ? 0 : all.count - 1) : (ui.change + by + all.count) % all.count
+    ui.change = next
     let t = all[next]
-    rv.cursor[id] = t.file
-    if !isOpen(files[t.file], store.details[id]) { flipped.v.formSymmetricDifference([files[t.file].path]) }
+    DiffCursor.shared.index[id] = t.file
+    if !isOpen(files[t.file], store.details[id]) { ui.flipped.formSymmetricDifference([files[t.file].path]); ui.bump() }
     DispatchQueue.main.async { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(t.key, anchor: .center) } }
   }
 
@@ -395,48 +415,50 @@ struct DetailView: View {
   private func reveal(_ f: DiffFile, _ g: Gap, up: Bool?, all: Bool) {
     let path = f.path
     func apply() {
-      var m = shown.v[path] ?? [:]
+      var m = ui.shown[path] ?? [:]
       var s = m[g.gap] ?? Shown()
       if all || up == nil { s = Shown.all } else if up == true { s.bottom += Shown.step } else { s.top += Shown.step }
       m[g.gap] = s
-      withAnimation(.snappy(duration: 0.2)) { shown.v[path] = m }
+      withAnimation(.snappy(duration: 0.2)) { ui.shown[path] = m; ui.bump() }
     }
-    if project.cached(repo, sha, path) != nil { apply(); return }
-    Task { if await project.text(repo, sha, path, local: local) != nil { apply() } else { store.flash("This file could not be read") } }
+    if ProjectTree.shared.cached(repo, sha, path) != nil { apply(); return }
+    Task { if await ProjectTree.shared.text(repo, sha, path, local: local) != nil { apply() } else { store.flash("This file could not be read") } }
   }
 
   /// The whole file with its changes in place, or back to only the changes.
   private func wholeFile(_ f: DiffFile) {
-    if shown.v[f.path]?[-1] != nil { withAnimation(.snappy(duration: 0.2)) { shown.v[f.path] = nil }; return }
+    if ui.shown[f.path]?[-1] != nil { withAnimation(.snappy(duration: 0.2)) { ui.shown[f.path] = nil; ui.bump() }; return }
     Task {
-      guard await project.text(repo, sha, f.path, local: local) != nil else { store.flash("This file could not be read"); return }
-      withAnimation(.snappy(duration: 0.2)) { shown.v[f.path] = [-1: .all] }
+      guard await ProjectTree.shared.text(repo, sha, f.path, local: local) != nil else { store.flash("This file could not be read"); return }
+      withAnimation(.snappy(duration: 0.2)) { ui.shown[f.path] = [-1: .all]; ui.bump() }
     }
   }
 
   /// Adds the remaining comments and reviews, three per frame, until all are there. A review to land on is built at once.
   private func buildRest() {
     guard let d = pages.details[opened.id] else { return }
-    if let key = opened.focus, let i = d.events.firstIndex(where: { $0.key == key }) { built.v = max(built.v, i + 1) }
+    if let key = opened.focus, let i = d.events.firstIndex(where: { $0.key == key }) { ui.built = max(ui.built, i + 1); ui.bump() }
     func more() {
-      guard built.v < d.events.count else { return }
-      DispatchQueue.main.async { built.v = min(d.events.count, built.v + 3); more() }
+      guard ui.built < d.events.count else { return }
+      DispatchQueue.main.async {
+        ui.built = min(d.events.count, ui.built + 3); ui.bump(); more()
+      }
     }
     more()
   }
 
-  @ViewBuilder private func page(_ d: PRDetail?, _ p: Parsed?, _ proxy: ScrollViewProxy) -> some View {
+  @ViewBuilder private func page(_ opened: Opened, _ d: PRDetail?, _ p: Parsed?, _ proxy: ScrollViewProxy) -> some View {
     // On the code the page is the code: the title shrinks to one line, and the big step waits on the other tabs.
-    if tab.v == .files, d != nil {
+    if ui.tab == .files, d != nil {
       Text(pr?.title ?? d.map { store.clean($0.title) } ?? "").font(.system(size: Zoom.s * 17, weight: .bold, design: .rounded)).lineLimit(1)
         .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(4))
     } else {
-      DetailHead(store: store, id: opened.id, pr: pr, d: d, tint: tint)
+      DetailHead(store: store, id: opened.id, pr: pr, d: d, p: p, tint: tint, wide: ui.width >= z(680), fullMedia: ui.whole)
     }
     if let d, let p {
-      tabs(d)
-      switch tab.v {
-      case .talk: talk(d, p)
+      tabs(d, p)
+      switch ui.tab {
+      case .talk: talk(opened, d, p)
       case .commits: commits(d)
       case .checks: checks(d)
       case .files: files(d, p, proxy)
@@ -449,20 +471,20 @@ struct DetailView: View {
 
   // MARK: Tabs
 
-  private func tabs(_ d: PRDetail) -> some View {
-    let failed = d.checks.filter { $0.rank == 0 }.count
+  private func tabs(_ d: PRDetail, _ p: Parsed) -> some View {
+    let failed = p.failedChecks
     return HStack(spacing: z(6)) {
       ForEach(DetailTab.allCases, id: \.self) { t in
         let count = t == .talk ? d.events.count : (t == .commits ? d.commitCount : (t == .checks ? d.checks.count : (store.parsed[id]?.files.count).map { max($0, d.changedFiles) } ?? d.changedFiles))
-        Button { tab.v = t } label: {
+        Button { ui.tab = t; ui.bump() } label: {
           HStack(spacing: z(5)) {
             Text(t.rawValue).font(.system(size: Zoom.s * 12, weight: .semibold))
             if count > 0 { Text("\(count)").font(.system(size: Zoom.s * 11, weight: .medium).monospacedDigit()).opacity(0.6) }
             if t == .checks, failed > 0 { Circle().fill(Status.blocked.color).frame(width: z(6), height: z(6)) }
           }
           .padding(.horizontal, z(12)).frame(height: z(28))
-          .foregroundStyle(tab.v == t ? Color.primary : Color.secondary)
-          .background(Capsule().fill(tab.v == t ? tint.opacity(0.32) : Color.clear))
+          .foregroundStyle(ui.tab == t ? Color.primary : Color.secondary)
+          .background(Capsule().fill(ui.tab == t ? tint.opacity(0.32) : Color.clear))
           .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -476,20 +498,21 @@ struct DetailView: View {
 
   // MARK: Conversation
 
-  @ViewBuilder private func talk(_ d: PRDetail, _ p: Parsed) -> some View {
+  @ViewBuilder private func talk(_ opened: Opened, _ d: PRDetail, _ p: Parsed) -> some View {
     Card {
       VStack(alignment: .leading, spacing: z(10)) {
         Byline(author: d.author, words: "opened this " + agoWords(d.createdAt))
-        if p.body.isEmpty { Text("No description").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary) } else { MarkdownView(blocks: whole.v ? p.body : Array(p.body.prefix(6))) }
+        if p.body.isEmpty { Text("No description").font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary) }
+        else { MarkdownView(blocks: ui.whole ? p.body : Array(p.body.prefix(2))) }
       }
       .padding(z(12))
     }
     // The first cards come with the first frame, the rest a few at a time on the frames after, so the page opens
     // at once and is still built whole: no guessed heights, no empty space at the end.
-    ForEach(d.events.prefix(built.v)) { e in
-      EventCard(event: e, round: pr?.rounds.first { $0.key == e.key }, parsed: p, lit: lit.v == e.key, act: d.state == "OPEN" ? ThreadAct(store: store, id: id) : nil).id(e.key)
+    ForEach(d.events.prefix(ui.built)) { e in
+      EventCard(event: e, round: pr?.rounds.first { $0.key == e.key }, parsed: p, lit: ui.lit == e.key, act: d.state == "OPEN" ? ThreadAct(store: store, id: id) : nil).id(e.key)
     }
-    if built.v >= d.events.count, d.state == "OPEN" { CommentBox(store: store, id: opened.id) }
+    if ui.built >= d.events.count, d.state == "OPEN" { CommentBox(store: store, id: opened.id) }
   }
 
   // MARK: Commits
@@ -561,47 +584,17 @@ struct DetailView: View {
   // MARK: Files
 
   /// Comments by path: the threads on the code, and yours that wait.
-  private func notes(_ d: PRDetail?, _ files: [DiffFile]) -> [String: Int] {
-    var n: [String: Int] = [:]
-    for e in d?.events ?? [] { for t in e.threads where !t.outdated { n[t.path, default: 0] += t.notes.count } }
+  private func notes(_ d: PRDetail?, _ p: Parsed?) -> [String: Int] {
+    var n = p?.threadCountsByFile ?? [:]
     for x in rv.drafts[id] ?? [] { n[x.path, default: 0] += 1 }
     return n
   }
 
   @ViewBuilder private func files(_ d: PRDetail, _ p: Parsed, _ proxy: ScrollViewProxy) -> some View {
-    if let path = browse.v { browsing(path) } else { changes(d, p, proxy) }
-  }
-
-  /// One file of the project that this pull request did not change, whole, to read around the changes.
-  @ViewBuilder private func browsing(_ path: String) -> some View {
-    let text = project.cached(repo, sha, path)
-    HStack(spacing: z(8)) {
-      Button { browse.v = nil } label: {
-        Label("All changes", systemImage: "chevron.left").font(.system(size: Zoom.s * 11.5, weight: .semibold))
-          .padding(.horizontal, z(10)).frame(height: z(24)).glass(Capsule(), plain: Color.primary.opacity(0.1)).contentShape(Capsule())
-      }
-      .buttonStyle(.plain).help("Back to the changes (Escape)")
-      Spacer()
-    }
-    .padding(.horizontal, z(6)).id("browse")
-    let f = DiffFile(id: -1, path: path, note: "Not changed in this pull request")
-    let chunks = text.map { text in
-      DrawnCache.shared.whole("\(sha)|\(path)|\(text.count)") {
-        let lang = text.count < 20000 ? Syntax.lang(path) : nil
-        return text.enumerated().map { i, t in DiffLine(id: i + 1, kind: 0, old: i + 1, new: i + 1, text: t, rich: lang.map { Syntax.paint(t, $0) }) }
-      }
-    } ?? []
-    Section {
-      if text == nil {
-        HStack(spacing: z(8)) { ProgressView().controlSize(.small).scaleEffect(0.7); Text("Reading the file").foregroundStyle(.secondary) }
-          .font(.system(size: Zoom.s * 12)).frame(maxWidth: .infinity).padding(.vertical, z(30))
-      } else if text?.isEmpty == true {
-        Text("This file is empty").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(30))
-      } else {
-        ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in CodeBlock(chunk: c, range: 0..<c.count).padding(.top, z(-8)) }
-      }
-    } header: {
-      FileHead(file: f, open: true, edit: checkout.v.flatMap { home in Editors.current.map { ed in { Editors.open(home.root + "/" + path, in: ed) } } }) {}
+    if let path = ui.browse {
+      DetailBrowseFile(repo: repo, sha: sha, path: path, checkout: ui.checkout, back: { ui.browse = nil; ui.bump() })
+    } else {
+      changes(d, p, proxy)
     }
   }
 
@@ -610,7 +603,6 @@ struct DetailView: View {
     let since = rv.showsSince(id, pr, d)
     let split = rv.split && canSplit
     let done = rv.viewedCount(id, p.files, d)
-    let cur = rv.cursor[id] ?? -1
     HStack(spacing: z(8)) {
       ViewedRing(done: done, total: p.files.count, size: 15)
       Text("\(done) of \(p.files.count) viewed").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit())
@@ -632,10 +624,10 @@ struct DetailView: View {
         let allShut = list.allSatisfy { !isOpen($0, d) }
         ToolIcon(icon: allShut ? "arrow.up.and.down.text.horizontal" : "arrow.down.and.line.horizontal.and.arrow.up", help: allShut ? "Unfold all" : "Fold all") {
           let want = list.filter { isOpen($0, d) == allShut }.map(\.path)
-          flipped.v.formSymmetricDifference(want)
+          ui.flipped.formSymmetricDifference(want); ui.bump()
         }
       }
-      if let home = checkout.v, let ed = Editors.current {
+      if let home = ui.checkout, let ed = Editors.current {
         Button { Editors.open(home.root, in: ed) } label: {
           Label("Open in \(ed.name)", systemImage: "chevron.left.forwardslash.chevron.right").font(.system(size: Zoom.s * 11, weight: .semibold))
             .padding(.horizontal, z(10)).frame(height: z(24)).foregroundStyle(.primary)
@@ -667,18 +659,21 @@ struct DetailView: View {
     if let note = d.diffNote {
       Card { Text(note).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).padding(.vertical, z(14)) }
     }
-    let threads = d.events.flatMap(\.threads).filter { !$0.outdated }
     let drafts = rv.drafts[id] ?? []
+    let draftsByFile = drafts.isEmpty ? [:] : Dictionary(grouping: drafts, by: \.path)
     let box = rv.spot[id]
-    ForEach(Array(list.enumerated()), id: \.element.id) { i, f in
+    // First frame mounts the first file (already taller than the viewport) so LazyVStack(pinnedViews:)
+    // doesn't eagerly instantiate all 32 section headers synchronously on frame 0.
+    let visibleList = ui.whole ? list : Array(list.prefix(1))
+    ForEach(Array(visibleList.enumerated()), id: \.element.id) { i, f in
       let state = rv.state(id, f.path, d)
-      let fileThreads = threads.filter { $0.path == f.path }
-      let fileDrafts = drafts.filter { $0.path == f.path }
+      let fileThreads = p.threadsByFile[f.path] ?? []
+      let fileDrafts = draftsByFile[f.path] ?? []
       let fileBox = box?.path == f.path ? box : nil
       Section {
         if isOpen(f, d) { code(f, i, p, split: split, threads: fileThreads, drafts: fileDrafts, box: fileBox) }
       } header: {
-        head(f, i, d, state: state, notes: fileThreads.reduce(0) { $0 + $1.notes.count } + fileDrafts.count, current: i == cur)
+        head(f, i, d, state: state, notes: (p.threadCountsByFile[f.path] ?? 0) + fileDrafts.count)
       }
     }
     if since, let s = rv.sinceFiles[id], !s.loading, s.note == nil, s.files.isEmpty {
@@ -687,25 +682,24 @@ struct DetailView: View {
   }
 
   /// A file's header: it stays at the top while its lines scroll under it.
-  private func head(_ f: DiffFile, _ i: Int, _ d: PRDetail, state: String, notes: Int, current: Bool) -> some View {
-    let edit: (() -> Void)? = checkout.v.flatMap { home in
+  private func head(_ f: DiffFile, _ i: Int, _ d: PRDetail, state: String, notes: Int) -> some View {
+    let edit: (() -> Void)? = ui.checkout.flatMap { home in
       guard let ed = Editors.current, f.note != "Deleted" else { return nil }
       let line = f.lines.first { $0.kind == 1 }?.new ?? f.lines.first { $0.new > 0 }?.new
       return { Editors.open(home.root + "/" + f.path, line: line, in: ed) }
     }
     let partial = !["Deleted", "Binary file", "New file"].contains(f.note)
-    return FileHead(file: f, open: isOpen(f, d), state: state, notes: notes, current: current,
-                    viewed: { rv.toggleViewed(store, id, f.path); if state != "VIEWED" { flipped.v.remove(f.path) } },
-                    edit: edit, whole: partial ? shown.v[f.path]?[-1] != nil : nil, showWhole: { wholeFile(f) }) {
-      rv.cursor[id] = i; flipped.v.formSymmetricDifference([f.path])
+    return FileHead(file: f, open: isOpen(f, d), state: state, notes: notes, prID: id, fileIndex: i,
+                    viewed: { rv.toggleViewed(store, id, f.path); if state != "VIEWED" { ui.flipped.remove(f.path); ui.bump() } },
+                    edit: edit, whole: partial ? ui.shown[f.path]?[-1] != nil : nil, showWhole: { wholeFile(f) }) {
+      DiffCursor.shared.index[id] = i; ui.flipped.formSymmetricDifference([f.path]); ui.bump()
     }
-    .background(GeometryReader { g in Color.clear.preference(key: HeadTops.self, value: [f.path: g.frame(in: .named("diff")).minY]) })
     .id("file:" + f.path)
   }
 
   @ViewBuilder private func code(_ f: DiffFile, _ i: Int, _ p: Parsed, split: Bool, threads: [PRDetail.Thread], drafts: [Draft], box: Spot?) -> some View {
-    let dr = DrawnCache.shared.get(id, drawnFrom, f, project.cached(repo, sha, f.path), shown.v[f.path] ?? [:])
-    ForEach(split ? dr.two : dr.one) { b in
+    let dr = DrawnCache.shared.get(id, drawnFrom, f, ProjectTree.shared.cached(repo, sha, f.path), ui.shown[f.path] ?? [:], prebuilt: p.initialDrawn[f.path])
+    ForEach(dr.blocks(split: split)) { b in
       switch b.kind {
       case .fold(let l): FoldRow(line: l) { up, all in reveal(f, l.fold!, up: up, all: all) }
       case .code(let c): run(c, b.id, f, i, p, threads: threads, drafts: drafts, box: box)
@@ -725,7 +719,7 @@ struct DetailView: View {
     ForEach(pieces(c, threads, drafts, box)) { piece in
       CodeBlock(chunk: c, range: piece.lo..<piece.hi, picked: picked(c, piece.lo..<piece.hi, box)) { r, side, shift in
         guard let line = c.split ? (side == "LEFT" ? c.pairs[r].left : c.pairs[r].right) : c.lines[r] else { return }
-        rv.cursor[id] = i
+        DiffCursor.shared.index[id] = i
         rv.pick(id, f, line, side: side, shift: shift)
       }
       .padding(.top, z(-8))
@@ -791,7 +785,62 @@ struct DetailView: View {
   /// Folded when it is long or made by a machine, or when you have viewed it. A click turns that around.
   private func isOpen(_ f: DiffFile, _ d: PRDetail?) -> Bool {
     let shut = f.folded || rv.state(id, f.path, d) == "VIEWED"
-    return shut == flipped.v.contains(f.path)
+    return shut == ui.flipped.contains(f.path)
+  }
+}
+
+/// Isolated agent banner so `AgentRuns` updates never re-render `DetailView`.
+private struct DetailAgentBanner: View {
+  @ObservedObject private var runs = AgentRuns.shared
+  let id: Int
+  @ObservedObject var hiddenRuns: Box<Set<UUID>>
+
+  var body: some View {
+    if let run = runs.run(for: id), !hiddenRuns.v.contains(run.id) {
+      AgentCard(run: run) { hiddenRuns.v.insert(run.id) }
+    }
+  }
+}
+
+/// Isolated whole-file browser so `ProjectTree` updates only re-render while browsing an unchanged file.
+private struct DetailBrowseFile: View {
+  @ObservedObject private var project = ProjectTree.shared
+  let repo: String
+  let sha: String
+  let path: String
+  let checkout: (root: String, exact: Bool)?
+  let back: () -> Void
+
+  var body: some View {
+    let text = project.cached(repo, sha, path)
+    HStack(spacing: z(8)) {
+      Button(action: back) {
+        Label("All changes", systemImage: "chevron.left").font(.system(size: Zoom.s * 11.5, weight: .semibold))
+          .padding(.horizontal, z(10)).frame(height: z(24)).glass(Capsule(), plain: Color.primary.opacity(0.1)).contentShape(Capsule())
+      }
+      .buttonStyle(.plain).help("Back to the changes (Escape)")
+      Spacer()
+    }
+    .padding(.horizontal, z(6)).id("browse")
+    let f = DiffFile(id: -1, path: path, note: "Not changed in this pull request")
+    let chunks = text.map { text in
+      DrawnCache.shared.whole("\(sha)|\(path)|\(text.count)") {
+        let lang = text.count < 20000 ? Syntax.lang(path) : nil
+        return text.enumerated().map { i, t in DiffLine(id: i + 1, kind: 0, old: i + 1, new: i + 1, text: t, spans: lang.map { Syntax.paint(t, $0) } ?? []) }
+      }
+    } ?? []
+    Section {
+      if text == nil {
+        HStack(spacing: z(8)) { ProgressView().controlSize(.small).scaleEffect(0.7); Text("Reading the file").foregroundStyle(.secondary) }
+          .font(.system(size: Zoom.s * 12)).frame(maxWidth: .infinity).padding(.vertical, z(30))
+      } else if text?.isEmpty == true {
+        Text("This file is empty").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, z(30))
+      } else {
+        ForEach(Array(chunks.enumerated()), id: \.offset) { _, c in CodeBlock(chunk: c, range: 0..<c.count).padding(.top, z(-8)) }
+      }
+    } header: {
+      FileHead(file: f, open: true, edit: checkout.flatMap { home in Editors.current.map { ed in { Editors.open(home.root + "/" + path, in: ed) } } }) {}
+    }
   }
 }
 
@@ -832,7 +881,10 @@ struct DetailHead: View {
   let id: Int
   let pr: PR?
   let d: PRDetail?
+  var p: Parsed? = nil
   let tint: Color
+  var wide: Bool = true
+  var fullMedia: Bool = true
   @StateObject private var open = Box(false)
 
   private var state: (label: String, color: Color, icon: String) {
@@ -867,7 +919,7 @@ struct DetailHead: View {
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
       if d != nil || pr != nil { HeadMeta(pr: pr, d: d).padding(.top, z(-6)) }
       // Its pictures first: for most pull requests they say more than any line of text.
-      if let media = pr?.media, !media.isEmpty { PictureStrip(urls: media) }
+      if let media = pr?.media, !media.isEmpty { PictureStrip(urls: fullMedia ? media : Array(media.prefix(6))) }
       // One line: where it stands. The color is the state's own.
       HStack(spacing: z(8)) {
         Circle().fill(pr?.conflicting == true || pr?.ciFailed == true ? Status.blocked.color : state.color).frame(width: z(9), height: z(9))
@@ -881,9 +933,12 @@ struct DetailHead: View {
         .padding(.top, z(2))
         if pr.kind == .stack { StackStrip(store: store, pr: pr) }
         // What there is to know before a merge, on the left; who reviews it and its labels beside it.
-        ViewThatFits(in: .horizontal) {
-          HStack(alignment: .top, spacing: z(32)) { board(pr); SideFacts(pr: pr, d: d).frame(width: z(230), alignment: .leading) }
-          VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
+        Group {
+          if wide {
+            HStack(alignment: .top, spacing: z(32)) { board(pr); SideFacts(pr: pr, d: d).frame(width: z(230), alignment: .leading) }
+          } else {
+            VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
+          }
         }
         .padding(.top, z(4))
       }
@@ -896,7 +951,7 @@ struct DetailHead: View {
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
       if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
-      MergeBoard(pr: pr, d: d).frame(maxWidth: z(520))
+      MergeBoard(pr: pr, d: d, p: p).frame(maxWidth: z(520))
       if let since = sinceWords {
         Label(since, systemImage: "clock.arrow.circlepath").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
           .padding(.leading, z(4))
@@ -1150,16 +1205,25 @@ struct CommentBox: View {
 
 /// The code editors Perch knows how to open a file in, at a line when the editor can do that.
 enum Editors {
-  struct Editor { let name: String; let id: String; let scheme: String? }
+  struct Editor { let name: String; let id: String; let scheme: String?; let appPaths: [String] }
   static let known = [
-    Editor(name: "Cursor", id: "com.todesktop.230313mzl4w4u92", scheme: "cursor"),
-    Editor(name: "VS Code", id: "com.microsoft.VSCode", scheme: "vscode"),
-    Editor(name: "Windsurf", id: "com.exafunction.windsurf", scheme: "windsurf"),
-    Editor(name: "Zed", id: "dev.zed.Zed", scheme: "zed"),
-    Editor(name: "Sublime Text", id: "com.sublimetext.4", scheme: nil),
-    Editor(name: "Xcode", id: "com.apple.dt.Xcode", scheme: nil),
+    Editor(name: "Cursor", id: "com.todesktop.230313mzl4w4u92", scheme: "cursor", appPaths: ["/Applications/Cursor.app"]),
+    Editor(name: "VS Code", id: "com.microsoft.VSCode", scheme: "vscode", appPaths: ["/Applications/Visual Studio Code.app"]),
+    Editor(name: "Windsurf", id: "com.exafunction.windsurf", scheme: "windsurf", appPaths: ["/Applications/Windsurf.app"]),
+    Editor(name: "Zed", id: "dev.zed.Zed", scheme: "zed", appPaths: ["/Applications/Zed.app"]),
+    Editor(name: "Sublime Text", id: "com.sublimetext.4", scheme: nil, appPaths: ["/Applications/Sublime Text.app"]),
+    Editor(name: "Xcode", id: "com.apple.dt.Xcode", scheme: nil, appPaths: ["/Applications/Xcode.app"]),
   ]
-  static let installed = known.filter { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0.id) != nil }
+  /// Direct `/Applications` filesystem fast-check (avoids 6 synchronous LaunchServices IPC calls on Files tab open).
+  static let installed: [Editor] = {
+    let fm = FileManager.default
+    let homeApps = NSHomeDirectory() + "/Applications/"
+    return known.filter { ed in
+      ed.appPaths.contains { p in
+        fm.fileExists(atPath: p) || fm.fileExists(atPath: homeApps + (p as NSString).lastPathComponent)
+      }
+    }
+  }()
   /// The one picked last, or the first one found.
   static var current: Editor? { installed.first { $0.id == UserDefaults.standard.string(forKey: "editor") } ?? installed.first }
   static func choose(_ e: Editor) { UserDefaults.standard.set(e.id, forKey: "editor") }
@@ -1176,12 +1240,24 @@ enum Editors {
   }
 }
 
+/// Active-file ring observer isolated to `FileHead` so moving the cursor never invalidates `DetailView`.
+private struct FileHeadBorder: View {
+  @ObservedObject private var cursor = DiffCursor.shared
+  let prID: Int
+  let fileIndex: Int
+  var body: some View {
+    RoundedRectangle(cornerRadius: z(11), style: .continuous)
+      .strokeBorder(Color.accentColor.opacity(cursor.index[prID] == fileIndex ? 0.55 : 0), lineWidth: 1.5)
+  }
+}
+
 struct FileHead: View {
   let file: DiffFile
   let open: Bool
   var state = "UNVIEWED"
   var notes = 0
-  var current = false
+  var prID: Int = -1
+  var fileIndex: Int = -1
   var viewed: (() -> Void)? = nil
   var edit: (() -> Void)? = nil
   var whole: Bool? = nil             // nil: the file has no "whole" to show; true: the whole file is shown
@@ -1235,7 +1311,7 @@ struct FileHead: View {
     .font(.system(size: Zoom.s * 11, weight: .semibold).monospacedDigit())
     .padding(.leading, z(10)).padding(.trailing, z(viewed == nil ? 10 : 4)).frame(height: z(36))
     .plate(RoundedRectangle(cornerRadius: z(11), style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: z(11), style: .continuous).strokeBorder(Color.accentColor.opacity(current ? 0.55 : 0), lineWidth: 1.5))
+    .overlay { if fileIndex >= 0 { FileHeadBorder(prID: prID, fileIndex: fileIndex) } }
     .contentShape(Rectangle())
     .onTapGesture(perform: toggle)
     .padding(.top, z(4))
@@ -1327,6 +1403,7 @@ struct DiffBlocks: View {
 struct MergeBoard: View {
   let pr: PR
   let d: PRDetail?
+  var p: Parsed? = nil
 
   var body: some View {
     HStack(spacing: 0) {
@@ -1340,19 +1417,28 @@ struct MergeBoard: View {
   }
 
   private var checks: some View {
-    let passed = d.map { $0.checks.filter { $0.rank == 2 }.count } ?? pr.checksPassed
-    let failed = d.map { $0.checks.filter { $0.rank == 0 }.count } ?? pr.checksFailed
-    let running = d.map { $0.checks.filter { $0.rank == 1 }.count } ?? pr.checksRunning
+    let passed = p?.passedChecks ?? d.map { $0.checks.filter { $0.rank == 2 }.count } ?? pr.checksPassed
+    let failed = p?.failedChecks ?? d.map { $0.checks.filter { $0.rank == 0 }.count } ?? pr.checksFailed
+    let running = p?.runningChecks ?? d.map { $0.checks.filter { $0.rank == 1 }.count } ?? pr.checksRunning
     let total = passed + failed + running
     let text = total == 0 ? "No checks" : failed > 0 ? "\(failed) failed" : running > 0 ? "\(passed) of \(total) passed" : "All \(total) passed"
     return cell("Checks", text, failed > 0 ? Status.blocked.color : nil, [(Status.approved.color, passed), (Status.blocked.color, failed), (Color.primary.opacity(0.2), running)])
   }
 
   private var comments: some View {
-    let threads = d?.events.flatMap(\.threads) ?? []
-    let open = d == nil ? pr.unresolved : threads.filter { !$0.resolved }.count
-    let done = d == nil ? 0 : threads.count - open
-    let said = d.map { $0.events.filter { !$0.body.isEmpty }.count + threads.reduce(0) { $0 + $1.notes.count } } ?? pr.comments
+    let open: Int
+    let done: Int
+    let said: Int
+    if let p {
+      open = p.unresolvedThreads
+      done = p.totalThreads - open
+      said = p.commentCount
+    } else {
+      let threads = d?.events.flatMap(\.threads) ?? []
+      open = d == nil ? pr.unresolved : threads.filter { !$0.resolved }.count
+      done = d == nil ? 0 : threads.count - open
+      said = d.map { $0.events.filter { !$0.body.isEmpty }.count + threads.reduce(0) { $0 + $1.notes.count } } ?? pr.comments
+    }
     let text = open > 0 ? "\(open) unresolved" : done > 0 ? "All resolved" : said == 0 ? "None yet" : said == 1 ? "1 comment" : "\(said) comments"
     return cell("Comments", text, open > 0 ? Ask.back.color : nil, [(Status.approved.color, done), (Ask.back.color, open)])
   }
@@ -1376,21 +1462,31 @@ struct MergeBoard: View {
   }
 }
 
-/// A thin bar cut in one piece per thing counted, each in its color. Many things share the pieces fairly.
+/// A thin bar cut in one piece per thing counted, drawn in a single Canvas (1 node instead of 14 Capsules).
 struct Segments: View {
   let parts: [(Color, Int)]
 
   var body: some View {
     let total = parts.reduce(0) { $0 + $1.1 }
     let n = min(total, 14)
-    // Each color gets its share of the pieces, and at least one when it has anything.
     var colors: [Color] = []
     if n > 0 {
       for (c, k) in parts where k > 0 { colors += Array(repeating: c, count: max(1, Int((Double(k) / Double(total) * Double(n)).rounded()))) }
     }
-    return HStack(spacing: z(2)) {
-      if colors.isEmpty { Capsule().fill(Color.primary.opacity(0.1)) }
-      ForEach(Array(colors.enumerated()), id: \.offset) { _, c in Capsule().fill(c) }
+    return Canvas { ctx, size in
+      let h = size.height
+      let r = h / 2
+      if colors.isEmpty {
+        ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: r), with: .color(Color.primary.opacity(0.1)))
+        return
+      }
+      let gap = z(2)
+      let segW = max(1, (size.width - gap * CGFloat(colors.count - 1)) / CGFloat(colors.count))
+      var x: CGFloat = 0
+      for c in colors {
+        ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: segW, height: h), cornerRadius: r), with: .color(c))
+        x += segW + gap
+      }
     }
     .frame(height: z(4))
   }
