@@ -7,7 +7,7 @@
 # Needs the Xcode Command Line Tools (xcode-select --install). No Xcode.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION="${VERSION:-2.2.2}"
+VERSION="${VERSION:-2.2.3}"
 APP="dist/Perch.app"
 
 # One binary for Apple silicon and Intel. If this Mac cannot build both, build for this Mac only.

@@ -14,24 +14,30 @@ enum Links {
     set { UserDefaults.standard.set(newValue, forKey: "openLinks") }
   }
 
-  /// True when macOS sends web links to Perch.
-  static var active: Bool {
-    NSWorkspace.shared.urlForApplication(toOpen: probe)?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+  /// True when macOS sends web links to Perch. Asked by the app's id, not its place on disk: with two copies of
+  /// Perch on the Mac, macOS may name the other copy, and still hands the link to the one that runs.
+  static var active: Bool { isPerch(NSWorkspace.shared.urlForApplication(toOpen: probe)) }
+
+  /// True for any copy of Perch.
+  private static func isPerch(_ app: URL?) -> Bool {
+    guard let app, let id = Bundle(url: app)?.bundleIdentifier else { return false }
+    return isPerch(id)
   }
+  private static func isPerch(_ id: String) -> Bool { id.caseInsensitiveCompare(Bundle.main.bundleIdentifier ?? "") == .orderedSame }
 
   /// The browser links go on to: the one that was the default before Perch, or Safari.
   static var browser: URL? {
     let ws = NSWorkspace.shared
-    if let id = UserDefaults.standard.string(forKey: "realBrowser"), id != Bundle.main.bundleIdentifier,
+    if let id = UserDefaults.standard.string(forKey: "realBrowser"), !isPerch(id),
        let u = ws.urlForApplication(withBundleIdentifier: id) { return u }
-    if let u = ws.urlForApplication(toOpen: probe), u.standardizedFileURL != Bundle.main.bundleURL.standardizedFileURL { return u }
+    if let u = ws.urlForApplication(toOpen: probe), !isPerch(u) { return u }
     return ws.urlForApplication(withBundleIdentifier: "com.apple.Safari")
   }
 
   /// Asks macOS to send web links to Perch. macOS asks the user to confirm, once.
   static func take() {
     guard Bundle.main.bundlePath.hasSuffix(".app"), !active else { return }
-    if let now = NSWorkspace.shared.urlForApplication(toOpen: probe), let id = Bundle(url: now)?.bundleIdentifier, id != Bundle.main.bundleIdentifier {
+    if let now = NSWorkspace.shared.urlForApplication(toOpen: probe), let id = Bundle(url: now)?.bundleIdentifier, !isPerch(id) {
       UserDefaults.standard.set(id, forKey: "realBrowser")
     }
     for scheme in ["https", "http"] {
@@ -63,11 +69,26 @@ enum Links {
     return (n, tab)
   }
 
-  /// Opens a link in the real browser, never in Perch.
+  /// Links handed back to macOS in the last few seconds. One that comes straight back is not handed on again: a
+  /// link that went round between Perch and macOS brought Perch to the front many times a second, until it was quit.
+  private static var handed: [URL: Date] = [:]
+
+  /// True for a link Perch handed back to macOS a moment ago that macOS sent straight back to it.
+  static func cameBack(_ url: URL) -> Bool {
+    handed = handed.filter { Date().timeIntervalSince($0.value) < 3 }
+    return handed[url] != nil
+  }
+
+  /// Opens a link in the real browser, never in Perch. Each link is asked on its own: http and https can have
+  /// different apps.
   static func toBrowser(_ urls: [URL]) {
-    guard !urls.isEmpty else { return }
+    let ws = NSWorkspace.shared
     let cfg = NSWorkspace.OpenConfiguration(); cfg.activates = true
-    if active, let b = browser { NSWorkspace.shared.open(urls, withApplicationAt: b, configuration: cfg) }
-    else { for u in urls { NSWorkspace.shared.open(u, configuration: cfg) } }
+    let ours = urls.filter { isPerch(ws.urlForApplication(toOpen: $0)) }
+    if !ours.isEmpty, let b = browser { ws.open(ours, withApplicationAt: b, configuration: cfg) }
+    for u in urls where !ours.contains(u) {
+      handed[u] = Date()
+      ws.open(u, configuration: cfg)
+    }
   }
 }

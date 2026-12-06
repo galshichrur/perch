@@ -214,7 +214,6 @@ struct SetupView: View {
         } else {
           SecureField("User token", text: $token.v, prompt: Text(oldToken.v ? "Saved. Paste a new one to replace it" : "xoxp-"))
         }
-        Button("Get a token") { openLink(Slack.tokenPage) }
       }
       field("Channel link", "right-click a channel, Copy link", $channel.v)
     }
@@ -484,7 +483,7 @@ struct SetupView: View {
   }
 
   private func note(_ text: String) -> some View {
-    Text(text).font(.system(size: f(11))).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+    Linked(text).font(.system(size: f(11))).foregroundStyle(.secondary).multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
   }
 

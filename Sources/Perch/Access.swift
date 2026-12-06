@@ -764,7 +764,6 @@ struct ConnectionsBody: View {
     let has = (Secret.get("slack-token") ?? "") != ""
     HStack(spacing: z(10)) {
       SecureField("", text: $token.v, prompt: Text(has ? "Token saved. Paste a new one to replace it" : "User token, xoxp-")).textFieldStyle(.roundedBorder)
-      Button("Get a token") { openLink(Slack.tokenPage) }
     }
     TextField("", text: $channel.v, prompt: Text("Channel link: right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
     HStack(spacing: z(10)) {
@@ -775,7 +774,7 @@ struct ConnectionsBody: View {
       .buttonStyle(.borderedProminent).tint(.accentColor)
       if slackBad.v { Text("Needs a token and a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
     }
-    Text(Slack.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    Linked(Slack.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
 
   @ViewBuilder private var aiPanel: some View {

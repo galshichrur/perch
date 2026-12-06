@@ -382,7 +382,6 @@ struct OnboardView: View {
         big("Add a project folder", "plus") { m.addFolder() }
       }
       extra("paperplane.fill", "Slack", "Perch posts a pull request to your review channel as you.\n" + Slack.steps) {
-        big("Get a token", "arrow.up.right") { openLink(Slack.tokenPage) }
         HStack(spacing: 8) {
           slot { SecureField("", text: $m.token, prompt: Text("User token (xoxp-)")).textFieldStyle(.plain).font(.system(size: 12.5)) }
           slot { TextField("", text: $m.channel, prompt: Text("Channel link")).textFieldStyle(.plain).font(.system(size: 12.5)) }
@@ -458,7 +457,7 @@ struct OnboardView: View {
         .frame(width: 26, height: 26).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.14)))
       VStack(alignment: .leading, spacing: 7) {
         Text(title).font(.system(size: 14, weight: .semibold, design: .rounded))
-        Text(words).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Linked(words).font(.system(size: 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         content()
       }
       Spacer(minLength: 0)

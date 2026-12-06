@@ -18,6 +18,24 @@ func openLink(_ link: String) {
   MainActor.assumeIsolated { Links.toBrowser([url]) }
 }
 
+/// Words that may hold markdown [links](url). A pressed link goes to the browser through openLink.
+struct Linked: View {
+  let words: String
+  init(_ words: String) { self.words = words }
+  /// Links drawn in the accent color and underlined, so they read as something to press.
+  private var text: AttributedString {
+    var a = (try? AttributedString(markdown: words, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(words)
+    for r in a.runs.filter({ $0.link != nil }).map(\.range) {
+      a[r].underlineStyle = .single
+      a[r].foregroundColor = .accentColor
+    }
+    return a
+  }
+  var body: some View {
+    Text(text).environment(\.openURL, OpenURLAction { url in openLink(url.absoluteString); return .handled })
+  }
+}
+
 /// A small round button. Quiet until the pointer is on it.
 struct IconButton: View {
   let icon: String

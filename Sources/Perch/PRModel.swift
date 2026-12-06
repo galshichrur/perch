@@ -1775,14 +1775,8 @@ enum Slack {
     return (true, "Sent #\(number) to Slack for review")
   }
 
-  /// Written from what Slack shows today: Create also installs the app, and the next window holds the token.
-  static let steps = "1. Press Get a token. Slack opens with a small app named Perch already filled in.\n2. Pick your workspace and press Create.\n3. Slack says \"Perch is ready\". Copy the User token, the one that starts with xoxp, and paste it here.\n4. In Slack, right-click the channel for reviews, choose Copy link, and paste it here.\nClosed that window? Open Go to App Settings, then OAuth & Permissions, and copy the User OAuth Token."
-  /// Slack's own page for a new app, already filled in: an app named Perch that may only send messages as you.
-  static var tokenPage: String {
-    let manifest = #"{"display_information":{"name":"Perch"},"oauth_config":{"scopes":{"user":["chat:write"]}}}"#
-    var ok = CharacterSet.alphanumerics; ok.insert(charactersIn: "-._~")
-    return "https://api.slack.com/apps?new_app=1&manifest_json=" + (manifest.addingPercentEncoding(withAllowedCharacters: ok) ?? "")
-  }
+  /// Written from what Slack shows today. Markdown, so the page is a link to press.
+  static let steps = "1. Open [api.slack.com/apps](https://api.slack.com/apps), press Create New App, then From scratch. Name it Perch and pick your workspace.\n2. Open OAuth & Permissions. Under User Token Scopes, add chat:write.\n3. Press Install to Workspace, then Allow. Copy the User OAuth Token (xoxp-) and paste it here.\n4. In Slack, right-click the channel for reviews, choose Copy link, and paste it here."
   /// Slack's error codes, in words.
   static func plain(_ code: String) -> String {
     switch code {

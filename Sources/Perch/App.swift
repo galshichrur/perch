@@ -1227,7 +1227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   func application(_ application: NSApplication, open urls: [URL]) {
     var others: [URL] = []
     var shown: (Int, DetailTab)?
-    for u in urls {
+    for u in urls where !Links.cameBack(u) {
       if Links.wanted, Settings.isSetUp, let pr = Links.pullRequest(u) { shown = pr } else { others.append(u) }
     }
     Links.toBrowser(others)
