@@ -1,0 +1,90 @@
+# Perch Performance Research & Optimization Log
+
+Branch: `perf/hyper-perch` (branched from baseline commit `841fab1`)
+Machine: Apple Silicon (`arm64`), macOS 27.2.1 (26B131), Swift 6.4.2
+
+---
+
+## Phase 0: End-to-End Architecture & Bottleneck Map
+
+### 1. Application Architecture Summary (~20.5k LOC, 44 Swift files, 0 external packages)
+
+- **Boot & Entry (`main.swift`, `App.swift`)**:
+  - `main.swift` handles CLI subcommands (`--scan`, `--mdtest`, `--chats`, `--crews`, `--mcp`, `--check`, `--acp`, `--writer`, `--slack`, `--clashtest`, `--t3state`, `--asktest`, `--thinkframes`), then starts `NSApplication.shared` with `AppDelegate`.
+  - `AppDelegate` creates **two windows eagerly at startup**:
+    1. `window: MainWindow` (Quick Look floating panel, `PeekRoot`, `defer: false`) — always built & filled at launch even when opening main app.
+    2. `app: DeskWindow` (Main window, `DeskRoot`, `defer: true`, populated immediately via `host(DeskRoot(...))` in non-testing mode).
+    3. Plus `DropWindow` (`DropRoot`) warmed 1.2s after launch (`warmDrop()`), kept permanently `orderFront` at `alphaValue = 0`.
+    4. Plus `PhotoViewer` (`NSWindow` + `ViewerView`) warmed 2.0s after launch.
+  - `AppDelegate` owns `let prs = PRStore()` and `let runs = RunStore()` as stored properties, initialized synchronously **before** `applicationDidFinishLaunching`!
+
+- **State Management (25 `ObservableObject` classes)**:
+  - `PRStore` (`@MainActor`, 24 `@Published` properties) — monolithic store holding `prs`, `asks`, `team`, `thumbs`, `chats`, `merging`, `merged`, `fresh`, `loading`, `updated`, `toast`, `closed`, etc. Subscribed to by 28+ views.
+  - `Nav` (7 `@Published` properties) — `opened`, `clash`, `settings`, `focus`, `person`, `folded`, `side`.
+  - `Pages` (2 `@Published` properties) — `details: [Int: PRDetail]`, `busy: Set<Int>`.
+  - `Reviewing.shared` (10 `@Published` properties) — drafts, viewed states, diff `cursor[id]`, `split`, `since`.
+  - `Pictures.shared` (3 `@Published` properties) — global `images`, `videos`, `failed` dicts (16-item FIFO cap).
+  - `RunStore` (7 `@Published` properties), `Crews` (7), `ViewerModel` (4), `Writers` (2), `ProjectTree` (3), `LocalWorks` (2).
+  - `Box<T>` (`ObservableObject` wrapper) used instead of `@State` across hundreds of leaf views (hover, toggle, text, `FlatButton`).
+
+- **Networking & Persistence (`GitHub.swift`, `PRModel.swift`, `Repos.swift`, `T3.swift`)**:
+  - Storage: JSON files in `~/Library/Application Support/Perch/` (`list.json`, `review.json`, `verdicts-v6.json`, `relayed-v1.json`, `names-v2.json`, `details/<repo>-<n>.json`, `thumbs/*.png`, `pictures/*.png|.mp4`, `writers*.json`, `journal.json`, `wrapped-*.json`) + `UserDefaults.standard`.
+  - Transport: Hybrid — `GitHub.swift` uses `URLSession` (`GitHub.session`, HTTP/2, max 6 conn/host) for GraphQL PR detail, diffs, comments, and the 4s ETag pulse, **but** `PRStore.refresh()`, `openMine()`, `checkAccess()`, `loadStacks()`, `reviewerItems()`, `merge()`, `mergeStack()`, `cheerIfMerged()`, `Closed`, `Wrapped`, `Finish`, `Close`, `Repos.suggest()`, `Access`, `Onboarding`, `Setup` all still spawn `gh` CLI subprocesses via `Process()`.
+  - T3 integration (`T3.swift`, `Agents.swift`): C `libsqlite3` (`SQLITE_OPEN_READONLY`) against `~/.t3/userdata/statev2.sqlite`, opened/closed per query (and once per repo in `loadChats()`).
+
+- **Rendering (`PRViews.swift`, `Shell.swift`, `Detail.swift`, `Markdown.swift`, `CodeView.swift`, `Viewer.swift`)**:
+  - `PRList` uses eager `ScrollView` + `VStack` (materializes every `PRRow`, `Card`, `OpenButton`, `PRThumb`, `Face`, `ContextMenu` up front) AND stays mounted alive under `.opacity(0)` in `Desk`, `PeekRoot`, `DropRoot`, and `Home` (up to 3 simultaneous live `PRList` trees!).
+  - `DetailView` uses `VStack` for Talk/Commits/Checks (progressively revealing 3 events/frame via `built.v`) and `LazyVStack(..., pinnedViews: [.sectionHeaders])` for Files.
+  - Diff code lines are rendered via AppKit `NSView` + CoreText (`CodeView.swift`) in chunks of 12–40 lines, with custom O(n) syntax lexer (`Syntax.paint`) and word-diff (`Words.mark`).
+  - Markdown uses 25 `NSRegularExpression`s + Foundation `AttributedString(markdown:)` rendered via `SelectableText` (`NSTextView`) for text blocks and SwiftUI for code/images/tables.
+  - Photo Viewer uses a pre-warmed `NSWindow` + `CALayer` (`ZoomCanvas`) / `AVPlayerLayer`.
+
+---
+
+### 2. Ranked Bottleneck Map (Top Architectural Hotspots)
+
+| Rank | Subsystem | Bottleneck & Root Cause | Affected Targets |
+|---|---|---|---|
+| **1** | **Startup (`PRModel.swift`, `RunModel.swift`, `App.swift`, `Practice.swift`)** | **Synchronous `/bin/zsh -lc "/usr/bin/env -0"` (`Shell.env`)** triggered lazily on main thread via `Tools.find("gh")` during `PRStore.init()` (`findStackTool()`), stalling cold launch by 100–500+ ms! Plus synchronous JSON decoding of `verdicts`, `relayed`, `names`, `list.json`, `review.json` in `PRStore.init()`; eager construction of BOTH `PeekRoot` and `DeskRoot` NSHostingViews before first frame; `BuildWay.shared.refresh()` spawning `claude/codex/gemini mcp list` at startup; `LoginItem.refresh()` sync disk I/O. | Cold launch `< 80ms` (stretch `< 40ms`), Idle CPU/RSS |
+| **2** | **Subprocess Storms (`PRModel.swift`, `Finish.swift`, `Writers.swift`, `ACP.swift`, `Closed.swift`, `Wrapped.swift`, `Project.swift`)** | Every PR refresh spawns `gh api repos/.../pulls` + `gh api graphql` + `gh api .../stacks` + `gh stack --version` + `gh auth token` + `gh pr view` + `git fetch`/`merge-tree` instead of reusing `GitHub.session` HTTP/2. `LocalWorks.scan` spawns 7+ `git` + N×`gh pr list` + 12×`gh api` every 2m. `Writers.scan` spawns Node/CLI ACP servers every 5m + redundant `git log` inside `for kind` loop. `ProjectTree.text` spawns `git cat-file -e` on every file read without caching. `Finish.land` runs sync `git` on `@MainActor`! | 10x faster scans/sync, zero UI jank, zero unnecessary `Process()` spawns |
+| **3** | **SwiftUI Invalidation Storms & Eager Lists (`PRViews.swift`, `Open.swift`, `Shell.swift`, `Detail.swift`, `CodeReview.swift`)** | 1) `PRList` uses eager `VStack` (not `LazyVStack`/`NSTableView`) — 200 PRs = 200 full `PRRow` subtrees + 200 `OpenButton`s + 200 `Box<Bool>` + context menus materialized at once, AND duplicated across `Desk`, `PeekRoot`, and always-alive `DropWindow`. 2) `OpenButton` holds `@ObservedObject var store: PRStore`, defeating `PRRow: Equatable` on every store tick! 3) `Reviewing.shared.cursor[id]` mutates on diff scroll (`HeadTops`), invalidating `DetailView`, `ReviewBar`, `ProjectRail`, AND hidden `PRList`! 4) `Desk` observes unused `RunStore` and `Crews`. 5) `QuietScroller.updateNSView` schedules 2 `asyncAfter` view-tree walks on every SwiftUI update and leaks NotificationCenter observers. | 120fps scrolling (`< 8.3ms`), PR Detail `< 16ms`, Quick Look `< 16ms`, RSS |
+| **4** | **Main-Thread Image Decode/Encode & Double Downloads (`PRModel.swift`, `Markdown.swift`, `Detail.swift`, `Viewer.swift`)** | 1) `PRStore.loadThumb` runs inside `@MainActor Task` (NOT `Task.detached`), executing `CGImageSourceCreateThumbnailAtIndex`, full PNG re-encoding, disk write, and `NSImage(contentsOf:)` on the **main thread**. 2) `PRStore.refresh` calls BOTH `loadThumb` AND `Pictures.shared.want` — downloading every PR image twice. 3) `Pictures.shared` re-encodes every image as slow PNG, uses `NSImage(contentsOf:)` (which defers decompression to main-thread draw!), has a 16-slot FIFO cache that thrashes on 20+ image PRs, and broadcasts `@Published images` to every `RemoteImage`/`PictureStrip`/`ViewerView`. 4) `PictureStrip` draws full 2400px images into 132×84 tiles. 5) `ViewerModel` publishes `scale`/`offset` on every 120Hz trackpad frame causing double `CALayer` updates + SwiftUI re-renders. | Photo Viewer `< 16ms`, PR Detail `< 16ms`, RSS `< 120MB`, 120fps scroll |
+| **5** | **Markdown, Diff & CoreText Hot Paths (`Markdown.swift`, `Detail.swift`, `CodeView.swift`, `CodeReview.swift`, `Project.swift`)** | 1) `SelectableText.updateNSView` rebuilds the entire `NSAttributedString` unconditionally BEFORE checking its cache key! 2) `NoteBody` runs `Markdown.parse` synchronously inside `View.body`. 3) `Markdown.parse` runs 25 regexes sequentially across chunks + slow Foundation `AttributedString(markdown:)`. 4) `DiffFile.parse` syntax-highlights synchronously in one pass (up to 3000 lines/file) and eagerly builds `pairs` even when unified mode is active. 5) `CodeView.draw` allocates fresh `NSAttributedString` + `CTLine` for every `+`/`−` gutter sign on every paint. 6) `DetailView.changes` re-flattens/filters all threads per file on every invalidation. 7) Unbounded `DrawnCache.items`, `ProjectTree.texts`, `ProofCache.items`. | PR Detail `< 16ms`, 120fps diff scroll, RSS |
+| **6** | **Local Process Scanning & Background Pollers (`Scan.swift`, `RunModel.swift`, `GitHub.swift`)** | 1) `RunStore.find` calls `Scan.listeners()` AND `Scan.named("Electron")` (two separate `proc_listallpids` scans across all macOS PIDs) every 3s while visible (and every 1s while starting). 2) `PRStore.startPulse` wakes every 4s indefinitely even when hidden, fetching `2 × repos` REST endpoints (`per_page=100` full JSON bodies on 200!). 3) `Scan.rootCache`/`originCache` grow unbounded. | `--scan` 10x faster, Idle CPU `< 0.1%` |
+| **7** | **Build Speed (`build.sh`, `Package.swift`)** | `build.sh` unconditionally builds **universal binary (`--arch arm64 --arch x86_64`)** on every invocation (2× full release compile + lipo), uses `ditto` zip even for local dev builds, and compiles all 20.5k LOC in one monolithic Swift target with heavy SwiftUI type-checker expressions. | 5x–10x faster incremental & single-arch release builds |
+
+---
+
+## Baseline Metrics (Unmodified Commit `841fab1`)
+
+Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual snapshots, zero live-env mutations) and `./scripts/bench.sh --iters 5` on isolated `PerchBench.app` (`dev.perch.PerchBench`, `CFFIXED_USER_HOME`, `PERCH_BARE=1`):
+
+| Metric | Baseline Median | Baseline P95 / Worst | Target |
+|---|---:|---:|---|
+| Cold launch -> painted (`--demo`) | **675.53 ms** | 801.05 ms | `< 80 ms` (stretch `< 40 ms`) |
+| Cold launch -> painted (`--demo --many`) | **665.47 ms** | 985.58 ms | `< 80 ms` |
+| Cold launch -> painted (`200-PR stress`) | **1668.47 ms** | 1674.21 ms | `< 80 ms` |
+| Quick Look show (`--landtest`) | **1.10 ms** | 2.20 ms | `< 16 ms` |
+| PR Detail open (demo: talk / files / commits / back) | **126.60 / 139.80 / 122.60 / 38.00 ms** | — | `< 16 ms` |
+| PR Detail open (10k-diff stress: talk / files) | **236.10 / 291.10 ms** | — | `< 16 ms` |
+| 10k-diff cache hydrate + parse (`--detailtest`) | **1.00 s** | **7 `gh` spawns** | 0 `gh` spawns, `< 100 ms` |
+| Photo Viewer open (first / reopen) | **92.00 ms / 3.30 ms** | — | `< 16 ms` |
+| Photo Viewer 60-step zoom | **3.70 ms** | — | `< 8.3 ms` |
+| Scroll PR list (`--many`) | **3.71 ms** | 7.65 ms | `< 8.3 ms` (120 fps) |
+| Scroll PR list (`200-PR stress`) | **35.30 ms** | **94.07 ms** | `< 8.3 ms` (0 drops) |
+| Scroll 10k-line diff (`Files` unfolded, 32 files) | **21.80 ms** | **88.40 ms** (**443 frames > 16 ms**) | `< 8.3 ms` (0 drops) |
+| Markdown 500 KB + JSON (`--mdtest`) | **561.98 ms** (**0.95 MB/s**) | — | 10x+ faster |
+| CLI `--scan` (3 repos + 6 worktrees) | **20.20 ms** | 21.36 ms | 10x faster |
+| CLI `--chats` (300-thread SQLite) | **70.08 ms** | 103.07 ms | 10x faster |
+| CLI `--crews` (300-thread / 100-agent SQLite) | **55.72 ms** | 74.64 ms | 10x faster |
+| CLI `--writer` (repo + branch) | **23.34 ms** | 31.13 ms | 10x faster |
+| CLI `--check` (repo with diff) | **281.20 ms** | 313.86 ms | 10x faster |
+| Idle CPU % / Phys / RSS (`--demo`) | **0.045% / 43.14 MB / 103.25 MB** | 43.14 MB peak | `< 0.1%`, `< 40 MB` |
+| Idle CPU % / Phys / RSS (`200-PR stress`) | **5.904% / 217.81 MB / 226.98 MB** | 217.81 MB peak | `< 0.1%`, `< 120 MB` |
+| Incremental debug build (`swift build`) | **7,924 ms** | — | 5x–10x faster |
+| Single-arch release build (`swift build -c release`) | **~406,000 ms (6m 46s)** | — | 5x–10x+ faster |
+
+---
+
+## Optimization Log (Phase 1..N)
+
