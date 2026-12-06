@@ -8,14 +8,16 @@ import SwiftUI
 
 @MainActor
 final class ViewerModel: ObservableObject {
-  var urls: [String] = [] { didSet { onChange?() } }
+  var urls: [String] = []
   var index = 0 {
     didSet {
+      guard !batching else { return }
       scale = 1; offset = .zero; held = .zero
       for p in players.values { p.pause() }
       onChange?()
     }
   }
+  private var batching = false
   var scale: CGFloat = 1
   var offset: CGSize = .zero
   var held: CGSize = .zero  // where the picture rested before the drag in hand
@@ -24,6 +26,19 @@ final class ViewerModel: ObservableObject {
   /// The small copy the list already holds. It stands in for the first moment, so the window never opens empty.
   var preview: (url: String, image: NSImage)?
   private var players: [String: AVPlayer] = [:]
+
+  /// Sets the full set + index + preview atomically so `refreshContent()` only runs once.
+  func set(urls newURLs: [String], index newIndex: Int, preview newPreview: (url: String, image: NSImage)?) {
+    batching = true
+    if urls != newURLs { stop() }
+    else { for p in players.values { p.pause() } }
+    urls = newURLs
+    index = newIndex
+    scale = 1; offset = .zero; held = .zero
+    preview = newPreview
+    batching = false
+    onChange?()
+  }
 
   /// The picture's size at 100% and the room it has, as last drawn. Zoom and drag keep the picture inside with these.
   var fitted: CGSize = .zero
@@ -164,11 +179,7 @@ enum PhotoViewer {
     guard !urls.isEmpty else { return }
     warm(test: test)
     let i = min(max(index, 0), urls.count - 1)
-    if model.urls != urls { model.stop() }
-    model.preview = preview.map { (urls[i], $0) }
-    model.urls = urls
-    model.index = i
-    rootView?.refreshContent()
+    model.set(urls: urls, index: i, preview: preview.map { (urls[i], $0) })
     if test { window?.ignoresMouseEvents = true; window?.orderFrontRegardless() }
     else if let w = window {
       let quick = (NSApp.delegate as? AppDelegate)?.window
@@ -209,21 +220,22 @@ private final class ViewerRootView: NSView {
   private var filmLayer: AVPlayerLayer?
   private var shownObject: AnyObject?
   private var drawnSize = CGSize.zero
+  private var lastLayoutSize = CGSize.zero
   private var dragged = false
   private(set) var currentURL = ""
 
-  // HUD controls
+  // HUD controls — translucent CALayer pill (no cold NSVisualEffectView backdrop) + lazy video/spinner controls.
   private let prevBtn = NSButton()
   private let nextBtn = NSButton()
-  private let hudPill = NSVisualEffectView()
+  private let hudPill = NSView()
   private let countLabel = NSTextField(labelWithString: "")
   private let dividerView = NSView()
   private let zoomOutBtn = NSButton()
   private let zoomLabel = NSTextField(labelWithString: "100%")
   private let zoomInBtn = NSButton()
   private let statusLabel = NSTextField(labelWithString: "")
-  private let spinner = NSProgressIndicator()
-  private let filmBar = FilmScrubView()
+  private var spinner: NSProgressIndicator?
+  private var filmBar: FilmScrubView?
 
   init(frame: NSRect, model: ViewerModel) {
     self.model = model
@@ -264,14 +276,12 @@ private final class ViewerRootView: NSView {
     styleRoundBtn(prevBtn, symbol: "chevron.left", size: 40, tip: "Previous (left arrow)", action: #selector(goPrev))
     styleRoundBtn(nextBtn, symbol: "chevron.right", size: 40, tip: "Next (right arrow)", action: #selector(goNext))
 
-    hudPill.material = .hudWindow
-    hudPill.blendingMode = .withinWindow
-    hudPill.state = .active
     hudPill.wantsLayer = true
+    hudPill.layer?.backgroundColor = NSColor(white: 0.16, alpha: 0.88).cgColor
     hudPill.layer?.cornerRadius = 20
     hudPill.layer?.masksToBounds = true
     hudPill.layer?.borderWidth = 1
-    hudPill.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
+    hudPill.layer?.borderColor = NSColor.white.withAlphaComponent(0.14).cgColor
     addSubview(hudPill)
 
     countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
@@ -306,14 +316,26 @@ private final class ViewerRootView: NSView {
     statusLabel.alignment = .center
     statusLabel.isHidden = true
     addSubview(statusLabel)
+  }
 
-    spinner.style = .spinning
-    spinner.controlSize = .regular
-    spinner.isHidden = true
-    addSubview(spinner)
+  private func ensureSpinner() -> NSProgressIndicator {
+    if let spinner { return spinner }
+    let sp = NSProgressIndicator()
+    sp.style = .spinning
+    sp.controlSize = .regular
+    sp.isHidden = true
+    addSubview(sp)
+    spinner = sp
+    return sp
+  }
 
-    filmBar.isHidden = true
-    addSubview(filmBar)
+  private func ensureFilmBar() -> FilmScrubView {
+    if let filmBar { return filmBar }
+    let fb = FilmScrubView()
+    fb.isHidden = true
+    addSubview(fb)
+    filmBar = fb
+    return fb
   }
 
   @objc private func goPrev() { model.step(-1) }
@@ -321,7 +343,7 @@ private final class ViewerRootView: NSView {
   @objc private func doZoomOut() { model.glide = true; model.zoom(1 / 1.5) }
   @objc private func doZoomIn() { model.glide = true; model.zoom(1.5) }
 
-  func stopFilmObserver() { filmBar.bind(nil) }
+  func stopFilmObserver() { filmBar?.bind(nil) }
 
   func refreshContent() {
     let url = model.urls.indices.contains(model.index) ? model.urls[model.index] : ""
@@ -338,8 +360,8 @@ private final class ViewerRootView: NSView {
 
     if let img = pictures.images[url] ?? standIn {
       statusLabel.isHidden = true
-      spinner.stopAnimation(nil)
-      spinner.isHidden = true
+      spinner?.stopAnimation(nil)
+      spinner?.isHidden = true
 
       let rep = img.representations.first
       let natural = CGSize(width: CGFloat(rep?.pixelsWide ?? Int(img.size.width)) / 2,
@@ -365,11 +387,12 @@ private final class ViewerRootView: NSView {
           contentLayer.contents = nil
           shownObject = player
         }
-        filmBar.isHidden = model.scale > 1
-        filmBar.bind(player)
+        let fb = ensureFilmBar()
+        fb.isHidden = model.scale > 1
+        fb.bind(player)
       } else {
-        filmBar.isHidden = true
-        filmBar.bind(nil)
+        filmBar?.isHidden = true
+        filmBar?.bind(nil)
         if shownObject !== img {
           filmLayer?.removeFromSuperlayer(); filmLayer = nil
           // Prefer backing CGImage directly to avoid AppKit NSImage rep resolution during draw.
@@ -382,19 +405,20 @@ private final class ViewerRootView: NSView {
       CATransaction.commit()
     } else if pictures.failed.contains(url) {
       contentLayer.isHidden = true
-      filmBar.isHidden = true
-      filmBar.bind(nil)
-      spinner.stopAnimation(nil)
-      spinner.isHidden = true
+      filmBar?.isHidden = true
+      filmBar?.bind(nil)
+      spinner?.stopAnimation(nil)
+      spinner?.isHidden = true
       statusLabel.stringValue = "This could not be read"
       statusLabel.isHidden = false
     } else {
       contentLayer.isHidden = true
-      filmBar.isHidden = true
-      filmBar.bind(nil)
+      filmBar?.isHidden = true
+      filmBar?.bind(nil)
       statusLabel.isHidden = true
-      spinner.isHidden = false
-      spinner.startAnimation(nil)
+      let sp = ensureSpinner()
+      sp.isHidden = false
+      sp.startAnimation(nil)
       if !url.isEmpty { pictures.want(url) }
     }
 
@@ -423,9 +447,9 @@ private final class ViewerRootView: NSView {
     hudPill.frame = NSRect(x: (w - pillW) / 2, y: 14, width: pillW, height: 40)
 
     statusLabel.frame = NSRect(x: 20, y: (h - 20) / 2, width: w - 40, height: 20)
-    spinner.frame = NSRect(x: (w - 32) / 2, y: (h - 32) / 2, width: 32, height: 32)
-    if !filmBar.isHidden {
-      filmBar.frame = NSRect(x: (w - drawnSize.width) / 2, y: (h - drawnSize.height) / 2 + 12, width: drawnSize.width, height: 20)
+    spinner?.frame = NSRect(x: (w - 32) / 2, y: (h - 32) / 2, width: 32, height: 32)
+    if let fb = filmBar, !fb.isHidden {
+      fb.frame = NSRect(x: (w - drawnSize.width) / 2, y: (h - drawnSize.height) / 2 + 12, width: drawnSize.width, height: 20)
     }
   }
 
@@ -433,7 +457,7 @@ private final class ViewerRootView: NSView {
     let to = CGPoint(x: bounds.midX + model.offset.width, y: bounds.midY + 12 - model.offset.height)
     let t = CATransform3DMakeScale(model.scale, model.scale, 1)
     zoomLabel.stringValue = "\(Int(model.scale * 100))%"
-    if filmLayer != nil { filmBar.isHidden = model.scale > 1 }
+    if filmLayer != nil { filmBar?.isHidden = model.scale > 1 }
     CATransaction.begin(); CATransaction.setDisableActions(true)
     if glide, let now = contentLayer.presentation() {
       for (key, from, end) in [("position", NSValue(point: now.position), NSValue(point: to)),
@@ -454,6 +478,8 @@ private final class ViewerRootView: NSView {
 
   override func layout() {
     super.layout()
+    guard bounds.size != lastLayoutSize else { return }
+    lastLayoutSize = bounds.size
     refreshContent()
   }
 

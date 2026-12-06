@@ -637,75 +637,153 @@ struct PRList: View {
     .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
   }
 
+  private func tableEntries(from secs: [RepoSection]) -> [PRTableEntry] {
+    var out: [PRTableEntry] = []
+    out.reserveCapacity(shown.count + secs.count * 3 + (store.closedOpen ? store.closed.count + 2 : 1))
+    let minute = Int(Date().timeIntervalSince1970 / 60)
+    var firstGroup = true
+    for s in secs {
+      let open = isOpen(s)
+      if Repos.many {
+        let all = s.all
+        out.append(.repoHead(.init(
+          id: s.id, title: Repos.short(s.id), count: all.count, open: open, solo: listNav.focus == s.id,
+          dots: all.prefix(14).map(\.dot), checking: all.prefix(14).map { $0.status == .checking }, key: key(s)
+        )))
+      }
+      guard open else { continue }
+      for g in s.groups {
+        let shared = store.sharedChats(g)
+        let sharedTarget = shared.isEmpty ? OpenTarget() : store.target(g[0].id, chats: shared)
+        let sharedApp = sharedTarget.isEmpty ? nil : sharedTarget.best(openPrefs)
+        let part = store.readyPart(of: g)
+        let step = part.first.flatMap { store.merging[$0.id] }
+        let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
+        let undo = step?.hasPrefix("Undo") == true
+        let anyMerged = part.contains(where: { store.merged.contains($0.id) })
+        out.append(.groupHead(.init(
+          id: g[0].cardID, group: g, padTop: !firstGroup, sharedChats: shared,
+          openTarget: sharedTarget, openApp: sharedApp,
+          wholeReady: store.wholeStackReady(g), partCount: part.count,
+          mergeStep: step, mergeBusy: busy, mergeUndo: undo, anyMerged: anyMerged
+        )))
+        firstGroup = false
+        let lastIdx = g.count - 1
+        for (i, p) in g.enumerated() {
+          let chats = store.chats[p.id] ?? []
+          let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
+          let target = store.target(p.id, chats: chats)
+          let app = target.isEmpty ? nil : target.best(openPrefs)
+          out.append(.prRow(.init(
+            pr: p, first: i == 0, last: i == lastIdx, thumb: store.thumbs[p.id],
+            merging: store.merging[p.id], merged: store.merged.contains(p.id),
+            sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id),
+            chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
+            waiting: draftCounts.counts[p.id] ?? 0, minute: minute,
+            openTarget: target, openApp: app
+          )))
+        }
+      }
+    }
+    if !review, !team, !fits, store.updated != nil || !store.prs.isEmpty, Settings.isSetUp, store.blocked == nil || !store.prs.isEmpty {
+      out.append(.closedHead(open: store.closedOpen, total: store.closedTotal, loading: store.closedLoading))
+      if store.closedOpen {
+        if store.closed.isEmpty {
+          if !store.closedLoading { out.append(.closedEmpty) }
+        } else {
+          for c in store.closed { out.append(.closedRow(c)) }
+          if store.closedCursor != nil { out.append(.closedMore) }
+        }
+      }
+    }
+    return out
+  }
+
+  @ViewBuilder
   private func list(narrow: Bool, room: CGFloat) -> some View {
     let plain = fits || calm
     let secs = sections
-    let useLazy = plain && (!fits || shown.count > 25)
-    let needsMeasure = measured != nil || fits
-    return ScrollView(showsIndicators: true) {
-      Group {
-        if useLazy {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            if review || team, !mini {
-              let pool = team ? store.team : store.asks
-              PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
-                .padding(.bottom, z(calm ? 18 : 8))
-            }
-            ForEach(flatItems(from: secs)) { item in
-              switch item {
-              case .repoHead(let s, let open):
-                RepoHead(section: s, open: open, review: review, solo: nav.focus == s.id, small: plain) {
-                  Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = open }
-                }
-                .padding(.bottom, z(calm ? 8 : 4))
-              case .groupHead(let g, let padTop):
-                groupHeader(g, plain: true, narrow: narrow)
-                  .padding(.top, padTop ? z(calm ? 18 : 8) : 0)
-              case .prRow(let p, let first, let last):
-                row(p, first: first, last: last, narrow: narrow)
+    if plain && measured == nil && !shown.isEmpty {
+      // Pure AppKit virtualized table for Desk & Quick Look: O(visible rows) views, 120+ fps even at 200+ PRs.
+      let stripHeight: CGFloat = ((review || team) && !mini) ? z(36) : 0
+      VStack(alignment: .leading, spacing: 0) {
+        if review || team, !mini {
+          let pool = team ? store.team : store.asks
+          PeopleStrip(nav: nav, asks: Repos.many && listNav.focus != nil ? pool.filter { $0.repo == listNav.focus } : pool, small: plain, team: team)
+            .padding(.horizontal, z(10))
+            .padding(.bottom, z(calm ? 12 : 6))
+        }
+        PRTableView(entries: tableEntries(from: secs), roomy: calm, store: store, nav: nav,
+                    onMeasure: fits ? { h in Fit.seen(room: room, list: h + stripHeight, real: !shown.isEmpty) } : nil)
+      }
+    } else {
+      let useLazy = plain && (!fits || shown.count > 25)
+      let needsMeasure = measured != nil || fits
+      ScrollView(showsIndicators: true) {
+        Group {
+          if useLazy {
+            LazyVStack(alignment: .leading, spacing: 0) {
+              if review || team, !mini {
+                let pool = team ? store.team : store.asks
+                PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
+                  .padding(.bottom, z(calm ? 18 : 8))
               }
-            }
-            emptyOrClosed
-              .padding(.top, z(calm ? 18 : 8))
-          }
-        } else {
-          VStack(alignment: .leading, spacing: z(calm ? 18 : 8)) {
-            // Who wrote what waits for you: a chip each, to take one person's pull requests at a time.
-            if review || team, !mini {
-              let pool = team ? store.team : store.asks
-              PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
-            }
-            ForEach(secs) { s in
-              if Repos.many {
-                RepoHead(section: s, open: isOpen(s), review: review, solo: nav.focus == s.id, small: plain) {
-                  Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = isOpen(s) }
+              ForEach(flatItems(from: secs)) { item in
+                switch item {
+                case .repoHead(let s, let open):
+                  RepoHead(section: s, open: open, review: review, solo: nav.focus == s.id, small: plain) {
+                    Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = open }
+                  }
+                  .padding(.bottom, z(calm ? 8 : 4))
+                case .groupHead(let g, let padTop):
+                  groupHeader(g, plain: true, narrow: narrow)
+                    .padding(.top, padTop ? z(calm ? 18 : 8) : 0)
+                case .prRow(let p, let first, let last):
+                  row(p, first: first, last: last, narrow: narrow)
                 }
               }
-              if isOpen(s) {
-                ForEach(s.groups, id: \.[0].cardID) { g in
-                  Card(tint: g[0].tint, flat: plain) {
-                    groupHeader(g, plain: plain, narrow: narrow)
-                    ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
-                      row(p, first: i == 0, last: i == g.count - 1, narrow: narrow)
-                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
+              emptyOrClosed
+                .padding(.top, z(calm ? 18 : 8))
+            }
+          } else {
+            VStack(alignment: .leading, spacing: z(calm ? 18 : 8)) {
+              // Who wrote what waits for you: a chip each, to take one person's pull requests at a time.
+              if review || team, !mini {
+                let pool = team ? store.team : store.asks
+                PeopleStrip(nav: nav, asks: Repos.many && nav.focus != nil ? pool.filter { $0.repo == nav.focus } : pool, small: plain, team: team)
+              }
+              ForEach(secs) { s in
+                if Repos.many {
+                  RepoHead(section: s, open: isOpen(s), review: review, solo: nav.focus == s.id, small: plain) {
+                    Feel.play(.step); withAnimation(.snappy(duration: 0.22)) { nav.folded[key(s)] = isOpen(s) }
+                  }
+                }
+                if isOpen(s) {
+                  ForEach(s.groups, id: \.[0].cardID) { g in
+                    Card(tint: g[0].tint, flat: plain) {
+                      groupHeader(g, plain: plain, narrow: narrow)
+                      ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
+                        row(p, first: i == 0, last: i == g.count - 1, narrow: narrow)
+                          .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
+                      }
                     }
                   }
                 }
               }
+              emptyOrClosed
             }
-            emptyOrClosed
           }
         }
-      }
-      .padding(.horizontal, z(10)).padding(.bottom, z(4))
-      .background(QuietScroller())
-      // How tall the list is, against the room it has: only measured for panels/drop sheets that size to content.
-      .background {
-        if needsMeasure {
-          GeometryReader { c in
-            Color.clear.onAppear { measured?(c.size.height); Fit.seen(room: room, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
-              .onChange(of: c.size.height) { _, h in measured?(h); Fit.seen(room: room, list: h, real: fits && measured == nil && !shown.isEmpty) }
-              .onChange(of: room) { _, r in Fit.seen(room: r, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
+        .padding(.horizontal, z(10)).padding(.bottom, z(4))
+        .background(QuietScroller())
+        // How tall the list is, against the room it has: only measured for panels/drop sheets that size to content.
+        .background {
+          if needsMeasure {
+            GeometryReader { c in
+              Color.clear.onAppear { measured?(c.size.height); Fit.seen(room: room, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
+                .onChange(of: c.size.height) { _, h in measured?(h); Fit.seen(room: room, list: h, real: fits && measured == nil && !shown.isEmpty) }
+                .onChange(of: room) { _, r in Fit.seen(room: r, list: c.size.height, real: fits && measured == nil && !shown.isEmpty) }
+            }
           }
         }
       }

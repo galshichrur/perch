@@ -64,21 +64,28 @@ import SwiftUI
   // MARK: Reading
 
   nonisolated private static let git = "/usr/bin/git"
-  private static let hasLock = NSLock()
+  nonisolated private static let hasLock = NSLock()
   nonisolated(unsafe) private static var hasCache: [String: Bool] = [:]
+
+  nonisolated private static func getHasCache(_ key: String) -> Bool? {
+    hasLock.lock()
+    defer { hasLock.unlock() }
+    return hasCache[key]
+  }
+  nonisolated private static func setHasCache(_ key: String, _ val: Bool) {
+    hasLock.lock()
+    if hasCache.count > 256 { hasCache.removeAll(keepingCapacity: true) }
+    hasCache[key] = val
+    hasLock.unlock()
+  }
 
   /// True when the copy on this Mac has the commit, so git can answer without the network. Cached per `(local, sha)`.
   nonisolated private static func has(_ local: String, _ sha: String) async -> Bool {
     guard !local.isEmpty else { return false }
     let key = local + "|" + sha
-    hasLock.lock()
-    if let hit = hasCache[key] { hasLock.unlock(); return hit }
-    hasLock.unlock()
+    if let hit = getHasCache(key) { return hit }
     let ok = await run(git, ["-C", local, "cat-file", "-e", sha + "^{commit}"], timeout: 10).ok
-    hasLock.lock()
-    if hasCache.count > 256 { hasCache.removeAll(keepingCapacity: true) }
-    hasCache[key] = ok
-    hasLock.unlock()
+    setHasCache(key, ok)
     return ok
   }
 
