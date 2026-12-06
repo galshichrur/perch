@@ -6,7 +6,7 @@ import SwiftUI
 
 /// One connection or permission.
 enum Access: String, CaseIterable, Identifiable {
-  case github, ai, slack, links, folders, login, updates
+  case github, ai, slack, folders, login, updates
   var id: String { rawValue }
 
   var name: String {
@@ -14,7 +14,6 @@ enum Access: String, CaseIterable, Identifiable {
     case .github: return "GitHub"
     case .ai: return "AI"
     case .slack: return "Slack"
-    case .links: return "Pull request links"
     case .folders: return "Project folders"
     case .login: return "Open at login"
     case .updates: return "Updates"
@@ -25,7 +24,6 @@ enum Access: String, CaseIterable, Identifiable {
     case .github: return "arrow.triangle.pull"
     case .ai: return "sparkle"
     case .slack: return "paperplane.fill"
-    case .links: return "link"
     case .folders: return "folder.fill"
     case .login: return "power"
     case .updates: return "arrow.down.circle.fill"
@@ -36,7 +34,6 @@ enum Access: String, CaseIterable, Identifiable {
     case .github: return Color(red: 0.30, green: 0.60, blue: 1.00)
     case .ai: return Color(red: 0.85, green: 0.47, blue: 0.34)
     case .slack: return Color(red: 0.98, green: 0.47, blue: 0.68)
-    case .links: return Color(red: 0.36, green: 0.55, blue: 0.94)
     case .folders: return Color(red: 0.22, green: 0.76, blue: 0.82)
     case .login: return Color(red: 0.55, green: 0.55, blue: 0.60)
     case .updates: return Color(red: 0.37, green: 0.75, blue: 0.47)
@@ -300,7 +297,7 @@ final class Connections: ObservableObject {
   func load() {
     if demo { loadDemo(); return }
     for a in Access.allCases where rows[a] == nil { rows[a] = Row(who: "Checking", state: .checking) }
-    rows[.ai] = ai(); rows[.links] = links(); rows[.folders] = folders()
+    rows[.ai] = ai(); rows[.folders] = folders()
     rows[.updates] = Row(who: "Version \(Updater.current)", how: "new versions install on their own", state: .on, on: true)
     Task { await loadGitHub() }
     Task { rows[.slack] = await slack() }
@@ -313,7 +310,6 @@ final class Connections: ObservableObject {
     rows = [.github: Row(who: "you", how: "GitHub tool, Keychain", since: "since 3 Dec", state: .on, on: true),
             .slack: Row(who: "Off", how: "sends a pull request to your review channel", state: .off),
             .ai: Row(who: "Claude Code on Claude Haiku", how: "your own sign-in", state: .on, on: true),
-            .links: Row(who: "Off", how: "links open in your browser", state: .off),
             .folders: Row(who: "2 folders", how: "for local runs", state: .on, on: true),
             .login: Row(who: "On", state: .on, on: true),
             .updates: Row(who: "Version \(Updater.current)", how: "new versions install on their own", state: .on, on: true)]
@@ -354,12 +350,6 @@ final class Connections: ObservableObject {
                  since: Since.words("slack"), state: .on, on: true)
     }
     return Row(who: "The token stopped working", how: "paste a new one", state: .warn, on: true)
-  }
-
-  private func links() -> Row {
-    let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
-    if Links.wanted && Links.active { return Row(who: "On", how: "other links go to \(browser)", state: .on, on: true) }
-    return Row(who: "Off", how: "links open in \(browser)", state: .off)
   }
 
   private func folders() -> Row {
@@ -509,15 +499,6 @@ final class Connections: ObservableObject {
       open = .ai
       if let a = Assistant.allCases.first(where: \.installed) { chooseAI(a) }
     case (.ai, false): now { Assistant.choose(nil) }
-    case (.links, false): now { Links.wanted = false; Links.giveBack() }
-    case (.links, true):
-      let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
-      Task {
-        guard await Asking.ask(.links, title: "Open pull request links in Perch?",
-                               body: "Perch keeps GitHub pull request links. Every other link goes straight to \(browser). macOS asks you to confirm.",
-                               allow: "Continue", once: false) else { return }
-        now { Links.wanted = true; Links.take() }
-      }
     case (.login, false): now { LoginItem.set(false) }
     case (.login, true):
       if LoginItem.isOn { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension")!) }
@@ -582,8 +563,6 @@ struct ConnectionsBody: View {
         OpenInRows()
       }
       group("This Mac", "") {
-        access(.links, icon: "link")
-        rule
         access(.login, icon: "power")
         rule
         nav(.folders, icon: "folder.fill", to: .runs)
@@ -877,10 +856,8 @@ enum Uninstall {
 
   static func start() {
     Task {
-      let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
-      let links = Links.active ? ", gives links back to \(browser)" : ""
       guard await Asking.confirm(tile, title: "Uninstall Perch?",
-                                 body: "Perch turns off open at login\(links), deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
+                                 body: "Perch turns off open at login, deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
                                  action: "Uninstall") else { return }
       await run()
     }
@@ -890,14 +867,6 @@ enum Uninstall {
     let fm = FileManager.default
     let id = Bundle.main.bundleIdentifier ?? "dev.perch.Perch"
     let lib = NSHomeDirectory() + "/Library"
-    // macOS asks to confirm the browser change, so wait for that answer before Perch goes away.
-    if Links.active, let b = Links.browser {
-      for scheme in ["https", "http"] {
-        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-          NSWorkspace.shared.setDefaultApplication(at: b, toOpenURLsWithScheme: scheme) { _ in c.resume() }
-        }
-      }
-    }
     LoginItem.set(false)
     let paths = [Config.supportDir.path, "\(lib)/Caches/\(id)", "\(lib)/HTTPStorages/\(id)", "\(lib)/WebKit/\(id)",
                  "\(lib)/Saved Application State/\(id).savedState"]

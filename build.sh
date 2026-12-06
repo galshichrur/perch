@@ -39,17 +39,6 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>LSUIElement</key><true/>
-  <key>CFBundleURLTypes</key><array><dict>
-    <key>CFBundleURLName</key><string>Web links</string>
-    <key>CFBundleURLSchemes</key><array><string>https</string><string>http</string></array>
-    <key>CFBundleTypeRole</key><string>Viewer</string>
-  </dict></array>
-  <key>CFBundleDocumentTypes</key><array><dict>
-    <key>CFBundleTypeName</key><string>Web page</string>
-    <key>CFBundleTypeRole</key><string>Viewer</string>
-    <key>LSHandlerRank</key><string>Alternate</string>
-    <key>LSItemContentTypes</key><array><string>public.html</string><string>public.xhtml</string></array>
-  </dict></array>
   <!-- macOS asks before an app reads these folders. Without a reason here, it asks with no explanation at all. -->
   <key>NSDesktopFolderUsageDescription</key><string>Your projects are in your Desktop folder. Perch reads their git branch and runs their dev servers there. It touches nothing else.</string>
   <key>NSDocumentsFolderUsageDescription</key><string>Your projects are in your Documents folder. Perch reads their git branch and runs their dev servers there. It touches nothing else.</string>

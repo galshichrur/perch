@@ -119,8 +119,6 @@ PAGES = [
               "It uses 0% CPU while idle."]),
       ("h2", "How fast it knows"),
       ("p", "Every 4 seconds Perch asks GitHub one small question: has the list changed? While nothing changed, GitHub answers with an empty reply that does not count against your rate limit. When something did change, Perch reads the list again. A new review shows within a few seconds."),
-      ("h2", "Links open in Perch"),
-      ("p", "Click a pull request link in Slack, Mail or anywhere on your Mac, and it opens inside Perch instead of the browser. Every other link goes to your normal browser. You can turn this off in Settings."),
       ("h2", "What it needs"),
       ("ul", ["macOS 14 or later, on Apple silicon or Intel",
               "The GitHub CLI, signed in. The first start checks for it and helps you install it.",

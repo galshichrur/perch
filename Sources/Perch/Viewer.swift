@@ -143,9 +143,23 @@ enum PhotoViewer {
     model.urls = urls
     model.index = i
     if test { window?.ignoresMouseEvents = true; window?.orderFrontRegardless() }
-    else { window?.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    else if let w = window {
+      // Opened from the quick look, it lies over it, not under it. It opens in the middle of the screen the pointer is on.
+      let quick = (NSApp.delegate as? AppDelegate)?.window
+      w.level = quick?.showing == true && quick?.level == .floating ? .floating : .normal
+      if !w.isVisible { center(w) }
+      w.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+    }
     // The rest of the set comes in after the window is up.
     DispatchQueue.main.async { for u in urls { Pictures.shared.want(u) } }
+  }
+
+  /// The middle of the screen under the pointer, at the size it had last, never larger than that screen.
+  private static func center(_ w: NSWindow) {
+    let at = NSEvent.mouseLocation
+    guard let v = (NSScreen.screens.first { NSMouseInRect(at, $0.frame, false) } ?? NSScreen.main)?.visibleFrame else { return }
+    let size = NSSize(width: min(w.frame.width, v.width - 40), height: min(w.frame.height, v.height - 40))
+    w.setFrame(NSRect(x: v.midX - size.width / 2, y: v.midY - size.height / 2, width: size.width, height: size.height), display: false)
   }
 
   static func close() {

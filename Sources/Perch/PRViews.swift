@@ -21,14 +21,12 @@ struct PRRow: View, Equatable {
   var quick = false  // the quick look: the name and what it waits for, nothing more
   var roomy = false  // the app's list: a mark, the title and a time, with air around them
   var waiting = 0    // your comments on it that wait for the review to be sent
-  var of = 0         // how many pull requests its stack has, for the "2/3" on the row
   let minute: Int  // changes once a minute, so "5m ago" stays true
   let store: PRStore
-  @StateObject private var pressBox = Box(false)
 
   static func == (a: PRRow, b: PRRow) -> Bool {
     a.pr == b.pr && a.first == b.first && a.last == b.last && a.thumb === b.thumb && a.merging == b.merging && a.merged == b.merged
-      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.of == b.of && a.minute == b.minute
+      && a.sent == b.sent && a.fresh == b.fresh && a.chats == b.chats && a.flag == b.flag && a.oneWay == b.oneWay && a.narrow == b.narrow && a.quick == b.quick && a.history == b.history && a.open == b.open && a.waiting == b.waiting && a.roomy == b.roomy && a.minute == b.minute
   }
   @StateObject private var hoverBox = Box(false)
   private var hover: Bool { hoverBox.v }
@@ -50,7 +48,7 @@ struct PRRow: View, Equatable {
   var body: some View {
     Group { if quick { small } else { full } }
     .padding(.horizontal, z(10))
-    .frame(height: z(roomy ? 46 : quick ? 42 : 54))
+    .frame(height: z(roomy ? 46 : quick ? 60 : 54))
     // The one open beside the list, on the full screen desk, stays marked.
     .background(RoundedRectangle(cornerRadius: z(8)).fill(Color.primary.opacity(open ? 0.14 : hover ? 0.07 : 0)))
     .background { if fresh { FreshGlow(color: pr.status.color) } }
@@ -88,35 +86,36 @@ struct PRRow: View, Equatable {
   private var small: some View {
     HStack(spacing: z(11)) {
       ZStack {
+        // A stack is one chain: a line joins its rows. A group has no line, its pull requests do not depend on each other.
         VStack(spacing: 0) {
-          Rectangle().fill((pr.kind == .stack || pr.hasParent) && !first ? Color.primary.opacity(0.12) : .clear).frame(width: z(1.5))
-          Rectangle().fill((pr.kind == .stack || pr.hasChild) && !last ? Color.primary.opacity(0.12) : .clear).frame(width: z(1.5))
+          Rectangle().fill((pr.kind == .stack || pr.hasParent) && !first ? Color.primary.opacity(roomy ? 0.22 : 0.12) : .clear).frame(width: z(roomy ? 2 : 1.5))
+          Rectangle().fill((pr.kind == .stack || pr.hasChild) && !last ? Color.primary.opacity(roomy ? 0.22 : 0.12) : .clear).frame(width: z(roomy ? 2 : 1.5))
         }
-        if roomy { mark } else { Circle().fill(pr.dot).frame(width: z(7), height: z(7)).opacity(pr.status == .checking ? 0.45 : 1) }
+        if roomy { mark } else { Circle().fill(pr.dot).frame(width: z(9), height: z(9)).opacity(pr.status == .checking ? 0.45 : 1) }
       }
       .frame(width: z(roomy ? 20 : 10))
-      VStack(alignment: .leading, spacing: z(2)) {
-        Text(pr.title).font(.system(size: Zoom.s * (roomy ? 14 : 13), weight: .medium)).lineLimit(1).truncationMode(.tail)
-        if !roomy { Text(meta).font(.system(size: Zoom.s * 11)).foregroundStyle(.secondary).lineLimit(1) }
+      // The app's list gives every row its number, in one column, so the titles start in one line.
+      if roomy {
+        Text("#\(String(pr.number))").font(.system(size: Zoom.s * 12, weight: .medium, design: .rounded).monospacedDigit())
+          .foregroundStyle(.tertiary).lineLimit(1).fixedSize().frame(minWidth: z(42), alignment: .leading)
+      }
+      VStack(alignment: .leading, spacing: z(4)) {
+        Text(pr.title).font(.system(size: Zoom.s * (roomy ? 14 : 15), weight: roomy ? .medium : .semibold)).lineLimit(1).truncationMode(.tail)
+        if !roomy { Text(meta).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(1) }
       }
       Spacer(minLength: z(8))
       if merged {
-        Text("Merged").font(.system(size: Zoom.s * 11, weight: .semibold)).foregroundStyle(Status.approved.color)
+        Text("Merged").font(.system(size: Zoom.s * 12.5, weight: .semibold)).foregroundStyle(Status.approved.color)
       } else if roomy {
         // The app's row keeps its facts in place; the one action comes in beside them under the pointer.
         if hover || merging != nil { actions }
+        if let img = thumb { PRThumb(pr: pr, image: img, width: 64, height: 40) }
         facts
-      } else if hover || merging != nil {
-        actions
-      } else if let at = when {
-        HStack(spacing: z(7)) {
-          // The quick look stays minimal: only the size, tiny and dim, beside the time.
-          if pr.plus + pr.minus > 0 {
-            Text("+\(pr.plus) −\(pr.minus)").font(.system(size: Zoom.s * 9.5, design: .rounded).monospacedDigit()).foregroundStyle(.quaternary)
-          }
-          Text(ago(at)).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
-        }
-        .fixedSize()
+      } else {
+        // The quick look stays minimal: the one action under the pointer, else the time. The picture keeps its place.
+        if hover || merging != nil { actions }
+        else if let at = when { Text(ago(at)).font(.system(size: Zoom.s * 12.5, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary).fixedSize() }
+        if let img = thumb { PRThumb(pr: pr, image: img, width: 68, height: 42) }
       }
       // Where the work lives, one press away: always shown, never only under the pointer.
       if !merged { OpenButton(store: store, id: pr.id, chats: chats, size: roomy ? 26 : 22) }
@@ -144,13 +143,6 @@ struct PRRow: View, Equatable {
     return HStack(spacing: z(12)) {
       if pr.ask != nil {
         Face(login: pr.author, url: pr.avatar, size: 16).help(pr.author)
-      }
-      if pr.kind == .stack, of > 1 {
-        HStack(spacing: z(3)) {
-          Image(systemName: "square.stack.3d.up").font(.system(size: Zoom.s * 9.5, weight: .semibold))
-          Text("\(pr.order)/\(of)")
-        }
-        .foregroundStyle(.secondary).help("Number \(pr.order) of \(of) in its stack")
       }
       // The talk, the size and the time keep their places on every row, so they read as columns.
       HStack(spacing: z(3)) {
@@ -271,33 +263,7 @@ struct PRRow: View, Equatable {
       // The reviews are the story of the pull request, so they are the biggest thing on the row.
       RoundsStrip(pr: pr, store: store, few: narrow, latest: !history)
 
-      if let img = thumb, !narrow {
-        let first = pr.videos.isEmpty ? (pr.media.firstIndex(of: pr.imageURL ?? "") ?? 0) : 0
-        Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-          .frame(width: z(66), height: z(42), alignment: .top).clipped()
-          .clipShape(RoundedRectangle(cornerRadius: z(7), style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: z(7), style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
-          .overlay(alignment: .bottomTrailing) {
-            // A film or more than one picture in this pull request.
-            if pr.media.count > 1 || !pr.videos.isEmpty {
-              HStack(spacing: z(2)) {
-                Image(systemName: pr.videos.isEmpty ? "square.on.square" : "play.fill").font(.system(size: Zoom.s * 7, weight: .bold))
-                if pr.media.count > 1 { Text("\(pr.media.count)").font(.system(size: Zoom.s * 8.5, weight: .bold, design: .rounded).monospacedDigit()) }
-              }
-              .foregroundStyle(.white).padding(.horizontal, z(4)).frame(height: z(13))
-              .background(Capsule().fill(Color.black.opacity(0.62))).padding(z(3))
-            }
-          }
-          .contentShape(Rectangle())
-          // The pointer arriving gets the sharp copy, or the film, ready. The press itself, not the release, opens it.
-          .onHover { if $0 { PhotoViewer.ready(pr.media, first: first) } }
-          .gesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            guard !pressBox.v else { return }
-            pressBox.v = true
-            PhotoViewer.show(pr.media, at: first, preview: pr.videos.isEmpty ? img : nil)
-          }.onEnded { _ in pressBox.v = false })
-          .help(pr.videos.isEmpty ? "Click to see it big" : "Click to play the film")
-      }
+      if let img = thumb, !narrow { PRThumb(pr: pr, image: img, width: 66, height: 42) }
 
       // One button at most, and only for the two things that finish a pull request: merge it, or review it.
       if merged {
@@ -549,7 +515,7 @@ struct PRList: View {
   /// Narrow: each row drops its picture and keeps fewer reviews, so the title keeps room to read.
   /// One row, built on its own so the list above stays quick to compile. What a row is given here is all it is
   /// drawn again for: a thing it reads from the store by itself, and not from here, would show late or never.
-  private func row(_ p: PR, first: Bool, last: Bool, of: Int, narrow: Bool) -> some View {
+  private func row(_ p: PR, first: Bool, last: Bool, narrow: Bool) -> some View {
     // Every pull request opens its own work, in a stack too: a stack can be made in several chats.
     let chats: [Chat] = store.chats[p.id] ?? []
     let history: Bool = !mini && (review ? Settings.historyReview : Settings.historyMine)
@@ -558,7 +524,7 @@ struct PRList: View {
     let proof: Proof? = p.ask == nil ? store.proof(p.id) : nil
     return PRRow(pr: p, first: first, last: last, thumb: store.thumbs[p.id], merging: store.merging[p.id], merged: store.merged.contains(p.id),
                  sent: store.sent.contains(p.id), fresh: store.fresh.contains(p.id), chats: chats, flag: proof?.flag, oneWay: proof?.oneWay != nil,
-                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, of: of, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
+                 narrow: narrow, history: history, open: open, quick: fits || calm, roomy: calm, waiting: rv.drafts[p.id]?.count ?? 0, minute: Int(Date().timeIntervalSince1970 / 60), store: store).equatable()
   }
 
   private func list(narrow: Bool, room: CGFloat) -> some View {
@@ -583,12 +549,7 @@ struct PRList: View {
             HStack(spacing: z(8)) {
               if !plain { ColorTile(pr: g[0], store: store) }
               Text(g[0].groupName).font(.system(size: Zoom.s * (calm ? 12.5 : plain ? 12 : 16), weight: plain ? .semibold : .bold, design: plain ? .default : .rounded)).foregroundStyle(plain ? Color.secondary : Color.primary).lineLimit(1)
-              if g[0].kind == .stack, let num = g[0].stackNumber {
-                Button { openLink("https://github.com/\(g[0].repo)/stack/\(num)") } label: {
-                  Text("#\(String(num))").font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit()).foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain).help("Open the stack on GitHub")
-              }
+              if plain { KindChip(group: g) }
               Spacer()
               // The chat that made the whole stack or group. It shows here once, not again on every row.
               if !shared.isEmpty { OpenButton(store: store, id: g[0].id, chats: shared) }
@@ -635,7 +596,7 @@ struct PRList: View {
             }
             .padding(.horizontal, z(10)).padding(.top, z(8)).padding(.bottom, z(4))
             ForEach(Array(g.enumerated()), id: \.element.id) { i, p in
-              row(p, first: i == 0, last: i == g.count - 1, of: g.count, narrow: narrow)
+              row(p, first: i == 0, last: i == g.count - 1, narrow: narrow)
                 .transition(.asymmetric(insertion: .opacity, removal: .opacity.combined(with: .scale(scale: 0.97, anchor: .top))))
             }
           }
@@ -756,7 +717,7 @@ enum Fit {
       f.size.height = min(f.height, tallest(area))
     }
     // One small width. The rows show their short form in it: the name, what it waits for, and its one button.
-    f.size.width = max(z(540), w.minSize.width)
+    f.size.width = max(z(620), w.minSize.width)
     f.size.height = min(f.height, area.height)
     f.size.width = min(f.width, area.width)
     f.origin.x = (area.midX - f.width / 2).rounded()
@@ -785,5 +746,71 @@ enum Fit {
     }
     pending = work
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+  }
+}
+
+/// What holds the pull requests of a card together, said once at its top: a stack goes in order, one on the
+/// next; a group is one piece of work in any order. A stack's chip opens the stack on GitHub.
+struct KindChip: View {
+  let group: [PR]
+
+  var body: some View {
+    let first = group[0]
+    let n = group.count
+    if first.kind == .other {
+      Text("\(n)").font(.system(size: Zoom.s * 11.5, weight: .medium, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
+    } else {
+      let stack = first.kind == .stack
+      let chip = HStack(spacing: z(4)) {
+        Image(systemName: stack ? "square.stack.3d.up.fill" : "square.grid.2x2.fill").font(.system(size: Zoom.s * 9, weight: .semibold))
+        Text(stack ? "Stack of \(n), merges in order" : "Group of \(n), any order").font(.system(size: Zoom.s * 11, weight: .medium))
+      }
+      .foregroundStyle(Color.primary.opacity(0.75))
+      .padding(.horizontal, z(8)).frame(height: z(20))
+      .background(Capsule().fill(first.tint.opacity(0.2)))
+      .fixedSize()
+      if stack, let num = first.stackNumber {
+        Button { openLink("https://github.com/\(first.repo)/stack/\(num)") } label: { chip }
+          .buttonStyle(.plain).help("Open stack \(num) on GitHub")
+      } else {
+        chip
+      }
+    }
+  }
+}
+
+/// The pull request's picture on its row: the first screenshot, with a badge when there are more or a film.
+/// The pointer arriving gets the sharp copy ready, and the press itself, not the release, opens all of them.
+struct PRThumb: View {
+  let pr: PR
+  let image: NSImage
+  let width: CGFloat
+  let height: CGFloat
+  @StateObject private var pressed = Box(false)
+
+  var body: some View {
+    let first = pr.videos.isEmpty ? (pr.media.firstIndex(of: pr.imageURL ?? "") ?? 0) : 0
+    Image(nsImage: image).resizable().aspectRatio(contentMode: .fill)
+      .frame(width: z(width), height: z(height), alignment: .top).clipped()
+      .clipShape(RoundedRectangle(cornerRadius: z(height > 34 ? 7 : 5), style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: z(height > 34 ? 7 : 5), style: .continuous).stroke(Color.primary.opacity(0.15), lineWidth: 0.5))
+      .overlay(alignment: .bottomTrailing) {
+        if pr.media.count > 1 || !pr.videos.isEmpty {
+          HStack(spacing: z(2)) {
+            Image(systemName: pr.videos.isEmpty ? "square.on.square" : "play.fill").font(.system(size: Zoom.s * 7, weight: .bold))
+            if pr.media.count > 1 { Text("\(pr.media.count)").font(.system(size: Zoom.s * 8.5, weight: .bold, design: .rounded).monospacedDigit()) }
+          }
+          .foregroundStyle(.white).padding(.horizontal, z(4)).frame(height: z(13))
+          .background(Capsule().fill(Color.black.opacity(0.62))).padding(z(2))
+        }
+      }
+      .contentShape(Rectangle())
+      .onHover { if $0 { PhotoViewer.ready(pr.media, first: first) } }
+      .highPriorityGesture(DragGesture(minimumDistance: 0).onChanged { _ in
+        guard !pressed.v else { return }
+        pressed.v = true
+        PhotoViewer.show(pr.media, at: first, preview: pr.videos.isEmpty ? image : nil)
+      }.onEnded { _ in pressed.v = false })
+      .help(pr.media.count > 1 ? "Click to see all \(pr.media.count)" : pr.videos.isEmpty ? "Click to see it big" : "Click to play the film")
   }
 }

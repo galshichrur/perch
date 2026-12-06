@@ -915,6 +915,16 @@ body{max-width:var(--cap);margin-inline:auto}
 .chk i svg{width:.75em;height:.75em;stroke:#fff;fill:none;stroke-width:3;stroke-linecap:round;stroke-linejoin:round}
 .chk b{margin-left:auto;font-weight:400;color:#ffffff66}
 .finish{position:absolute;right:1.2em;bottom:1.1em;height:2.35em;padding:0 1.1em;border-radius:1.2em;background:var(--green);color:#fff;font-size:.9em;font-weight:600;display:flex;align-items:center;gap:.5em;transition:transform .4s var(--out),box-shadow .4s}
+.shot .cur{transition:transform .5s var(--ease),opacity .3s,scale .12s var(--out)}
+.shot .cur.down{scale:.82}
+.shot .fp,.shot .sr0,.shot .tabs span,.shot .sheet u,.shot .fhead u{transition:transform .14s var(--out),background .3s,color .3s}
+.shot .press{transform:scale(.93)}
+.shot .prow span.press{transform:none}
+.shot .fhead u.v{background:var(--green);box-shadow:none}
+.shot .vbar em{font-style:normal}
+.shot .vbar .ring.full{border-color:var(--green)}
+.htoast{position:absolute;left:50%;bottom:1.3em;z-index:8;translate:-50% .8em;opacity:0;background:#fff;color:#18181a;font-size:.92em;font-weight:600;padding:.55em 1.1em;border-radius:99em;transition:translate .35s var(--out),opacity .25s;pointer-events:none;white-space:nowrap}
+.htoast.on{translate:-50% 0;opacity:1}
 .finish.hi{transform:scale(1.12);box-shadow:0 0 0 .5em #5fbf7733}
 .shade{position:absolute;inset:auto 0 0;height:22%;background:linear-gradient(transparent,#1d1d1d);pointer-events:none}
 
@@ -996,6 +1006,52 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
 .prow.fx .ag{width:1.15em;height:1.15em;flex:none;margin-right:-.35em}
 .fp{margin-left:.9em;flex:none;text-decoration:none;font-size:.84em;font-weight:600;padding:.42em .95em;border-radius:99em;background:#ffffff17;color:#fff}
 .fp.ok{background:#5fbf77;color:#0b1f10}
+
+/* the loop: chats on the left write and fix, Perch on the right catches each pull request and sends the review back */
+.lp{font:500 calc(var(--u,1)*1cqw)/1.3 "Open Runde",ui-rounded,system-ui,sans-serif;width:100%;height:100%;display:flex;gap:.7em;padding:.7em;background:#0b0d10;color:#ededed;text-align:left;user-select:none;border-radius:inherit}
+.lp *{flex-shrink:0}
+.lp .lp-w{border-radius:.9em;background:#1d1d1d;box-shadow:0 0 0 1px #ffffff14 inset,0 1.2em 2.4em -1em #000c;overflow:hidden;position:relative;display:flex;flex-direction:column;min-width:0}
+.lp .lights{padding:1.1em 1em .9em}
+.lp .lp-chat{flex:1 1 0;flex-direction:row}
+.lp .lp-perch{flex:1 1 0}
+.lp-cl{width:15.5em;height:100%;background:#191919;box-shadow:1px 0 0 #ffffff0f;padding:0 .55em;display:flex;flex-direction:column}
+.lp-cl .gh{padding:.3em .5em .5em}
+.lp-ci{display:flex;gap:.65em;align-items:flex-start;padding:.6em .6em;border-radius:.65em;transition:background .3s}
+.lp-ci.on{background:#ffffff14}
+.lp-ci svg{width:1.15em;height:1.15em;margin-top:.12em}
+.lp-ci div{min-width:0;flex:1 1 0}
+.lp-ci b{display:block;font-size:.96em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lp-ci small{display:flex;align-items:center;gap:.4em;font-size:.8em;color:#ffffff73;margin-top:.15em;white-space:nowrap}
+.lp-ci small i{width:.5em;height:.5em;border-radius:50%;background:var(--c,#6f6f73)}
+.lp-ci small i.live{animation:beat 1.3s ease-in-out infinite}
+.lp-cv{flex:1 1 0;min-width:0;display:flex;flex-direction:column;padding:3.1em 1.6em 1.1em}
+.lp-cv .lp-top{font-size:1.05em;font-weight:600;padding-bottom:1em;margin-bottom:1em;box-shadow:0 1px 0 #ffffff0f}
+.lp-msgs{flex:1 1 0;min-height:0;display:flex;flex-direction:column;gap:.85em;overflow:hidden}
+.lp-m{max-width:88%;font-size:.95em;line-height:1.4;transition:opacity .4s,transform .5s var(--out)}
+.lp .lp-m.off,.lp .lp-m .lp-card.off{display:none}
+.lp-m.in{animation:rowin .6s var(--out)}
+.lp-m.lp-me{align-self:flex-end;background:#ffffff14;padding:.6em .85em;border-radius:1em 1em .3em 1em}
+.lp-m.lp-ag{display:flex;gap:.6em}
+.lp-m.lp-ag svg{width:1.1em;height:1.1em;margin-top:.15em}
+.lp-m .lp-card{display:flex;align-items:center;gap:.6em;margin-top:.55em;padding:.55em .75em;border-radius:.7em;background:#ffffff0a;box-shadow:inset 0 0 0 1px #ffffff12;font-size:.92em}
+.lp-m .lp-card .mk{width:1.4em;height:1.4em}
+.lp-m .lp-card em{font-style:normal;color:#ffffff73;margin-left:auto}
+.lp-m.lp-rv{align-self:stretch;max-width:none;padding:.65em .85em;border-radius:.8em;background:#e8973f1a;box-shadow:inset 0 0 0 1px #e8973f40}
+.lp-m.lp-rv small{display:flex;align-items:center;gap:.45em;font-size:.8em;font-weight:600;color:#e8973f;margin-bottom:.3em}
+.lp-m.lp-rv small img{width:1.1em;height:1.1em;border-radius:.25em}
+.lp-box{margin-top:.9em;height:2.6em;border-radius:1.3em;background:#ffffff0a;box-shadow:inset 0 0 0 1px #ffffff12;display:flex;align-items:center;padding:0 1em;color:#ffffff59;font-size:.92em}
+.lp-perch .ttl{font-size:1.75em;padding:0 1.1rem;padding:0 .65em;margin:.2em 0 .6em}
+.lp-perch .grp{padding:0 1.4em;margin-bottom:1.1em}
+.lp-perch .prow{height:3.2em}
+.lp-perch .prow.fx em{max-width:12em}
+.lp-perch .fp{transition:background .4s,color .4s,transform .25s var(--out)}
+.lp-perch .fp.hit{transform:scale(.92)}
+.lp-perch .fp.done{background:#ffffff17;color:#5fbf77}
+.lp .lp-m.lp-ag>div,.lp .lp-m.lp-ag>span{flex:1 1 0;min-width:0}
+.lp .lp-card{max-width:100%}.lp .lp-card span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+#loop .track.live .rise .board{aspect-ratio:1300/740}
+@media (max-width:62rem){.lp .lp-chat .lp-cl{display:none}}
+@media (max-width:40rem){.lp{flex-direction:column}.lp .lp-chat{flex:0 0 46%}}
 </style>
 </head>
 <body>
@@ -1077,6 +1133,24 @@ main>section#with{width:auto;max-width:none;margin:var(--gap,6px) 0 0;text-align
       <li><button type="button" aria-expanded="false">A box to write back</button><div><p>Approve, comment or request changes.</p></div></li>
     </ul>
     <div class="eds" aria-label="Opens files in VS Code, Cursor, Zed and Xcode"><span><svg class="lg" style="color:#3c99d4" aria-hidden="true"><use href="#l-vscode"/></svg>VS Code</span><span><svg class="lg" style="color:#fff" aria-hidden="true"><use href="#l-cursor"/></svg>Cursor</span><span><svg class="lg" style="color:#5b8def" aria-hidden="true"><use href="#l-zed"/></svg>Zed</span><span><svg class="lg" style="color:#3b9bff" aria-hidden="true"><use href="#l-xcode"/></svg>Xcode</span></div>
+  </div>
+</section>
+
+<section id="loop" class="epic">
+  <div class="track">
+    <div class="pn sky scene">
+      <img loading="lazy" src="img/streams.webp" width="1086" height="1448" alt="Many thin glacial streams run across a black sand plain in Iceland and join into one wide river that flows toward the sea, under a heavy evening sky">
+      <div class="world">
+      <div class="skytx">
+        <h2>Many chats. One <u>finish line</u>.</h2>
+        <p class="sub">Every chat opens a pull request. Every review goes back to the chat that wrote it. You decide what ships.</p>
+      </div>
+      <div class="rise">
+        <ol class="flow" aria-hidden="true"><li><i></i>Chats write</li><li><i></i>Pull requests open</li><li><i></i>Reviews go back</li><li><i></i>You merge</li></ol>
+        <div class="board" aria-hidden="true"><div class="w" data-app="loop" style="--u:1.3"></div></div>
+      </div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -1290,7 +1364,7 @@ function ai(){return '<div class="pk flat"><div class="pg stack"><div class="gh"
   '<div class="pr2"><i style="--c:'+C.blue+'"></i><div><span>Email the invoice to the account owner</span><small data-a="l3"></small></div><time>3h</time></div></div></div>'}
 
 document.querySelectorAll("[data-app]").forEach(function(el){var a=el.dataset.app,k=a.split(" ")[0];
-  el.innerHTML=k==="pr"?prPage(0):k==="files"?prPage(3):k==="peek"?peek():k==="ai"?ai():app(k,a.indexOf("servers")>-1)});
+  el.innerHTML=k==="pr"?prPage(0):k==="files"?prPage(3):k==="peek"?peek():k==="ai"?ai():k==="loop"?loopBoard():app(k,a.indexOf("servers")>-1)});
 document.querySelectorAll(".tabs").forEach(function(t){var tp=t.parentNode.querySelector(".tp");if(!tp)return;var n=[].findIndex.call(tp.children,function(d){return !d.classList.contains("off")});var m=[0,0,2,3,0][n];if(t.children[m])t.children[m].classList.add("on")});
 
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
@@ -1298,26 +1372,128 @@ function seen(el,fn){if(!("IntersectionObserver"in window))return fn(true);new I
 function gate(el){var vis=false;seen(el,function(v){vis=v});return async function(ms){await wait(ms);while(!vis||document.hidden||el.closest(".stopped"))await wait(300)}}
 function show(win,k){win.querySelectorAll(".view").forEach(function(v){v.classList.toggle("off",v.dataset.v!==k)});win.querySelectorAll(".sr0[data-s]").forEach(function(s){s.classList.toggle("on",s.dataset.s===(k==="pr"?"mine":k))})}
 function to(cur,pane,el,dx){var a=el.getBoundingClientRect(),b=pane.getBoundingClientRect();cur.style.transform="translate("+(a.left-b.left+(dx||a.width/2))+"px,"+(a.top-b.top+a.height/2)+"px)"}
+
+/* the loop: three chats, the pull requests they open, a review sent back to the chat, a fix, a merge */
+function loopBoard(){
+  function ci(k,lg,lc,t,st,c,on){return '<div class="lp-ci'+(on?" on":"")+'" data-c="'+k+'"><svg style="color:'+lc+'"><use href="#'+lg+'"/></svg><div><b>'+t+'</b><small><i class="live" style="--c:'+c+'"></i><span>'+st+'</span></small></div></div>'}
+  return '<div class="lp">'+
+   '<div class="lp-w lp-chat"><div class="lp-cl"><div class="lights"><i></i><i></i><i></i></div><div class="gh">Chats</div>'+
+     ci("a","l-claude","#d97757","Export invoices as CSV","Writing",C.blue,1)+ci("b","l-openai","#fff","Sign in with a passkey","Writing",C.blue)+ci("c","l-gemini","#8ab4f8","Retry failed webhooks","Writing",C.blue)+'</div>'+
+     '<div class="lp-cv"><div class="lp-top">Export invoices as CSV</div><div class="lp-msgs">'+
+       '<div class="lp-m lp-me">Add a CSV export to the billing page, with a test.</div>'+
+       '<div class="lp-m lp-ag"><svg style="color:#d97757"><use href="#l-claude"/></svg><div><span data-m="a1">Writing the export and its test.</span><div class="lp-card off" data-m="pr">'+mk("blue").replace('class="mk"','class="mk" data-m="prmk"')+'<span>#412 Export invoices as CSV</span><em data-m="prst">In review</em></div></div></div>'+
+       '<div class="lp-m lp-rv off" data-m="rv"><small><img src="img/icon-128.png" alt="">Review from sam, sent by Perch</small>A month with no invoices exports an empty file. Write the header row.</div>'+
+       '<div class="lp-m lp-ag off" data-m="fix"><svg style="color:#d97757"><use href="#l-claude"/></svg><span>Fixed. An empty month exports the header row. Tests pass.</span></div>'+
+     '</div><div class="lp-box">Message</div></div></div>'+
+   '<div class="lp-w lp-perch"><div class="lights"><i></i><i></i><i></i></div><div class="ttl">Finish line<small data-m="need">1 needs you</small></div>'+
+     '<div class="grp"><div class="gh">Your turn</div><div data-m="rows">'+
+       '<div class="prow fx"><i class="mk" style="--c:'+C.green+'">'+svg("check")+'</i><svg class="ag" style="color:#fff"><use href="#l-openai"/></svg><span>Faster first load</span><em>Approved</em><u class="fp ok">Merge</u></div>'+
+     '</div></div>'+
+     '<div class="grp"><div class="gh">Waiting</div><div data-m="wait"></div></div>'+
+   '</div></div>'}
+function lrow(k,c,ic,lg,lc,t,note,pill,ok){return '<div class="prow fx" data-r="'+k+'"><i class="mk" style="--c:'+C[c]+'">'+svg(ic)+'</i><svg class="ag" style="color:'+lc+'"><use href="#'+lg+'"/></svg><span>'+t+'</span><em>'+note+'</em><u class="fp'+(ok?" ok":"")+'">'+pill+'</u></div>'}
+var lb=document.querySelector("#loop .board");
+if(lb){var lw=lb.querySelector(".lp"),lsteps=document.querySelectorAll("#loop .flow li"),Q=function(k){return lw.querySelector('[data-m="'+k+'"]')},lph=-1;
+  function cst(k,t,c,live){var e=lw.querySelector('[data-c="'+k+'"] small');e.querySelector("span").textContent=t;var i=e.querySelector("i");i.style.setProperty("--c",c);i.classList.toggle("live",!!live)}
+  function vis(k,on,anim){var e=Q(k);var was=!e.classList.contains("off");e.classList.toggle("off",!on);if(on&&!was&&anim){e.classList.remove("in");void e.offsetWidth;e.classList.add("in")}}
+  var LA='Export invoices as CSV',LB='Sign in with a passkey';
+  /* one picture per step, so the scroll and the clock draw the same thing */
+  function phase(ph,anim){if(ph===lph)return;lph=ph;
+    lsteps.forEach(function(s,n){s.classList.toggle("on",n===ph);s.classList.toggle("done",n<ph)});
+    var rows=Q("rows"),wt=Q("wait"),first='<div class="prow fx"><i class="mk" style="--c:'+C.green+'">'+svg("check")+'</i><svg class="ag" style="color:#fff"><use href="#l-openai"/></svg><span>Faster first load</span><em>Approved</em><u class="fp ok">Merge</u></div>';
+    Q("a1").textContent=ph<1?"Writing the export and its test.":"Done. The export and its test are in a pull request.";
+    vis("pr",ph>=1,anim);vis("rv",ph>=2,anim);vis("fix",ph>=3,anim);
+    var pm=Q("prmk");pm.style.setProperty("--c",ph>=3?C.green:ph>=2?C.amber:C.blue);pm.innerHTML=svg(ph>=3?"check":ph>=2?"back":"eye");
+    Q("prst").textContent=ph>=3?"Approved":ph>=2?"Changes asked":"In review";
+    cst("a",ph<1?"Writing":ph<2?"Opened #412":ph<3?"Fixing the review":"Fixed, approved",ph<1?C.blue:ph<2?C.grey:ph<3?C.amber:C.green,ph<1||ph===2);
+    cst("b",ph<1?"Writing":"Opened #413",ph<1?C.blue:C.grey,ph<1);
+    cst("c",ph<3?"Writing":"Opened #414",ph<3?C.blue:C.grey,ph<3);
+    if(ph<1){rows.innerHTML=first;wt.innerHTML="";Q("need").textContent="1 needs you"}
+    else if(ph===1){rows.innerHTML=first;wt.innerHTML=lrow("a","blue","eye","l-claude","#d97757",LA,"sam is reviewing","Waiting")+lrow("b","blue","eye","l-openai","#fff",LB,"leo is reviewing","Waiting");Q("need").textContent="1 needs you"}
+    else if(ph===2){rows.innerHTML=first+lrow("a","amber","back","l-claude","#d97757",LA,"sam asked for changes","Sent back");wt.innerHTML=lrow("b","blue","eye","l-openai","#fff",LB,"leo is reviewing","Waiting");Q("need").textContent="2 need you"}
+    else{rows.innerHTML=lrow("a","green","check","l-claude","#d97757",LA,"sam approved","Merge",1)+first;wt.innerHTML=lrow("b","blue","eye","l-openai","#fff",LB,"leo is reviewing","Waiting")+lrow("c","grey","wait","l-gemini","#8ab4f8","Retry failed webhooks","checks running","Waiting");Q("need").textContent="2 need you"}
+    if(anim){var r=lw.querySelector('[data-r="a"]');if(r&&ph>=1){r.classList.add("in");if(ph===3)r.querySelector(".mk").classList.add("pop")}}}
+  function merged(){var r=lw.querySelector('[data-r="a"]');if(!r)return;var f=r.querySelector(".fp");f.classList.add("hit");setTimeout(function(){f.classList.remove("hit","ok");f.classList.add("done");f.textContent="Merged";cst("a","Merged",C.green);Q("need").textContent="1 needs you"},250)}
+  phase(0,false);
+  if(still){phase(3,false)}else(async function(){var t0=gate(lb),t=async function(ms){await t0(ms);while(lb.closest(".live"))await wait(250)};
+    for(;;){phase(0,true);await t(2600);phase(1,true);await t(3000);phase(2,true);await t(3400);phase(3,true);await t(2200);merged();await t(3000)}})();
+  /* inside the scroll scene the scroll plays the same story */
+  lb._scrub=function(p){var ph=p<.2?0:p<.45?1:p<.72?2:3;if(ph!==lph){phase(ph,true)}if(p>.93&&lph===3&&!lb._m){lb._m=1;merged()}if(p<.9&&lb._m){lb._m=0;lph=-1;phase(3,false)}};
+}
+
+/* the scroll scene of the loop card: one number from the scroll drives the picture, the words and the window */
+(function(){var tr=document.querySelector("#loop .track");if(!tr||matchMedia("(prefers-reduced-motion:reduce)").matches)return;var sc=tr.querySelector(".scene"),img=sc.querySelector("img"),bd=sc.querySelector(".board"),/* a window taller than the page cap (zoomed out) gets the plain tall card: the pinned scene would leave an empty band under it */mq=matchMedia("(min-width:62.01rem) and (min-height:34rem) and (max-height:1400px)"),raf=0,TH=24;
+  var sh=document.createElement("div");sh.className="shade";sc.insertBefore(sh,sc.querySelector(".world"));
+  function cl(x){return x<0?0:x>1?1:x}function seg(t,a,b){return cl((t-a)/(b-a))}function ez(x){return x*x*(3-2*x)}
+  function draw(){raf=0;var on=mq.matches;tr.classList.toggle("live",on);if(!on)return;
+    var r=tr.getBoundingClientRect(),h=sc.offsetHeight,t=cl((sc.offsetTop-tr.offsetTop)/(r.height-h));
+    var max=Math.max(0,img.offsetHeight*1.04-h),s=sc.style;
+    var e=ez(seg(t,0,.46));
+    var base=Math.min(max,img.offsetHeight*.11);s.setProperty("--sy",(-(base+e*Math.min(max-base,h*.5))).toFixed(1)+"px");
+    s.setProperty("--th",((1-e)*TH).toFixed(2)+"deg");
+    s.setProperty("--b",seg(e,.35,1).toFixed(3));
+    s.setProperty("--c",seg(e,.6,1).toFixed(3));
+    if(bd._scrub)bd._scrub(seg(t,.5,.97))}
+  function ask(){if(!raf)raf=requestAnimationFrame(draw)}
+  addEventListener("scroll",ask,{passive:true});addEventListener("resize",ask);img.addEventListener("load",ask);draw()})();
+
 async function type(el,text,t,ms){el.textContent="";for(var i=1;i<=text.length;i++){el.textContent=text.slice(0,i);await t(ms||38)}}
 
 /* the hero: the window and the quick look live side by side */
 var desk=document.querySelector(".desk"),nav=document.querySelector(".top");
 if(nav){var navon=function(){nav.classList.toggle("on",scrollY>24)};addEventListener("scroll",navon,{passive:true});navon()}
 if(desk&&!still)(async function(){
-  var win=desk.querySelector(".shot .app"),t=gate(desk);if(!win)return;
-  var cur=win.querySelector(".cur"),pane=win.querySelector(".pane"),r=win.querySelector('.view[data-v=finish] .prow[data-k=pdf]');if(!r)return;
-  var m=r.querySelector(".mk"),em=r.querySelector("em"),fp=r.querySelector(".fp");
-  function set(c,ic,note,pill,ok){m.style.setProperty("--c",C[c]);m.innerHTML=svg(ic);em.textContent=note;fp.textContent=pill;fp.classList.toggle("ok",!!ok)}
+  var shot=desk.querySelector(".shot .w"),t=gate(desk);if(!shot)return;
+  var win,cur,pane,ht,htt;
+  function q(s,root){return (root||win).querySelector(s)}
+  function rowBy(v,text){return [].find.call(win.querySelectorAll('.view[data-v='+v+'] .prow'),function(r){return r.querySelector("span").textContent===text})}
+  function view(k,side){show(win,k);win.querySelectorAll(".sr0[data-s]").forEach(function(x){x.classList.toggle("on",x.dataset.s===(side||k))})}
+  function note(x){ht.textContent=x;ht.classList.add("on");clearTimeout(htt);htt=setTimeout(function(){ht.classList.remove("on")},1700)}
+  function mark(r,c,ic,tm){var m=r.querySelector(".mk");m.style.setProperty("--c",C[c]);m.innerHTML=svg(ic);if(tm&&r.querySelector("time"))r.querySelector("time").textContent=tm;m.classList.remove("pop");void m.offsetWidth;m.classList.add("pop")}
+  async function go(el,dx){to(cur,pane,el,dx);await t(560)}
+  async function tap(el,dx){await go(el,dx);cur.classList.add("down");el.classList.add("press");await t(130);cur.classList.remove("down");el.classList.remove("press")}
+  function tab(i){var pr=q(".view[data-v=pr]");pr.querySelectorAll(".tabs span").forEach(function(s,n){s.classList.toggle("on",n===i)});pr.querySelectorAll(".tp>div").forEach(function(d,n){d.classList.toggle("off",n!==i)})}
+  function build(){
+    shot.innerHTML=app("finish",true);win=shot.querySelector(".app");cur=q(".cur");pane=q(".pane");
+    pane.insertAdjacentHTML("beforeend",'<div class="htoast"></div>');ht=q(".htoast");
+    var pr=q(".view[data-v=pr]"),ps=pr.querySelectorAll(".tp>div");
+    q(".back",pr).innerHTML='<b>'+svg("chev")+'PRs</b>atlas #453';q(".prt",pr).textContent="Add a passkey from Settings";
+    q(".state",pr).innerHTML='<i style="--c:'+C.blue+'"></i>mira changed it since your review';q(".cta2",pr).style.setProperty("--c",C.blue);
+    ps[0].innerHTML='<div class="cmt">'+who("M","#9b6fd6","mira","pushed 12m ago")+'Moved the passkey prompt into Settings, as you asked. Works in Safari and Chrome.</div>';
+    ps[3].innerHTML='<div class="vbar"><i class="ring"></i><em class="vn">0 of 1 viewed</em><i class="p">+5</i><i class="m">-1</i><span>All changes</span><span class="on">Since your review</span></div>'+
+      '<div class="fhead">'+svg("chev")+'<b>web/src/settings/</b>Passkeys.tsx<em>New since your review</em><span><i class="p">+5</i><i class="m">-1</i><u></u>Viewed</span></div>'+
+      '<div class="code dl"><div class="f">@@ -8,6 +8,10 @@ export function Passkeys() {</div><div><s>8</s>  const [keys, setKeys] = useState&lt;Passkey[]&gt;([]);</div><div class="m"><s>9</s>-  const add = () =&gt; openPrompt();</div><div class="p"><s>9</s>+  async function add() {</div><div class="p"><s>10</s>+    const cred = await navigator.credentials.create(options);</div><div class="p"><s>11</s>+    if (!cred) return;</div><div class="p"><s>12</s>+    setKeys(await savePasskey(cred));</div><div class="p"><s>13</s>+  }</div><div><s>14</s>  return (</div></div>';
+    ps[4].innerHTML='<div class="sheet"><b>Finish your review</b><span class="ta"></span><div><u class="g">Approve</u><u>Comment</u><u>Request changes</u></div></div>';
+    tab(0);cur.style.transform="translate(60em,34em)";
+  }
   for(;;){
-    show(win,"finish");r.classList.remove("gone");set("amber","back","sam asked for changes","Send back");cur.classList.remove("on");cur.style.transform="translate(60em,34em)";
-    await t(2200);cur.classList.add("on");to(cur,pane,fp);
-    await t(1100);r.classList.add("hot");
-    await t(400);r.classList.remove("hot");set("blue","turn","Codex is on it","Working");cur.classList.remove("on");
-    await t(2600);set("green","check","approved by sam","Merge",1);m.classList.add("pop");
-    await t(1400);m.classList.remove("pop");cur.classList.add("on");to(cur,pane,fp);
-    await t(1100);r.classList.add("hot");
-    await t(400);r.classList.remove("hot");r.classList.add("gone");cur.classList.remove("on");
-    await t(2200);
+    build();
+    await t(1500);cur.classList.add("on");
+    /* the finish line: send one back to its agent, land the ready one */
+    var back=rowBy("finish","Download an invoice as PDF"),fp=q(".fp",back);
+    await tap(fp);fp.textContent="Working";mark(back,"blue","turn");back.querySelector("em").textContent="Codex is on it";note("Sent back to Codex with sam's notes");
+    var ready=rowBy("finish","Invoices as a table");
+    await t(380);await tap(q(".fp",ready));ready.classList.add("gone");note("Merged #441");
+    /* my PRs: the one sent back comes home approved */
+    await t(420);await tap(q(".sr0[data-s=mine]"));view("mine");
+    var mine=rowBy("mine","Download an invoice as PDF");
+    await go(q("span",mine),40);mine.classList.add("hot");
+    await t(520);mark(mine,"green","check","now");note("Codex fixed it. sam approved");
+    await t(700);mine.classList.remove("hot");
+    /* review: a teammate's PR changed since my last look */
+    await tap(q(".sr0[data-s=review]"));view("review");
+    var them=rowBy("review","Add a passkey from Settings");
+    await go(q("span",them),40);them.classList.add("hot");await t(260);
+    await tap(q("span",them),40);them.classList.remove("hot");view("pr","review");
+    await t(520);var pr=q(".view[data-v=pr]");
+    await tap(pr.querySelectorAll(".tabs span")[3]);tab(3);
+    await t(700);var box=q(".fhead u",pr);await tap(box);box.classList.add("v");q(".vbar .ring",pr).classList.add("full");q(".vn",pr).textContent="1 of 1 viewed";
+    await t(300);await tap(q(".finish",pr));tab(4);
+    await type(q(".ta",pr),"Tried it on my phone. Ship it.",t,26);
+    await tap(q(".sheet u.g",pr));note("Approved #453");
+    await t(500);view("review");mark(them,"green","check","now");
+    await t(1100);await tap(q(".sr0[data-s=finish]"));view("finish");cur.classList.remove("on");
+    await t(1600);
   }
 })();
 
@@ -1472,7 +1648,6 @@ fetch("https://api.github.com/repos/galshichrur/perch/releases/latest").then(fun
     e.style.setProperty("--p",p.toFixed(3))})}
   var f=z.parentNode;f.addEventListener("pointermove",function(e){x=e.clientY>z.getBoundingClientRect().top?e.clientX:null;if(!raf)raf=requestAnimationFrame(draw)});
   f.addEventListener("pointerleave",function(){x=null;if(!raf)raf=requestAnimationFrame(draw)})})();
-
 </script>
 </body>
 </html>

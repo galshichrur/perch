@@ -10,7 +10,7 @@ struct MDBlock: Identifiable, @unchecked Sendable {
     case para(AttributedString)
     case item(indent: Int, mark: String, done: Bool?, text: AttributedString)
     case code(String)
-    case image(String)
+    case image(String, width: CGFloat? = nil)  // the width an <img> asks for, as GitHub honors it
     case rule
     case table(head: [AttributedString], rows: [[AttributedString]])
   }
@@ -25,6 +25,7 @@ enum Markdown {
   private static let linkedImage = re(#"\[(!\[[^\]]*\]\([^)]*\))\]\([^)]*\)"#)
   private static let mdImage = re(#"!\[[^\]]*\]\(([^)\s]+)[^)]*\)"#)
   private static let htmlImage = re(#"<img[^>]*?src=["']([^"']+)["'][^>]*>"#, [.caseInsensitive])
+  private static let imgWidth = re(#"\swidth=["']?(\d+)["'\s/>]"#, [.caseInsensitive])
   private static let htmlVideo = re(#"<video[^>]*?src=["']([^"']+)["'][^>]*>(\s*</video>)?"#, [.caseInsensitive])
   private static let anyTag = re(#"</?[a-zA-Z][a-zA-Z0-9-]*(\s[^<>]*)?/?>"#)
   private static let listItem = re(#"^(\s*)([-*+]|\d+[.)])\s+(.*)$"#)
@@ -141,14 +142,18 @@ enum Markdown {
       var s = para.joined(separator: "\n")
       para = []
       // Pictures come out of the sentence and stand under it.
-      var pics: [String] = []
+      var pics: [(String, CGFloat?)] = []
       for r in [mdImage, htmlImage, htmlVideo] {
-        for m in r.matches(in: s, range: NSRange(s.startIndex..., in: s)) { if let g = Range(m.range(at: 1), in: s) { pics.append(String(s[g])) } }
+        for m in r.matches(in: s, range: NSRange(s.startIndex..., in: s)) {
+          guard let g = Range(m.range(at: 1), in: s), let whole = Range(m.range, in: s) else { continue }
+          let w = groups(imgWidth, String(s[whole])).flatMap { Double($0[1]) }.map { CGFloat($0) }
+          pics.append((String(s[g]), w))
+        }
         s = sub(r, s, "")
       }
       let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
       if !t.isEmpty, !stripTags(t).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { add(.para(inline(t))) }
-      for p in pics { add(.image(p)) }
+      for p in pics { add(.image(p.0, width: p.1)) }
     }
     func cells(_ line: String) -> [String] {
       var t = line.trimmingCharacters(in: .whitespaces)
@@ -261,8 +266,8 @@ struct MarkdownView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Tone.well))
-    case .image(let url):
-      RemoteImage(url: url)
+    case .image(let url, let width):
+      RemoteImage(url: url, width: width)
     case .rule:
       Rectangle().fill(Color.primary.opacity(0.12)).frame(height: 1).padding(.vertical, z(4))
     case .table(let head, let rows):
@@ -479,14 +484,16 @@ final class Pictures: ObservableObject {
 
 struct RemoteImage: View {
   let url: String
+  var width: CGFloat? = nil
   @ObservedObject private var store = Pictures.shared
   @Environment(\.pictureSet) private var set
 
   var body: some View {
     if let img = store.images[url] {
+      // As GitHub draws it: the width the <img> asks for, else the picture's own width, never wider than the text.
       let px = CGFloat(img.representations.first?.pixelsWide ?? Int(img.size.width))
       Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
-        .frame(maxWidth: min(px / 2, 640), maxHeight: z(440), alignment: .leading)
+        .frame(maxWidth: width ?? px, alignment: .leading)
         .clipShape(RoundedRectangle(cornerRadius: z(9), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: z(9), style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
         .overlay {

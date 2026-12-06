@@ -416,9 +416,18 @@ struct OnboardView: View {
 
   // MARK: Pieces
 
+  /// A step of the welcome. A step taller than the window scrolls, so its title never slides up under the
+  /// window's buttons.
   private func page<V: View>(_ title: String, _ words: String, @ViewBuilder _ content: () -> V) -> some View {
+    let inner = pageBody(title, words, content)
+    return ViewThatFits(in: .vertical) {
+      inner
+      ScrollView { inner }.scrollIndicators(.never)
+    }
+  }
+
+  private func pageBody<V: View>(_ title: String, _ words: String, _ content: () -> V) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      LogoDots(shown: 3, size: 13).padding(.bottom, 16)
       Text(title).font(.system(size: 28, weight: .bold, design: .rounded))
       Text(words).font(.system(size: 13.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
       VStack(alignment: .leading, spacing: 8) { content() }

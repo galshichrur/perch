@@ -14,8 +14,7 @@ nonisolated(unsafe) var selfTestLog: [String]? = nil
 func openLink(_ link: String) {
   guard let url = URL(string: link) else { return }
   if selfTestLog != nil { selfTestLog!.append(link); return }
-  // Perch may be the default browser. A link it opens itself must reach the real one, not come back.
-  MainActor.assumeIsolated { Links.toBrowser([url]) }
+  NSWorkspace.shared.open(url)
 }
 
 /// Words that may hold markdown [links](url). A pressed link goes to the browser through openLink.

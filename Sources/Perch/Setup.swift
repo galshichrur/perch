@@ -67,7 +67,6 @@ struct SetupView: View {
   @StateObject private var newest = Box<String?>(nil)  // the latest released version, once asked
   @StateObject private var updating = Box("")
   @StateObject private var assistant = Box(Assistant.current)
-  @StateObject private var links = Box(Links.wanted && Links.active)
   @StateObject private var gh = Box("")  // what the GitHub CLI said: a login, or why not
 
   private var ready: Bool { !repos.v.isEmpty && !author.v.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -282,16 +281,12 @@ struct SetupView: View {
   }
 
   @ViewBuilder private var s10: some View {
-    group(page ? "Shortcut and links" : "",
-          note: links.v
-            ? "Links to your pull requests open here. For that, macOS makes Perch the default browser, and Perch passes every other link on to \(Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser")."
-            : "") {
+    group(page ? "Shortcut" : "", note: "") {
       HStack {
         Text(page ? "Quick look from any app" : "Open Perch from any app")
         Spacer()
         KeyCaps(keys: ["⌥", "Space"])
       }
-      Toggle("Open pull request links in Perch", isOn: $links.v)
     }
   }
 
@@ -517,7 +512,6 @@ struct SetupView: View {
   private func pickUp() {
     login.v = LoginItem.isOn
     assistant.v = Assistant.current
-    links.v = Links.wanted
     token.v = Secret.get("slack-token") ?? ""
     channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
     channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
@@ -538,8 +532,7 @@ struct SetupView: View {
     if clean(token.v) != (Secret.get("slack-token") ?? "") { if clean(token.v).isEmpty { Since.clear("slack") } else { Since.mark("slack") } }
     Secret.save("slack-token", clean(token.v))
     // Anything that reaches outside Perch is said first, in a small card, and only then done.
-    let (ai, link, startup) = (assistant.v, links.v, login.v)
-    let browser = Links.browser.map { $0.deletingPathExtension().lastPathComponent } ?? "your browser"
+    let (ai, startup) = (assistant.v, login.v)
     Task { @MainActor in
       if let a = ai, a != Assistant.current {
         let ok = await Asking.ask(.ai, key: "ai." + a.rawValue, title: "Let Perch use \(a.name)?",
@@ -547,14 +540,6 @@ struct SetupView: View {
                                   allow: "Use \(a.name)")
         Assistant.choose(ok ? a : Assistant.current)
       } else if ai == nil { Assistant.choose(nil) }
-      if link != (Links.wanted && Links.active) {
-        if link {
-          let ok = await Asking.ask(.links, title: "Open pull request links in Perch?",
-                                    body: "Perch keeps GitHub pull request links. Every other link goes straight to \(browser). macOS asks you to confirm.",
-                                    allow: "Continue", once: false)
-          if ok { Links.wanted = true; Links.take() }
-        } else { Links.wanted = false; Links.giveBack() }
-      }
       if startup, !LoginItem.isOn, Settings.isSetUp {
         let ok = await Asking.ask(.login, title: "Open Perch when you log in?",
                                   body: "It waits in the menu bar from the moment your Mac starts.",

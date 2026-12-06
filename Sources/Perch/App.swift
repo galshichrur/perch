@@ -254,6 +254,8 @@ final class MainWindow: NSWindow {
   }
 
   override func makeKeyAndOrderFront(_ sender: Any?) { let was = showing; unveil(); super.makeKeyAndOrderFront(sender); if !was { land() }; policy() }
+  /// A floating look, not a document window: switchers that list windows through accessibility pass it by.
+  override func accessibilitySubrole() -> NSAccessibility.Subrole? { level == .floating ? .floatingWindow : super.accessibilitySubrole() }
   override func orderFront(_ sender: Any?) { let was = showing; unveil(); super.orderFront(sender); if !was { land() }; policy() }
   override func orderFrontRegardless() { let was = showing; unveil(); super.orderFrontRegardless(); if !was { land() }; policy() }
 
@@ -482,7 +484,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     window.minSize = minWindow
     window.animationBehavior = .none  // no grow-in: it is simply there
     // It opens on the desktop in view, and next to a full screen app, without throwing the user to another desktop.
-    window.collectionBehavior = panel ? [.moveToActiveSpace, .fullScreenAuxiliary, .fullScreenNone] : [.moveToActiveSpace, .fullScreenAuxiliary]
+    // The quick look is a look, not a window to switch to: out of the window cycle, Mission Control and the Windows menu.
+    window.collectionBehavior = panel ? [.moveToActiveSpace, .fullScreenAuxiliary, .fullScreenNone, .ignoresCycle, .transient] : [.moveToActiveSpace, .fullScreenAuxiliary]
+    if panel { window.isExcludedFromWindowsMenu = true }
     window.tabbingMode = .disallowed
     // The quick look lies over whatever is on screen, like a search panel.
     if panel, args.count == 1 { window.level = .floating }
@@ -746,12 +750,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                                           body: "It changes the database. A revert may not undo that, so a look at the files first is worth it.", action: "Merge") }
         } else if args.count > i + 2, args[i + 2] == "uninstall" {
           Task { _ = await Asking.confirm(Uninstall.tile, title: "Uninstall Perch?",
-                                          body: "Perch turns off open at login, gives links back to Safari, deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
+                                          body: "Perch turns off open at login, deletes its settings and notes, and moves itself to the Trash. Your code and your GitHub sign-in stay.",
                                           action: "Uninstall") }
         } else {
-        Task { _ = await Asking.ask(.links, title: "Open pull request links in Perch?",
-                                    body: "Perch keeps GitHub pull request links. Every other link goes straight to Safari. macOS asks you to confirm.",
-                                    allow: "Continue", once: false) }
+        Task { _ = await Asking.ask(.login, title: "Open Perch when you log in?",
+                                    body: "It waits in the menu bar from the moment your Mac starts.", once: false) }
         }
         try? await Task.sleep(nanoseconds: 1_200_000_000)
         typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
@@ -1213,7 +1216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     updateVisibility()
     LoginItem.refresh()
     if !testing { DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.warmDrop() } }
-    if !demo, !testing { DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Links.startUp() } }
+    if !demo, !testing { giveLinksBack() }
     if !demo, !testing { prs.startPulse() }
     // The welcome and Settings count too: an update never restarts Perch in the middle of setup.
     if !demo { Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true } }
@@ -1223,17 +1226,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
   // MARK: Staying open
 
-  /// A link from another app. A pull request of the watched repository opens here; everything else goes on to the browser.
-  func application(_ application: NSApplication, open urls: [URL]) {
-    var others: [URL] = []
-    var shown: (Int, DetailTab)?
-    for u in urls where !Links.cameBack(u) {
-      if Links.wanted, Settings.isSetUp, let pr = Links.pullRequest(u) { shown = pr } else { others.append(u) }
-    }
-    Links.toBrowser(others)
-    guard let (n, tab) = shown else { return }
-    prs.open(n, tab: tab)
-    showWindow()
+  /// Earlier versions could become the default browser to open pull request links. That is gone: for anyone who had
+  /// it on, web links go back to the browser they had before, once.
+  private func giveLinksBack() {
+    let d = UserDefaults.standard
+    defer { d.removeObject(forKey: "openLinks"); d.removeObject(forKey: "realBrowser") }
+    guard d.bool(forKey: "openLinks"), let id = d.string(forKey: "realBrowser"),
+          let browser = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return }
+    for scheme in ["https", "http"] { NSWorkspace.shared.setDefaultApplication(at: browser, toOpenURLsWithScheme: scheme) { _ in } }
   }
 
   // Closing the window keeps the app running. The dots in the menu bar bring the window back.
@@ -1281,6 +1281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   /// You turned to something else: the quick look and the sheet of the menu bar go.
   func looksAway() {
     drop?.orderOut(nil)
+    if let v = PhotoViewer.window, v.level != .normal { v.level = .normal }
     if window.showing { summoned = false; before = nil; window.veil() }
   }
 
@@ -1369,11 +1370,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     updateVisibility()
   }
 
-  /// While the window is open, Perch is a normal app: it is in Command-Tab and the Dock, also when another
-  /// app covers it. Once the window is closed it is only the dots in the menu bar again.
+  /// While the window, the welcome or Settings is open, Perch is a normal app: it is in Command-Tab and the Dock,
+  /// also when another app covers it. Without that, the welcome went behind the first app clicked and there was
+  /// no way back to it. Once they are closed it is only the dots in the menu bar again.
   func syncPolicy() {
     guard CommandLine.arguments.count == 1 else { return }
-    let want: NSApplication.ActivationPolicy = app.isVisible || app.isMiniaturized ? .regular : .accessory
+    let want: NSApplication.ActivationPolicy = app.isVisible || app.isMiniaturized || settings?.isVisible == true ? .regular : .accessory
     if NSApp.activationPolicy() != want { NSApp.setActivationPolicy(want) }
   }
 
@@ -1511,14 +1513,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
     onboardDone = finish
     // Closing the welcome while GitHub waits for the code stops that sign-in, so no tool is left running.
-    NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak model] _ in
-      Task { @MainActor in model?.cancelSignIn() }
+    NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak model, weak self] _ in
+      Task { @MainActor in model?.cancelSignIn(); self?.syncPolicy() }
     }
     w.contentView = NSHostingView(rootView: OnboardView(m: model, done: finish))
     w.center()
     settings = w
-    NSApp.activate(ignoringOtherApps: true)
     w.makeKeyAndOrderFront(nil)
+    syncPolicy()
+    NSApp.activate(ignoringOtherApps: true)
   }
 
   @objc func goFinish() { raise(); prs.show(.finish) }

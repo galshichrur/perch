@@ -377,7 +377,7 @@ extension PRStore {
     parsed[id] = p
     details[id] = d
     // The description's pictures too, so they are there when the page opens.
-    for b in p.body.prefix(60) { if case .image(let u) = b.kind { Pictures.shared.want(u, show: false) } }
+    for b in p.body.prefix(60) { if case .image(let u, _) = b.kind { Pictures.shared.want(u, show: false) } }
   }
 
   private func done(_ id: Int) {
