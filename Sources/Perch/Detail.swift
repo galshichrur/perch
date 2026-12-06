@@ -1452,39 +1452,55 @@ func tagColor(_ hex: String) -> Color {
   return Color(nsColor: c.blended(withFraction: 0.25, of: .white) ?? c)
 }
 
-/// Every picture and film of a pull request in one row at the top of its page. A press opens the viewer there,
-/// with the others a swipe away.
+/// Every picture and film of a pull request in one row at the top of its page. Uses lightweight 320px strip thumbs
+/// and per-URL slots so opening a 20-image PR paints immediately without decoding 20 full 2400px screenshots.
 struct PictureStrip: View {
   let urls: [String]
-  @ObservedObject private var store = Pictures.shared
 
   var body: some View {
     ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: z(8)) {
+      LazyHStack(spacing: z(8)) {
         ForEach(Array(urls.enumerated()), id: \.offset) { i, url in
-          Group {
-            if let img = store.images[url] {
-              Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
-                .overlay {
-                  if store.videos[url] != nil {
-                    Image(systemName: "play.fill").font(.system(size: Zoom.s * 14, weight: .bold)).foregroundStyle(.white)
-                      .frame(width: z(34), height: z(34)).plate(Circle())
-                  }
-                }
-            } else {
-              Color.primary.opacity(0.06)
-            }
-          }
-          .frame(width: z(132), height: z(84), alignment: .top).clipped()
-          .clipShape(RoundedRectangle(cornerRadius: z(9), style: .continuous))
-          .overlay(RoundedRectangle(cornerRadius: z(9), style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-          .contentShape(Rectangle())
-          .onAppear { store.want(url) }
-          .onHover { if $0 { PhotoViewer.ready(urls, first: i) } }
-          .onTapGesture { PhotoViewer.show(urls, at: i, preview: store.videos[url] == nil ? store.images[url] : nil) }
-          .help(store.videos[url] != nil ? "Click to play" : "Click to see it big")
+          PictureStripTile(urls: urls, index: i, url: url)
         }
       }
     }
+    .frame(height: z(84))
+  }
+}
+
+private struct PictureStripTile: View {
+  let urls: [String]
+  let index: Int
+  let url: String
+  @StateObject private var slot: PictureSlot
+
+  init(urls: [String], index: Int, url: String) {
+    self.urls = urls; self.index = index; self.url = url
+    _slot = StateObject(wrappedValue: Pictures.shared.slot(for: url))
+  }
+
+  var body: some View {
+    Group {
+      if let img = slot.thumb ?? slot.image {
+        Image(nsImage: img).resizable().aspectRatio(contentMode: .fill)
+          .overlay {
+            if slot.video != nil {
+              Image(systemName: "play.fill").font(.system(size: Zoom.s * 14, weight: .bold)).foregroundStyle(.white)
+                .frame(width: z(34), height: z(34)).plate(Circle())
+            }
+          }
+      } else {
+        Color.primary.opacity(0.06)
+      }
+    }
+    .frame(width: z(132), height: z(84), alignment: .top).clipped()
+    .clipShape(RoundedRectangle(cornerRadius: z(9), style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: z(9), style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
+    .contentShape(Rectangle())
+    .onAppear { Pictures.shared.wantThumb(url) }
+    .onHover { if $0 { PhotoViewer.ready(urls, first: index) } }
+    .onTapGesture { PhotoViewer.show(urls, at: index, preview: slot.video == nil ? (slot.image ?? slot.thumb) : nil) }
+    .help(slot.video != nil ? "Click to play" : "Click to see it big")
   }
 }

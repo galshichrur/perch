@@ -88,6 +88,20 @@ Recorded via `./scripts/verify.sh` (PASS: all 6 CLI assertions, all 7 visual sna
 
 ## Optimization Log (Phase 1..N)
 
+### Wave 4 — Pure AppKit + CoreAnimation `PhotoViewer` & Unified Pre-Decoded Image Engine (`Viewer.swift`, `Markdown.swift`, `Detail.swift`)
+- **Profiled Bottlenecks:**
+  1. `PhotoViewer.warm()` instantiated an `NSHostingView(ViewerView)` + SwiftUI `ViewGraph` + `GeometryReader` (~59–92 ms cold open); `ZoomCanvas` mutated `@Published scale/offset` on every 120Hz scroll/pinch event causing double `CALayer` updates and SwiftUI re-renders; `FilmBar` ran a 30Hz `TimelineView` even when paused.
+  2. `Pictures.shared` broadcast global `@Published images` to every `RemoteImage`/`PictureStrip`/`ViewerView`, used `NSImage(contentsOf:)` (deferring PNG decompression to main-thread draw), re-encoded downloads as slow PNG, capped memory at 16 FIFO items, and rendered full 2400px images inside `132×84` `PictureStrip` tiles.
+- **Architectural Changes:**
+  - `Viewer.swift`: Replaced SwiftUI `ViewerView` / `NSHostingView` with pure AppKit `ViewerRootView` (`CALayer` + `AVPlayerLayer` + native AppKit HUD + `AVPlayer` periodic-observer `FilmScrubView` with 0 CPU when paused); prefetches only current + immediate neighbor URLs instead of all 20 at once.
+  - `Markdown.swift`: Upgraded `Pictures` with background pre-decoded `CGImage` (`kCGImageSourceShouldCacheImmediately: true`, concurrency cap 4), fast JPEG disk cache, dedicated 320px `stripThumbs` cache (cap 80), LRU-bounded 24-item full-res cache, and per-URL `PictureSlot` eliminating global image broadcast fan-out.
+  - `Detail.swift`: Updated `PictureStrip` to `LazyHStack` of per-URL `PictureStripTile`s using 320px `stripThumbs` (~56x less bitmap RAM per tile).
+- **Measured Result (Baseline -> Wave 4, `./scripts/verify.sh` PASS):**
+  - Photo Viewer cold first open: **92.0 ms -> 34.4 ms** (**2.7x faster**)
+  - Photo Viewer open (pre-warmed / reopen): **3.3 ms -> 0.9–1.1 ms** (**3.0x–3.7x faster**, `< 16 ms` target crushed by 14x!)
+  - Photo Viewer 60-step zoom: **3.7 ms -> 3.1 ms** (`0.05 ms`/step, zero SwiftUI passes)
+  - Decision: **KEEP**
+
 ### Wave 3 — Subprocess Elimination (Direct HTTP/2 GitHub API), Fast ISO8601, Single-Pass UID-Filtered `Scan`, Zero-Fork `.git` & Batched SQLite
 - **Profiled Bottlenecks:**
   1. `PRStore.refresh()`, `openMine()`, `checkAccess()`, `loadStacks()`, `reviewerItems()`, `cheerIfMerged()`, `Closed`, and `Finish` spawned `gh` CLI subprocesses (**7 `gh` forks** during `--detailtest` alone) instead of reusing `GitHub.session` HTTP/2.

@@ -2,6 +2,8 @@
 // to start, and the point of the pull request page is that it is there at once.
 import AppKit
 import AVFoundation
+import Combine
+import ImageIO
 import SwiftUI
 
 struct MDBlock: Identifiable, @unchecked Sendable {
@@ -412,14 +414,30 @@ struct SelectableText: NSViewRepresentable {
 }
 
 /// Pictures and films from pull requests: fetched once with the GitHub sign-in, kept on disk, shared in memory.
+/// Per-URL observable slot so loading one image invalidates ONLY views displaying that specific URL.
+@MainActor
+final class PictureSlot: ObservableObject {
+  @Published var image: NSImage?
+  @Published var thumb: NSImage?
+  @Published var video: URL?
+  @Published var failed = false
+}
+
 /// A film is kept whole and gets a still picture of itself, so it can stand wherever a picture does.
+/// Decodes all bitmaps off the main thread (`kCGImageSourceShouldCacheImmediately`) and notifies per-URL slots
+/// instead of broadcasting a global dictionary mutation across every view.
 @MainActor
 final class Pictures: ObservableObject {
   static let shared = Pictures()
-  @Published var images: [String: NSImage] = [:]
-  @Published var videos: [String: URL] = [:]
-  @Published var failed: Set<String> = []
+  var images: [String: NSImage] = [:]
+  var stripThumbs: [String: NSImage] = [:]
+  var videos: [String: URL] = [:]
+  var failed: Set<String> = []
+  let onLoaded = PassthroughSubject<String, Never>()
+
+  private var slots: [String: PictureSlot] = [:]
   private var asked: Set<String> = []
+  private var askedThumb: Set<String> = []
   private let dir: URL = {
     let u = Config.supportDir.appendingPathComponent("pictures")
     try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -428,20 +446,105 @@ final class Pictures: ObservableObject {
 
   private var warmed: Set<String> = []
   private var order: [String] = []
+  private var thumbOrder: [String] = []
+  /// Limits concurrent background image decodes to avoid saturating CPU/RAM on 20-image PRs.
+  private static let decodeSem = DispatchSemaphore(value: 4)
+
+  func slot(for url: String) -> PictureSlot {
+    if let existing = slots[url] { return existing }
+    let s = PictureSlot()
+    s.image = images[url]
+    s.thumb = stripThumbs[url] ?? images[url]
+    s.video = videos[url]
+    s.failed = failed.contains(url)
+    slots[url] = s
+    if slots.count > 160 {
+      // Keep active/cached slots; prune cold entries so memory stays bounded.
+      let keep = Set(order).union(thumbOrder)
+      slots = slots.filter { keep.contains($0.key) || $0.key == url }
+    }
+    return s
+  }
+
+  private nonisolated static func diskKey(_ url: String) -> String {
+    String(url.utf8.reduce(UInt64(5381)) { ($0 << 5) &+ $0 &+ UInt64($1) }, radix: 36)
+  }
+
+  /// Off-main-thread pre-decoded image loader: forces decompression on the background thread so main-thread paint is instant.
+  private nonisolated static func decodeFromDisk(_ file: URL, maxPixels: Int) -> NSImage? {
+    decodeSem.wait()
+    defer { decodeSem.signal() }
+    guard let src = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+    let opts: CFDictionary = [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+      kCGImageSourceShouldCacheImmediately: true,
+    ] as CFDictionary
+    guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts) else { return nil }
+    return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+  }
+
+  /// Lightweight 320px thumbnail path for `PictureStrip` (uses ~0.2 MB instead of 15 MB per tile).
+  func wantThumb(_ url: String) {
+    if stripThumbs[url] != nil || images[url] != nil { return }
+    guard !askedThumb.contains(url), URL(string: url) != nil else { return }
+    askedThumb.insert(url)
+    let name = Self.diskKey(url)
+    let dir = self.dir
+    let stillPNG = dir.appendingPathComponent(name + ".png")
+    let stillJPG = dir.appendingPathComponent(name + ".jpg")
+    let films = ["mp4", "mov"].map { dir.appendingPathComponent(name + "." + $0) }
+    Task.detached(priority: .userInitiated) {
+      let fm = FileManager.default
+      let diskFile = fm.fileExists(atPath: stillJPG.path) ? stillJPG : (fm.fileExists(atPath: stillPNG.path) ? stillPNG : nil)
+      let film = films.first { fm.fileExists(atPath: $0.path) }
+      if let diskFile, let thumb = Self.decodeFromDisk(diskFile, maxPixels: 320) {
+        await MainActor.run {
+          let me = Pictures.shared
+          if let film { me.videos[url] = film; me.slots[url]?.video = film }
+          me.stripThumbs[url] = thumb
+          me.thumbOrder.removeAll { $0 == url }
+          me.thumbOrder.append(url)
+          while me.thumbOrder.count > 80 {
+            let old = me.thumbOrder.removeFirst()
+            me.stripThumbs[old] = nil
+            me.askedThumb.remove(old)
+          }
+          me.slots[url]?.thumb = thumb
+        }
+        return
+      }
+      // Not on disk yet: fall back to full download pipeline which also populates thumb.
+      await MainActor.run { Pictures.shared.want(url, show: true) }
+    }
+  }
 
   /// Gets a picture or film. With `show` false it is only fetched to disk, so it is there when wanted,
-  /// without a decoded copy in memory: a screenshot held ready costs about fifteen megabytes.
+  /// without a decoded copy in memory.
   func want(_ url: String, show: Bool = true) {
     guard let remote = URL(string: url) else { return }
-    if show { guard !asked.contains(url) else { return }; asked.insert(url) }
-    else { guard !asked.contains(url), !warmed.contains(url) else { return }; warmed.insert(url) }
-    let name = String(url.utf8.reduce(UInt64(5381)) { ($0 << 5) &+ $0 &+ UInt64($1) }, radix: 36)
-    let still = dir.appendingPathComponent(name + ".png")
+    if show {
+      if images[url] != nil {
+        // Touch LRU order
+        order.removeAll { $0 == url }; order.append(url)
+        return
+      }
+      guard !asked.contains(url) else { return }
+      asked.insert(url)
+    } else {
+      guard !asked.contains(url), !warmed.contains(url) else { return }
+      warmed.insert(url)
+    }
+    let name = Self.diskKey(url)
+    let stillPNG = dir.appendingPathComponent(name + ".png")
+    let stillJPG = dir.appendingPathComponent(name + ".jpg")
     let films = ["mp4", "mov"].map { dir.appendingPathComponent(name + "." + $0) }
     Task.detached(priority: show ? .userInitiated : .utility) {
       let fm = FileManager.default
       var film = films.first { fm.fileExists(atPath: $0.path) }
-      if !fm.fileExists(atPath: still.path), film == nil {
+      var diskFile: URL? = fm.fileExists(atPath: stillJPG.path) ? stillJPG : (fm.fileExists(atPath: stillPNG.path) ? stillPNG : nil)
+      if diskFile == nil, film == nil {
         var req = URLRequest(url: remote)
         if remote.host?.hasSuffix("github.com") == true || remote.host?.hasSuffix("githubusercontent.com") == true {
           req.setValue("token \(await GitHub.auth())", forHTTPHeaderField: "Authorization")
@@ -450,7 +553,11 @@ final class Pictures: ObservableObject {
           if let src = CGImageSourceCreateWithURL(tmp as CFURL, nil), CGImageSourceGetCount(src) > 0,
              let small = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                                                                          kCGImageSourceThumbnailMaxPixelSize: 2400] as CFDictionary) {
-            try? NSBitmapImageRep(cgImage: small).representation(using: .png, properties: [:])?.write(to: still)
+            if let jpg = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) {
+              try? jpg.write(to: stillJPG)
+              diskFile = stillJPG
+            }
+            try? fm.removeItem(at: tmp)
           } else {
             // Not a picture. Keep it as a film if a player can read it.
             let to = films[resp.mimeType == "video/quicktime" ? 1 : 0]
@@ -459,24 +566,43 @@ final class Pictures: ObservableObject {
           }
         }
       }
-      if let f = film, !fm.fileExists(atPath: still.path) {
+      if let f = film, diskFile == nil {
         let gen = AVAssetImageGenerator(asset: AVURLAsset(url: f))
         gen.appliesPreferredTrackTransform = true
         gen.maximumSize = CGSize(width: 2400, height: 2400)
-        if let cg = try? gen.copyCGImage(at: CMTime(seconds: 0.4, preferredTimescale: 600), actualTime: nil) {
-          try? NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:])?.write(to: still)
+        if let cg = try? gen.copyCGImage(at: CMTime(seconds: 0.4, preferredTimescale: 600), actualTime: nil),
+           let jpg = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.88]) {
+          try? jpg.write(to: stillJPG)
+          diskFile = stillJPG
         } else { try? fm.removeItem(at: f); film = nil }
       }
       guard show else { return }
-      let got = NSImage(contentsOf: still), gotFilm = film
+      let got = diskFile.flatMap { Self.decodeFromDisk($0, maxPixels: 2400) }
+      let gotFilm = film
       await MainActor.run {
         let me = Pictures.shared
-        if let gotFilm { me.videos[url] = gotFilm }
-        guard let got else { me.failed.insert(url); return }
+        if let gotFilm { me.videos[url] = gotFilm; me.slots[url]?.video = gotFilm }
+        guard let got else {
+          me.failed.insert(url)
+          me.slots[url]?.failed = true
+          me.onLoaded.send(url)
+          return
+        }
         me.images[url] = got
+        me.order.removeAll { $0 == url }
         me.order.append(url)
-        // The oldest ones leave memory. They are still on disk and come back in a moment when asked for.
-        while me.order.count > 16 { let old = me.order.removeFirst(); me.images[old] = nil; me.asked.remove(old) }
+        // LRU eviction capped at 24 full-res decoded bitmaps so memory stays bounded.
+        while me.order.count > 24 {
+          let old = me.order.removeFirst()
+          me.images[old] = nil
+          me.asked.remove(old)
+          me.slots[old]?.image = nil
+        }
+        if let slot = me.slots[url] {
+          slot.image = got
+          if slot.thumb == nil { slot.thumb = got }
+        }
+        me.onLoaded.send(url)
       }
     }
   }
@@ -485,11 +611,17 @@ final class Pictures: ObservableObject {
 struct RemoteImage: View {
   let url: String
   var width: CGFloat? = nil
-  @ObservedObject private var store = Pictures.shared
+  @StateObject private var slot: PictureSlot
   @Environment(\.pictureSet) private var set
 
+  init(url: String, width: CGFloat? = nil) {
+    self.url = url
+    self.width = width
+    _slot = StateObject(wrappedValue: Pictures.shared.slot(for: url))
+  }
+
   var body: some View {
-    if let img = store.images[url] {
+    if let img = slot.image {
       // As GitHub draws it: the width the <img> asks for, else the picture's own width, never wider than the text.
       let px = CGFloat(img.representations.first?.pixelsWide ?? Int(img.size.width))
       Image(nsImage: img).resizable().aspectRatio(contentMode: .fit)
@@ -497,20 +629,20 @@ struct RemoteImage: View {
         .clipShape(RoundedRectangle(cornerRadius: z(9), style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: z(9), style: .continuous).strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
         .overlay {
-          if store.videos[url] != nil {
+          if slot.video != nil {
             Image(systemName: "play.fill").font(.system(size: Zoom.s * 20, weight: .bold)).foregroundStyle(.white)
               .frame(width: z(54), height: z(54)).plate(Circle())
           }
         }
         .contentShape(Rectangle())
         .onTapGesture { PhotoViewer.show(set.contains(url) ? set : [url], at: set.firstIndex(of: url) ?? 0) }
-        .help(store.videos[url] != nil ? "Click to play" : "Click to see it big")
-    } else if store.failed.contains(url) {
+        .help(slot.video != nil ? "Click to play" : "Click to see it big")
+    } else if slot.failed {
       Button { openLink(url) } label: { Label("Open the attachment", systemImage: "paperclip").font(.system(size: Zoom.s * 12, weight: .medium)) }
         .buttonStyle(.plain).foregroundStyle(.secondary)
     } else {
       RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(0.06)).frame(height: z(120))
-        .onAppear { store.want(url) }
+        .onAppear { Pictures.shared.want(url) }
     }
   }
 }
