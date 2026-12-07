@@ -94,6 +94,27 @@ enum OpenApp: String, CaseIterable, Identifiable {
   /// The apps on this Mac, looked up once.
   static let installed: [OpenApp] = allCases.filter { $0.appURL != nil }
 
+  /// The installed apps you have actually opened, most recently used first (Spotlight's last-used date). Perch
+  /// falls back only to these, so it never suggests an app you have never used just because it is installed.
+  static let used: [OpenApp] = {
+    if demo { return installed }
+    let dated = installed.compactMap { a -> (OpenApp, Date)? in
+      guard let u = a.appURL, let item = MDItemCreateWithURL(nil, u as CFURL),
+            let d = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date else { return nil }
+      return (a, d)
+    }
+    return dated.sorted { $0.1 > $1.1 }.map(\.0)
+  }()
+
+  /// A plain glyph for what a press does, in place of the app's own logo.
+  var symbol: String {
+    switch kind {
+    case .chat: return "bubble.left"
+    case .agent: return "terminal"
+    case .folder: return "folder"
+    }
+  }
+
   /// The app's own icon, loaded lazily per app (not all 9 eagerly on the first row).
   var icon: NSImage? {
     Self.urlLock.lock()
@@ -106,12 +127,12 @@ enum OpenApp: String, CaseIterable, Identifiable {
   }
 }
 
-/// Which app the button opens in. A choice of yours wins; with none, the first app on this Mac in the order above.
+/// Which app the button opens in. A choice of yours wins; with none, the app on this Mac you used last.
 @MainActor
 final class OpenPrefs: ObservableObject {
   static let shared = OpenPrefs()
   @Published private(set) var chosen: OpenApp? = UserDefaults.standard.string(forKey: "openIn").flatMap(OpenApp.init).flatMap { OpenApp.installed.contains($0) ? $0 : nil }
-  var app: OpenApp? { chosen ?? OpenApp.installed.first }
+  var app: OpenApp? { chosen ?? OpenApp.used.first }
   func choose(_ a: OpenApp) {
     chosen = a
     UserDefaults.standard.set(a.rawValue, forKey: "openIn")
@@ -182,10 +203,10 @@ struct OpenTarget: Equatable {
     case .agent: return place != nil && (session.map { $0.kind.enabled } ?? !AgentKind.onMac.isEmpty)
     }
   }
-  /// The app the button uses: your pick when it can open this, else the first that can.
+  /// The app the button uses: your pick when it can open this, else the app you used most recently that can.
   @MainActor func best(_ prefs: OpenPrefs) -> OpenApp? {
     if let a = prefs.app, can(a) { return a }
-    return OpenApp.installed.first(where: can)
+    return OpenApp.used.first(where: can)
   }
 }
 
@@ -264,11 +285,9 @@ struct RowOpenButton: View, Equatable {
 
   var body: some View {
     Button { if app == .t3 && target.chats.count > 1 { picking.v.toggle() } else { Opener.open(target, in: app) } } label: {
-      Group {
-        if let img = app.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() }
-        else { Image(systemName: "arrow.up.forward.app").resizable().scaledToFit().foregroundStyle(.secondary) }
-      }
-      .frame(width: z(size) * 0.78, height: z(size) * 0.78)
+      Image(systemName: app.symbol)
+      .font(.system(size: z(size) * 0.5, weight: .medium))
+      .foregroundStyle(h.v ? .primary : .secondary)
       .frame(width: z(size), height: z(size))
       .background(Circle().fill(Color.primary.opacity(glass ? 0 : (h.v ? 0.12 : 0))))
       .glass(Circle(), plain: Color.primary.opacity(0.08), on: glass)
