@@ -9,6 +9,7 @@ enum Feel {
     case approved      // a yes, yours or the reviewer's
     case blocked       // a review asks for changes
     case asked         // someone wants your review
+    case mission       // a Slack message became a mission card
     case news          // any other change of state
     case sent          // a link, a review or a message left
     case copied
@@ -26,6 +27,7 @@ enum Feel {
       case .approved: return ("Glass", 0.6)
       case .blocked: return ("Purr", 0.5)
       case .asked: return ("Ping", 0.3)
+      case .mission: return ("Blow", 0.32)
       case .news: return ("Tink", 0.3)
       case .sent: return ("Bottle", 0.32)
       case .copied: return ("Tink", 0.28)
@@ -40,7 +42,7 @@ enum Feel {
 
     var tap: NSHapticFeedbackManager.FeedbackPattern {
       switch self {
-      case .merged, .approved, .settled, .serverUp: return .levelChange
+      case .merged, .approved, .settled, .serverUp, .mission: return .levelChange
       case .step, .picked, .copied: return .alignment
       default: return .generic
       }
@@ -52,6 +54,7 @@ enum Feel {
       case .approved: return "Approved"
       case .blocked: return "Changes asked"
       case .asked: return "Review wanted"
+      case .mission: return "New mission"
       case .news: return "News"
       case .sent: return "Sent"
       case .copied: return "Copied"

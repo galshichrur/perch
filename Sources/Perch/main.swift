@@ -191,6 +191,32 @@ if CommandLine.arguments.contains("--asktest") {
   exit(0)
 }
 
+// `--missiontest` hands the AI a batch of Slack messages, the way missions would, and prints the cards it wrote.
+if CommandLine.arguments.contains("--missiontest") {
+  _ = NSApplication.shared
+  let msgs: [(String, String, String)] = [
+    ("Jess", "Direct message", "can you grab me an iced americano on your way in?? I'm so sleepy"),
+    ("Dana", "#engineering", "@Gal can you review my PR for the billing webhook when you get a sec? https://github.com/x/y/pull/88"),
+    ("Omer", "#general", "@channel lunch is here in the kitchen 🍕"),
+    ("Noa", "Direct message", "thanks!! that fixed it"),
+    ("Sam", "Direct message", "pleaseeeee look at the login bug, customers can't sign in on safari"),
+    ("Lior", "Group message", "who can send me the Q3 invoice pdf? need it for the accountant today"),
+    ("Maya", "#design", "@Gal quick q: do we want the empty state with the illustration or without?"),
+    ("Ron", "#random", "lol did anyone see the new apple ad"),
+  ]
+  let asks = msgs.enumerated().map { i, m in
+    Missions.Ask(n: i + 1, id: "\(i)", who: m.0, place: m.1, text: m.2, link: nil, at: Date())
+  }
+  Task { @MainActor in
+    let t = Date()
+    let cards = await Missions.cards(for: asks, me: "Gal")
+    print(String(format: "%.1fs via %@", Date().timeIntervalSince(t), Assistant.current?.name ?? "no AI"))
+    for c in cards { print("[\(c.icon.rawValue)] \(c.who): \(c.title) | \(c.line) | \(c.place)") }
+    exit(0)
+  }
+  dispatchMain()
+}
+
 // `--thinkframes <png>` draws the thinking dots, frame after frame, side by side, four times their size.
 if let i = CommandLine.arguments.firstIndex(of: "--thinkframes"), CommandLine.arguments.count > i + 1 {
   MainActor.assumeIsolated {

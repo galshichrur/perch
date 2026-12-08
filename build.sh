@@ -34,6 +34,8 @@ fi
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Perch"
 cp AppIcon.icns "$APP/Contents/Resources/"
+# The type of the Slack mission cards (SIL Open Font License, see Resources/Fonts/OFL.txt).
+cp -R Resources/Fonts "$APP/Contents/Resources/"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

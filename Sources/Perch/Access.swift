@@ -537,6 +537,10 @@ struct ConnectionsBody: View {
   @StateObject private var token = Box("")
   @StateObject private var channel = Box(UserDefaults.standard.string(forKey: "slackChannel") ?? "")
   @StateObject private var slackBad = Box(false)
+  @ObservedObject private var missions = Missions.shared
+  @StateObject private var missionsOpen = Box(false)
+  @StateObject private var missionToken = Box("")
+  @StateObject private var scopesCopied = Box(false)
   /// Open when Send reviews back was turned on with no agent connected: it asks for one first.
   @StateObject private var needsAgent = Box(CommandLine.arguments.contains("--needs-agent"))
   @StateObject private var connecting = Box(false)
@@ -555,6 +559,8 @@ struct ConnectionsBody: View {
         sendBack
         rule
         access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
+        rule
+        missionsRow
       }
       group("Agents", "Connecting one adds Perch's check to its own tools. Nothing else on this Mac changes.") {
         agents
@@ -659,6 +665,83 @@ struct ConnectionsBody: View {
         }
       }
       .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14))
+    }
+  }
+
+  /// Slack missions: a Slack message that asks something of you pops up as a GTA 6 quest card. Off until turned
+  /// on, and read-only: it needs Slack's read scopes, which the token for sending reviews does not have.
+  @ViewBuilder private var missionsRow: some View {
+    let ai = Assistant.current
+    let (who, how, state): (String, String, Connections.State) = {
+      switch missions.state {
+      case .off: return ("Off", "a Slack message that asks something of you pops up as a GTA quest", .off)
+      case .checking: return ("Checking", "reading who you are in Slack", .checking)
+      case .noToken: return ("Needs Slack", "paste a Slack token below", .warn)
+      case .needsScopes: return ("Needs read access", "add Slack's read scopes below", .warn)
+      case .broken(let why): return ("Slack said no", why, .warn)
+      case .watching(let n): return ("On", "reads \(n) conversations, read-only · " + (ai.map { "written by \($0.name)" } ?? "plain cards, no AI on"), .on)
+      }
+    }()
+    line(lead: ConnTile(icon: "flag.checkered", tint: Color(red: 0.87, green: 0.45, blue: 0.66), size: z(30)), name: "Slack missions",
+         who: who, how: how, since: nil, state: state,
+         isOn: Binding(get: { missions.state != .off }, set: { on in
+           guard on else { missions.setOn(false); Feel.play(.step); changed(); return }
+           Task {
+             guard await Asking.ask(.slack, key: "slack.missions", title: "Let Perch read your Slack?",
+                                    body: "With your own token, Perch reads new direct messages, group messages and channel messages that name you. It only reads: it never posts, reacts or marks anything read. \(ai?.name ?? "Your AI tool") on this Mac turns the ones that ask something of you into missions.",
+                                    allow: "Turn on") else { return }
+             missions.setOn(true); missionsOpen.v = true; Feel.play(.step); changed()
+           }
+         }),
+         open: missionsOpen.v) { missionsOpen.v.toggle() }
+    if missionsOpen.v {
+      VStack(alignment: .leading, spacing: z(10)) {
+        switch missions.state {
+        case .noToken, .needsScopes, .broken:
+          if case .needsScopes = missions.state, !missions.whoAmI.isEmpty {
+            Text("Connected as \(missions.whoAmI), but this token may only send. It needs to read too.")
+              .font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color).fixedSize(horizontal: false, vertical: true)
+          }
+          Linked(Missions.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          HStack(spacing: z(8)) {
+            Text(SlackRead.scopes.joined(separator: ", ")).font(.system(size: Zoom.s * 11.5, design: .monospaced))
+              .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: z(6))
+            Button(scopesCopied.v ? "Copied" : "Copy scopes") {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(SlackRead.scopes.joined(separator: ","), forType: .string)
+              scopesCopied.v = true; Feel.play(.copied)
+              DispatchQueue.main.asyncAfter(deadline: .now() + 2) { scopesCopied.v = false }
+            }
+          }
+          HStack(spacing: z(8)) {
+            SecureField("", text: $missionToken.v, prompt: Text("User token after reinstalling, xoxp-")).textFieldStyle(.roundedBorder)
+            Button("Check again") {
+              let t = missionToken.v.trimmingCharacters(in: .whitespacesAndNewlines)
+              if !t.isEmpty, t != (Secret.get("slack-token") ?? "") { Secret.save("slack-token", t); Since.mark("slack") }
+              missionToken.v = ""
+              missions.recheck(); model.load()
+            }
+            .buttonStyle(.borderedProminent).tint(.accentColor)
+          }
+        default:
+          EmptyView()
+        }
+        HStack(spacing: z(8)) {
+          Button("Show a sample") {
+            for (i, m) in Mission.samples.enumerated() {
+              DispatchQueue.main.asyncAfter(deadline: .now() + Double(i) * 0.6) {
+                MissionBoard.shared.post(Mission(id: m.id + "-\(Date().timeIntervalSince1970)", who: m.who, title: m.title, line: m.line,
+                                                 place: m.place, icon: m.icon, link: nil, at: m.at))
+              }
+            }
+          }
+          Button("Clear the cards") { MissionBoard.shared.closeAll() }
+        }
+        Text("Read-only. Perch never posts, reacts or marks anything read. It reads direct messages, group messages, and channel messages that name you, @here or @channel.")
+          .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      }
+      .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14)).frame(maxWidth: .infinity, alignment: .leading)
     }
   }
 

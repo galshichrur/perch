@@ -566,6 +566,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       }
       return
     }
+    if let i = args.firstIndex(of: "--missionshot"), args.count > i + 1 {
+      // Pops the sample Slack missions in the real stack at the bottom right and saves a picture of it.
+      Task { @MainActor in
+        for m in Mission.samples { MissionBoard.shared.post(m, sound: false); try? await Task.sleep(nanoseconds: 250_000_000) }
+        try? await Task.sleep(nanoseconds: 1_400_000_000)
+        typealias Fn = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+        if let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), let w = MissionBoard.shared.panel,
+           let shot = unsafeBitCast(sym, to: Fn.self)(.null, 1 << 3, UInt32(w.windowNumber), 1 << 0)?.takeRetainedValue(),
+           let png = NSBitmapImageRep(cgImage: shot).representation(using: .png, properties: [:]) {
+          try? png.write(to: URL(fileURLWithPath: args[i + 1]))
+          print("panel \(w.frame)")
+        } else if let v = MissionBoard.shared.panel?.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) {
+          // No screen recording permission: draw the panel's own view instead.
+          v.cacheDisplay(in: v.bounds, to: rep)
+          try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: args[i + 1]))
+          print("drawn \(v.bounds)")
+        } else {
+          print("no panel \(String(describing: MissionBoard.shared.panel?.frame)) shown \(MissionBoard.shared.shown.count)")
+        }
+        exit(0)
+      }
+      return
+    }
     if let i = args.firstIndex(of: "--onboardshot"), args.count > i + 1 {
       // A picture of each step of the welcome, drawn off screen. Nothing is saved and nothing sounds.
       Task { @MainActor in
@@ -1123,6 +1146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if !demo {
           self.giveLinksBack()
           self.prs.startPulse()
+          Missions.shared.start()
           Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true }
         }
       }
