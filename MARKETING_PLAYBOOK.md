@@ -41,8 +41,8 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 | Day | Channel | Story / Hook | Asset to Attach | Goal |
 |---|---|---|---|---|
-| **Day 1** | **X (Post #1)** + **Show HN** | Main launch: native Swift Mac finish line for agent PRs | `launch-video/renders/perch-launch-v2-1440p120.mp4` (on X) | First 100–500 stars + real feedback |
-| **Day 2** | **Reddit (`r/macapps`)** | Free MIT native Swift Mac menu bar PR reviewer | `perch-launch-v2-1440p120.mp4` | Mac power users + backlinks |
+| **Day 1** | **X (Post #1)** + **Show HN** | Main launch: native Swift Mac finish line for agent PRs | `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4` (on X) | First 100–500 stars + real feedback |
+| **Day 2** | **Reddit (`r/macapps`)** | Free MIT native Swift Mac menu bar PR reviewer | `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4` | Mac power users + backlinks |
 | **Day 3** | **Reddit (`r/ClaudeAI`, `r/ClaudeCode`)** | Workflow post: stopping agent PR chaos + Proof Card | `docs/img/proof-card.webp` | Core ICP (Claude Code users) |
 | **Day 5** | **X (Post #2)** + **HN / Lobste.rs** | "Green checks lie" (`/blog/green-is-not-proof/`) | `docs/img/proof-card.webp` | Bookmarks + DM shares |
 | **Day 7** | **X (Post #3)** + **`r/Swift`** + **HN** | "347× faster builds, 78× lower idle CPU" (`/blog/gemini-4-neon-347x-faster/`) | `docs/img/gemini-4-neon-scorecard.png` | Viral engineering reach |
@@ -55,7 +55,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 ## Ready-to-Post Drafts (Humanized & Audited per `x-humanizer` V3 + `x-algorithm`)
 
-### 1. X Launch Post #1 (Day 1 — Attach `launch-video/renders/perch-launch-v2-1440p120.mp4`)
+### 1. X Launch Post #1 (Day 1 — Attach `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4`)
 *Formula: X3/X6 Concrete Moment + Proof | Goal: DM shares + profile clicks + video dwell | Stay online 30 min after posting to reply to every comment.*
 
 **Tweet 1 (no link in main tweet — 249 chars):**
@@ -96,7 +96,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 ---
 
-### 3. Reddit Post — `r/macapps` (Day 2 — Attach `launch-video/renders/perch-launch-v2-1440p120.mp4`)
+### 3. Reddit Post — `r/macapps` (Day 2 — Attach `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4`)
 
 **Title:**
 > I built a free, open-source native Swift Mac menu bar app to review & merge GitHub PRs (0% idle CPU, zero Electron)
