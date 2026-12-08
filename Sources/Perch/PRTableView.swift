@@ -429,6 +429,8 @@ private final class PRTableCell: NSTableCellView {
   private var mergeStackRect: CGRect = .zero
   private var sharedOpenRect: CGRect = .zero
   private var thumbWarmedURL: String?
+  /// The pointer is on the open button: it draws lit. Its card opens on a press only.
+  private var openHot = false
 
   override var isFlipped: Bool { true }
   override var isOpaque: Bool { false }
@@ -448,6 +450,7 @@ private final class PRTableCell: NSTableCellView {
       thumbRect = .zero; actionRect = .zero; openRect = .zero
       stackLinkRect = .zero; mergeStackRect = .zero; sharedOpenRect = .zero
       thumbWarmedURL = nil
+      if openHot { openHot = false }
       needsDisplay = true
     }
   }
@@ -455,10 +458,26 @@ private final class PRTableCell: NSTableCellView {
   func setHovered(_ h: Bool) {
     guard hovered != h else { return }
     hovered = h
+    if !h, openHot { openHot = false }
     needsDisplay = true
   }
 
+  /// The open button under the pointer, if any: where it is and what it opens.
+  private func openButton(at pt: NSPoint) -> (CGRect, OpenTarget, OpenApp)? {
+    switch entry {
+    case .prRow(let d): if !openRect.isEmpty, openRect.contains(pt), !d.merged, let app = d.openApp, !d.openTarget.isEmpty { return (openRect, d.openTarget, app) }
+    case .groupHead(let d): if !sharedOpenRect.isEmpty, sharedOpenRect.contains(pt), let app = d.openApp, !d.openTarget.isEmpty { return (sharedOpenRect, d.openTarget, app) }
+    default: break
+    }
+    return nil
+  }
+
   func pointerMoved(to pt: NSPoint) {
+    if openButton(at: pt) != nil {
+      if !openHot { openHot = true; needsDisplay = true }
+    } else if openHot {
+      openHot = false; needsDisplay = true
+    }
     guard case .prRow(let d) = entry, !thumbRect.isEmpty, thumbRect.contains(pt) else { return }
     let first = d.pr.videos.isEmpty ? (d.pr.media.firstIndex(of: d.pr.imageURL ?? "") ?? 0) : 0
     let u = d.pr.media.indices.contains(first) ? d.pr.media[first] : ""
@@ -489,11 +508,7 @@ private final class PRTableCell: NSTableCellView {
       nav.folded[d.key] = d.open
     case .groupHead(let d):
       if !sharedOpenRect.isEmpty, sharedOpenRect.contains(pt), let app = d.openApp, !d.openTarget.isEmpty {
-        if app == .t3 && d.openTarget.chats.count > 1 {
-          popChatMenu(d.openTarget, at: sharedOpenRect)
-        } else {
-          Opener.open(d.openTarget, in: app)
-        }
+        OpenCardPopover.shared.toggle(self, rect: sharedOpenRect, target: d.openTarget, app: app)
         return
       }
       if !mergeStackRect.isEmpty, mergeStackRect.contains(pt) {
@@ -514,11 +529,7 @@ private final class PRTableCell: NSTableCellView {
       }
     case .prRow(let d):
       if !openRect.isEmpty, openRect.contains(pt), !d.merged, let app = d.openApp, !d.openTarget.isEmpty {
-        if app == .t3 && d.openTarget.chats.count > 1 {
-          popChatMenu(d.openTarget, at: openRect)
-        } else {
-          Opener.open(d.openTarget, in: app)
-        }
+        OpenCardPopover.shared.toggle(self, rect: openRect, target: d.openTarget, app: app)
         return
       }
       if !actionRect.isEmpty, actionRect.contains(pt), !d.merged {
@@ -542,17 +553,6 @@ private final class PRTableCell: NSTableCellView {
     case .closedEmpty:
       break
     }
-  }
-
-  private func popChatMenu(_ target: OpenTarget, at rect: CGRect) {
-    let m = NSMenu()
-    for c in target.chats.prefix(8) {
-      let item = NSMenuItem(title: c.title + (c.working ? " •" : ""), action: #selector(doMenuAction(_:)), keyEquivalent: "")
-      item.target = self
-      item.representedObject = { Opener.open(target, in: .t3, chat: c) } as () -> Void
-      m.addItem(item)
-    }
-    m.popUp(positioning: nil, at: NSPoint(x: rect.minX, y: rect.maxY + 4), in: self)
   }
 
   func contextMenu(at pt: NSPoint) -> NSMenu? {
@@ -781,7 +781,7 @@ private final class PRTableCell: NSTableCellView {
 
     if !d.sharedChats.isEmpty, let app = d.openApp, !d.openTarget.isEmpty {
       let sz = z(24)
-      let rect = CGRect(x: rx - sz, y: y0 + (h - sz) / 2, width: sz, height: sz)
+      let rect = CGRect(x: rx - Self.openWidth(sz), y: y0 + (h - sz) / 2, width: Self.openWidth(sz), height: sz)
       sharedOpenRect = rect
       drawOpenAppIcon(app: app, target: d.openTarget, in: rect)
       rx = rect.minX - z(8)
@@ -893,7 +893,7 @@ private final class PRTableCell: NSTableCellView {
     // 3. Right side (laid out right-to-left so title takes exact remaining space)
     if !d.merged, let app = d.openApp, !d.openTarget.isEmpty {
       let sz = z(roomy ? 26 : 22)
-      let rect = CGRect(x: rx - sz, y: midY - sz / 2, width: sz, height: sz)
+      let rect = CGRect(x: rx - Self.openWidth(sz), y: midY - sz / 2, width: Self.openWidth(sz), height: sz)
       openRect = rect
       drawOpenAppIcon(app: app, target: d.openTarget, in: rect)
       rx = rect.minX - z(11)
@@ -1046,14 +1046,25 @@ private final class PRTableCell: NSTableCellView {
     }
   }
 
+  /// How wide the open button is for a given height: a circle.
+  private static func openWidth(_ h: CGFloat) -> CGFloat { h }
+
+  /// The open button, drawn the way `RowOpenButton` looks: one quiet glyph. Under the pointer it darkens and sits
+  /// on a soft circle.
   private func drawOpenAppIcon(app: OpenApp, target: OpenTarget, in rect: CGRect) {
-    let iconSize = rect.width * 0.78
-    let ir = CGRect(x: rect.midX - iconSize / 2, y: rect.midY - iconSize / 2, width: iconSize, height: iconSize)
-    if let img = app.icon {
-      img.draw(in: ir, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: [.interpolation: NSNumber(value: NSImageInterpolation.high.rawValue)])
+    let hot = openHot
+    let h = rect.height
+    if hot {
+      NSColor.labelColor.withAlphaComponent(0.1).setFill()
+      NSBezierPath(roundedRect: rect, xRadius: h / 2, yRadius: h / 2).fill()
+    }
+    let st = PRListStyleCache.current
+    let tint: NSColor = hot ? .labelColor : .secondaryLabelColor
+    if let glyph = st.symbol(app.symbol, size: h * 0.5, weight: .regular, tint: tint, tag: hot ? "open-hot" : "open") {
+      glyph.draw(in: CGRect(x: rect.midX - glyph.size.width / 2, y: rect.midY - glyph.size.height / 2, width: glyph.size.width, height: glyph.size.height))
     }
     if target.working {
-      let ds = z(7)
+      let ds = z(6)
       let dr = CGRect(x: rect.maxX - ds, y: rect.minY, width: ds, height: ds)
       NSColor.controlAccentColor.setFill()
       NSBezierPath(ovalIn: dr).fill()

@@ -109,7 +109,7 @@ enum OpenApp: String, CaseIterable, Identifiable {
   /// A plain glyph for what a press does, in place of the app's own logo.
   var symbol: String {
     switch kind {
-    case .chat: return "bubble.left"
+    case .chat: return "ellipsis.bubble"
     case .agent: return "terminal"
     case .folder: return "folder"
     }
@@ -270,46 +270,256 @@ enum Opener {
   private static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }
 
+/// The open card of one row's button. It opens on a press only, never on hover, and one card is open at a time
+/// across the whole app.
+@MainActor
+final class HoverCard: ObservableObject {
+  @Published var shown = false
+  private static weak var current: HoverCard?
+
+  func close() { if shown { shown = false } }
+  /// A press: the card opens at once, or closes if it is already open.
+  func toggle() {
+    if shown { shown = false; return }
+    if let other = Self.current, other !== self { other.close() }
+    Self.current = self
+    shown = true
+  }
+}
+
 /// Pure value-driven open button with zero `@ObservedObject` subscriptions, preserving `PRRow: Equatable`.
+/// At rest it is one quiet glyph. A press opens a card to its right (or wherever there is room) that names the app
+/// the pull request was built in and lists every way back into that work. Nothing opens until you pick a line of the card.
 struct RowOpenButton: View, Equatable {
   let target: OpenTarget
   let app: OpenApp
   var size: CGFloat = 24
   var glass = false
-  @StateObject private var picking = Box(false)
+  @StateObject private var card = HoverCard()
   @StateObject private var h = Box(false)
 
   static func == (a: RowOpenButton, b: RowOpenButton) -> Bool {
     a.target == b.target && a.app == b.app && a.size == b.size && a.glass == b.glass
   }
 
+  /// The other apps that can open it: only ones you use, and never the chat app (its chats are listed by name).
+  private var others: [OpenApp] { OpenApp.used.filter { $0.kind != .chat && target.can($0) } }
+
   var body: some View {
-    Button { if app == .t3 && target.chats.count > 1 { picking.v.toggle() } else { Opener.open(target, in: app) } } label: {
-      Image(systemName: app.symbol)
-      .font(.system(size: z(size) * 0.5, weight: .medium))
-      .foregroundStyle(h.v ? .primary : .secondary)
+    let on = h.v || card.shown
+    Button { card.toggle() } label: {
+      Image(systemName: app.symbol).font(.system(size: z(size) * 0.5, weight: .regular))
+      .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
       .frame(width: z(size), height: z(size))
-      .background(Circle().fill(Color.primary.opacity(glass ? 0 : (h.v ? 0.12 : 0))))
+      .background(Circle().fill(Color.primary.opacity(glass ? 0 : (on ? 0.1 : 0))))
       .glass(Circle(), plain: Color.primary.opacity(0.08), on: glass)
       .overlay(alignment: .topTrailing) {
-        if target.working { Circle().fill(Color.accentColor).frame(width: z(7), height: z(7)).overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)) }
+        if target.working {
+          Circle().fill(Color.accentColor).frame(width: z(6), height: z(6))
+            .overlay(Circle().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5)).offset(x: z(1), y: z(-1))
+        }
       }
       .contentShape(Circle())
+      .animation(.spring(response: 0.26, dampingFraction: 0.72), value: on)
     }
     .buttonStyle(Press())
     .onHover { Hover.set(h, $0) }
-    .help(openHelp(target, app))
     .contextMenu { openMenu(target) }
-    .popover(isPresented: $picking.v, arrowEdge: .bottom) { openChatList(target) { picking.v = false } }
+    // The right first: the card then sits beside the row instead of over the rows under it. AppKit moves it to
+    // another side by itself when the screen has no room on the right.
+    .popover(isPresented: $card.shown, arrowEdge: .trailing) {
+      OpenCard(target: target, first: app, others: others) { card.close() }
+    }
   }
 }
 
-private func openHelp(_ t: OpenTarget, _ app: OpenApp) -> String {
-  var s = "Open in \(app.name)"
-  if app.kind == .chat, t.chats.count == 1 { s += ": " + t.chats[0].title }
-  else if app.kind == .agent, let w = t.session { s += ": resumes \(w.kind.title)" + (w.title.isEmpty ? "" : ", \"\(w.title)\"") }
-  if t.working { s += " (working now)" }
-  return s + ". Right-click for other apps"
+/// The open card. On top, where the pull request was built. Under it, the chats that wrote it, the working one
+/// first, then the other ways in. Every line is a button across its whole width.
+private struct OpenCard: View {
+  let target: OpenTarget
+  let first: OpenApp
+  let others: [OpenApp]
+  let dismiss: () -> Void
+  @StateObject private var arrived = Box(false)
+
+  private var chats: [Chat] { Array(target.chats.prefix(8)) }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      header.padding(.horizontal, z(8)).padding(.top, z(6)).padding(.bottom, z(8))
+      if !chats.isEmpty || !others.isEmpty { rule }
+      VStack(alignment: .leading, spacing: z(1)) {
+        ForEach(Array(chats.enumerated()), id: \.element.id) { i, c in
+          CardRow(title: c.title.isEmpty ? "Untitled chat" : c.title, detail: c.working ? "Working" : ago(c.updated), live: c.working,
+                  primary: first.kind == .chat && i == 0) {
+            Circle().fill(c.working ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: z(6), height: z(6))
+          } action: { dismiss(); Opener.open(target, in: .t3, chat: c) }
+          .modifier(Arrive(on: arrived.v, index: i))
+        }
+        if target.chats.count > 8 {
+          Text("\(target.chats.count - 8) more").font(.system(size: Zoom.s * 11)).foregroundStyle(.tertiary)
+            .padding(.horizontal, z(8)).padding(.vertical, z(3))
+        }
+        if !chats.isEmpty && !others.isEmpty { rule.padding(.vertical, z(4)) }
+        ForEach(Array(others.enumerated()), id: \.element) { i, a in
+          CardRow(title: label(a), detail: a.name, live: false, primary: a == first) {
+            Image(systemName: a.symbol).font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
+          } action: { dismiss(); Opener.open(target, in: a) }
+          .modifier(Arrive(on: arrived.v, index: chats.count + i))
+        }
+      }
+      .padding(.top, z(4))
+    }
+    .padding(z(6))
+    .frame(minWidth: z(260), idealWidth: z(300), maxWidth: z(360), alignment: .leading)
+    .onAppear {
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { arrived.v = true }
+      else { withAnimation(.spring(response: 0.34, dampingFraction: 0.8)) { arrived.v = true } }
+    }
+  }
+
+  private var rule: some View { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.horizontal, z(6)) }
+
+  /// Where it was built: the app's own icon here, and only here, with its name in words.
+  private var header: some View {
+    HStack(spacing: z(9)) {
+      Group {
+        if !target.chats.isEmpty, let img = OpenApp.t3.icon { Image(nsImage: img).resizable().interpolation(.high).scaledToFit() }
+        else {
+          Image(systemName: target.session != nil ? "terminal" : "folder").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(Color.primary.opacity(0.07)))
+        }
+      }
+      .frame(width: z(28), height: z(28))
+      VStack(alignment: .leading, spacing: z(1)) {
+        Text(built).font(.system(size: Zoom.s * 13, weight: .semibold)).lineLimit(1)
+        HStack(spacing: z(5)) {
+          if target.working { Circle().fill(Color.accentColor).frame(width: z(6), height: z(6)) }
+          Text(facts).font(.system(size: Zoom.s * 11.5)).foregroundStyle(target.working ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary)).lineLimit(1).truncationMode(.middle)
+        }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var built: String {
+    if !target.chats.isEmpty { return "Built in T3 Code" }
+    if let s = target.session { return "Built with " + s.kind.title }
+    return "Checked out on this Mac"
+  }
+
+  private var facts: String {
+    if !target.chats.isEmpty {
+      let n = target.chats.count == 1 ? "1 chat" : "\(target.chats.count) chats"
+      return target.working ? "Working now · " + n : n + " · last touched " + agoWords(target.chats.map(\.updated).max() ?? .distantPast)
+    }
+    if let s = target.session {
+      if s.live { return "Working now" }
+      return s.title.isEmpty ? "Last touched " + agoWords(s.updated) : s.title
+    }
+    return target.place.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+  }
+
+  private func label(_ a: OpenApp) -> String {
+    switch a.kind {
+    case .agent: return "Resume " + (target.session?.kind.title ?? AgentKind.onMac.first?.title ?? "the agent")
+    case .folder: return "Open the folder"
+    case .chat: return "Open the chat"
+    }
+  }
+}
+
+/// The same card for the list, which is drawn by hand in AppKit and has no SwiftUI button to hang a popover on.
+/// It opens on a press of the open button only, never on hover, to the right of the button when there is room.
+/// A click anywhere else closes it, and there is only ever one.
+@MainActor
+final class OpenCardPopover: NSObject, NSPopoverDelegate {
+  static let shared = OpenCardPopover()
+  private var popover: NSPopover?
+  private weak var anchor: NSView?
+  private var target = OpenTarget()
+  /// When the card last closed by itself, and whose it was. The click on its own button closes it first, so that
+  /// same click must not open it again.
+  private var shut: (view: NSView?, target: OpenTarget, at: Date)?
+
+  /// A press on the button: the card opens at once, or closes if it is this button's card that is open.
+  func toggle(_ view: NSView, rect: CGRect, target: OpenTarget, app: OpenApp) {
+    if popover?.isShown == true, anchor === view, self.target == target { close(); return }
+    if let s = shut, s.view === view, s.target == target, Date().timeIntervalSince(s.at) < 0.3 { shut = nil; return }
+    anchor = view; self.target = target
+    show(view, rect: rect, target: target, app: app)
+  }
+
+  func close() {
+    popover?.close(); popover = nil
+    anchor = nil
+  }
+
+  private func show(_ view: NSView, rect: CGRect, target: OpenTarget, app: OpenApp) {
+    popover?.close()
+    let others = OpenApp.used.filter { $0.kind != .chat && target.can($0) }
+    let card = OpenCard(target: target, first: app, others: others) { [weak self] in self?.close() }
+    let host = NSHostingController(rootView: card)
+    host.sizingOptions = .preferredContentSize
+    let p = NSPopover()
+    p.contentViewController = host
+    p.behavior = .transient
+    p.animates = true
+    p.delegate = self
+    // The right first, beside the row. AppKit moves it to another side by itself when the screen has no room there.
+    p.show(relativeTo: rect, of: view, preferredEdge: .maxX)
+    popover = p
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard let p = notification.object as? NSPopover, p === popover else { return }
+    shut = (anchor, target, Date())
+    popover = nil; anchor = nil
+  }
+}
+
+/// Lines of the card come in one after the other, a few points up into place.
+private struct Arrive: ViewModifier {
+  let on: Bool
+  let index: Int
+  func body(content: Content) -> some View {
+    content.opacity(on ? 1 : 0).offset(y: on ? 0 : z(5))
+      .animation(.spring(response: 0.34, dampingFraction: 0.8).delay(Double(min(index, 8)) * 0.028), value: on)
+  }
+}
+
+/// One line of the card: the whole width is the button, and it lights up under the pointer. The line a plain
+/// press of the button opens keeps its arrow showing, so the card also teaches what the button does.
+private struct CardRow<Mark: View>: View {
+  let title: String
+  let detail: String
+  let live: Bool
+  var primary = false
+  @ViewBuilder let mark: () -> Mark
+  let action: () -> Void
+  @StateObject private var h = Box(false)
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: z(8)) {
+        mark().frame(width: z(16))
+        Text(title).font(.system(size: Zoom.s * 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+        Spacer(minLength: z(10))
+        Text(detail).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit())
+          .foregroundStyle(live ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.tertiary)).lineLimit(1).fixedSize()
+        Image(systemName: "arrow.up.forward").font(.system(size: Zoom.s * 9.5, weight: .bold))
+          .foregroundStyle(h.v ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
+          .opacity(h.v || primary ? 1 : 0).offset(x: h.v ? z(1) : 0, y: h.v ? z(-1) : 0)
+      }
+      .padding(.horizontal, z(8)).frame(height: z(30))
+      .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(Color.primary.opacity(h.v ? 0.09 : 0)))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(Press())
+    .onHover { h.v = $0 }
+    .animation(.easeOut(duration: 0.12), value: h.v)
+  }
 }
 
 @MainActor @ViewBuilder private func openMenu(_ t: OpenTarget) -> some View {
@@ -322,24 +532,6 @@ private func openHelp(_ t: OpenTarget, _ app: OpenApp) -> String {
   }
   Divider()
   Button("Choose the Default App…") { SetupView.open(.connections) }
-}
-
-@MainActor private func openChatList(_ t: OpenTarget, dismiss: @escaping () -> Void) -> some View {
-  VStack(alignment: .leading, spacing: 0) {
-    ForEach(t.chats.prefix(8)) { c in
-      Button { dismiss(); Opener.open(t, in: .t3, chat: c) } label: {
-        HStack(spacing: z(8)) {
-          Circle().fill(c.working ? Color.accentColor : Color.secondary.opacity(0.35)).frame(width: z(6), height: z(6))
-          Text(c.title).font(.system(size: Zoom.s * 12.5, weight: .medium)).lineLimit(1)
-          Spacer(minLength: z(8))
-          Text(ago(c.updated)).font(.system(size: Zoom.s * 11, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
-        }
-        .padding(.horizontal, z(10)).frame(height: z(30)).contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-    }
-  }
-  .padding(z(6)).frame(minWidth: z(240), maxWidth: z(360))
 }
 
 /// The one button: the icon of the app it opens in. A press opens the work there; a right-click lists the other
