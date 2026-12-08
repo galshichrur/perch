@@ -9,13 +9,16 @@ enum Updater {
   static let releases = "https://github.com/galshichrur/perch/releases/latest"
   static var current: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
 
+  /// A build made by `./build.sh dev`. It stays as built: it never looks for a newer one by itself.
+  static var dev: Bool { Bundle.main.object(forInfoDictionaryKey: "PerchDev") as? Bool == true }
+
   private static var staged: URL?     // a checked newer app, waiting for a good moment
   private static var busy = false
   private static var timer: Timer?
   private static var windowVisible: () -> Bool = { true }
 
   static func start(windowVisible: @escaping () -> Bool) {
-    guard Bundle.main.bundlePath.hasSuffix(".app") else { return }
+    guard Bundle.main.bundlePath.hasSuffix(".app"), !dev else { return }
     self.windowVisible = windowVisible
     Task { try? await Task.sleep(nanoseconds: 15_000_000_000); _ = await check() }
     // Every hour while awake. The timer stands still while the Mac sleeps, so waking up checks too,

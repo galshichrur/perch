@@ -4,6 +4,8 @@
 #   ./build.sh              fast incremental single-arch release build -> dist/Perch.app
 #   ./build.sh --universal  universal (arm64 + x86_64) build + dist/Perch.zip
 #   ./build.sh install      also put it in ~/Applications and start it
+#   ./build.sh dev          the development loop: build, install and start a build marked "-dev" that never
+#                           updates itself. Same app id, so settings, sign-ins and permissions stay as they are.
 #
 # Needs the Xcode Command Line Tools (xcode-select --install). No Xcode.
 set -euo pipefail
@@ -13,10 +15,12 @@ APP="dist/Perch.app"
 
 UNIVERSAL=0
 INSTALL=0
+DEV=0
 for arg in "$@"; do
   case "$arg" in
     --universal) UNIVERSAL=1 ;;
     install) INSTALL=1 ;;
+    dev) INSTALL=1; DEV=1 ;;
   esac
 done
 
@@ -30,6 +34,12 @@ else
   BIN="$("./scripts/fast_build.sh" --release | tail -n 1)"
 fi
 [[ -x "$BIN" ]] || { echo "Build failed" >&2; exit 1; }
+DEV_KEY=""
+if [[ "$DEV" -eq 1 ]]; then
+  VERSION="$VERSION-dev"
+  # Read by Updater: a development build must not be swapped for the published one behind your back.
+  DEV_KEY="<key>PerchDev</key><true/>"
+fi
 
 rm -rf dist && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Perch"
@@ -60,6 +70,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticTermination</key><false/>
   <key>NSSupportsSuddenTermination</key><false/>
+  $DEV_KEY
 </dict></plist>
 PLIST
 
@@ -91,5 +102,5 @@ if [[ "$INSTALL" -eq 1 ]]; then
   else
     open "$HOME/Applications/Perch.app"
   fi
-  echo "Installed and started ~/Applications/Perch.app"
+  echo "Installed and started ~/Applications/Perch.app ($VERSION)"
 fi
