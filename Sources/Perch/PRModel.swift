@@ -1851,8 +1851,10 @@ extension Notification.Name { static let merged = Notification.Name("merged"); s
 /// Slack is reached with the user's own token and nothing else: Perch never opens or drives the Slack app.
 enum Slack {
   /// The channel's id, taken from a pasted channel link or a bare id.
-  static var channel: String? {
-    let raw = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
+  static var channel: String? { id(in: UserDefaults.standard.string(forKey: "slackChannel") ?? "") }
+
+  /// A channel's id in a pasted link or a bare id.
+  static func id(in raw: String) -> String? {
     guard let r = raw.range(of: #"[CDG][A-Z0-9]{8,}"#, options: .regularExpression) else { return nil }
     return String(raw[r])
   }
@@ -1901,7 +1903,7 @@ enum Slack {
   }
 
   /// Written from what Slack shows today. Markdown, so the page is a link to press.
-  static let steps = "1. Open [api.slack.com/apps](https://api.slack.com/apps), press Create New App, then From scratch. Name it Perch and pick your workspace.\n2. Open OAuth & Permissions. Under User Token Scopes, add chat:write.\n3. Press Install to Workspace, then Allow. Copy the User OAuth Token (xoxp-) and paste it here.\n4. In Slack, right-click the channel for reviews, choose Copy link, and paste it here."
+  static let steps = "Easiest: Settings, Connections, Slack, Connect Slack. It walks you through it. By hand: at [api.slack.com/apps](https://api.slack.com/apps) press Create New App, From a manifest, and paste Perch's JSON from that card. Install it, then paste the User OAuth Token (xoxp-) and the channel link here."
   /// Slack's error codes, in words.
   static func plain(_ code: String) -> String {
     switch code {

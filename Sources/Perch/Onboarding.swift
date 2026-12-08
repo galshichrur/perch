@@ -381,10 +381,14 @@ struct OnboardView: View {
         }
         big("Add a project folder", "plus") { m.addFolder() }
       }
-      extra("paperplane.fill", "Slack", "Perch posts a pull request to your review channel as you.\n" + Slack.steps) {
-        HStack(spacing: 8) {
-          slot { SecureField("", text: $m.token, prompt: Text("User token (xoxp-)")).textFieldStyle(.plain).font(.system(size: 12.5)) }
-          slot { TextField("", text: $m.channel, prompt: Text("Channel link")).textFieldStyle(.plain).font(.system(size: 12.5)) }
+      extra("paperplane.fill", "Slack", slack ? "Connected. Perch posts a pull request to your review channel as you."
+                                              : "Perch posts a pull request to your review channel as you. Four short steps, nothing to pick.") {
+        Button(slack ? "Connect again" : "Connect Slack") {
+          Task {
+            guard await SlackSetup.start() else { return }
+            m.token = Secret.get("slack-token") ?? ""
+            m.channel = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
+          }
         }
       }
       extra("power", "Open at login", "Perch waits quietly in the menu bar and tells you when a review comes in.") {

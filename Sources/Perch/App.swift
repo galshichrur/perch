@@ -1680,6 +1680,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else { print("FAIL: no picture") }
         exit(0)
       }
+      // `--slackcard <step>` takes the picture of the card that connects Slack, at step 1 to 4.
+      if let i = args.firstIndex(of: "--slackcard") {
+        let n = max(0, min(3, (Int(args.count > i + 1 ? args[i + 1] : "1") ?? 1) - 1))
+        let f = SlackFlow(step: n, who: n >= 2 ? SlackSetup.Who(name: "mira", team: "Acme", missing: []) : nil,
+                          channel: n == 3 ? "https://acme.slack.com/archives/C0CC56N7YUW" : "")
+        if n == 0, args.contains("--json") { f.showJSON = true }
+        if n == 2 { f.token = "xoxp-0000000000-0000000000" }
+        let h = NSHostingView(rootView: SlackConnectCard(f).padding(30).background(deskColor))
+        let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 520, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        w.contentView = h
+        w.orderFrontRegardless()
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        w.setContentSize(h.fittingSize)
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let rep = h.bitmapImageRepForCachingDisplay(in: h.bounds)!
+        h.cacheDisplay(in: h.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: file))
+        exit(0)
+      }
       // `--signin` takes the picture of the card that signs in to GitHub, with a code on it.
       if args.contains("--signin") {
         let m = Onboard(still: true); m.code = "7F2A-9KD4"; m.busy = "Waiting for GitHub"

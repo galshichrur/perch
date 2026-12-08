@@ -55,6 +55,11 @@ struct AccessTile: View {
   }
 }
 
+extension Notification.Name {
+  /// Slack was connected or disconnected, so what shows its channel reads it again.
+  static let slackChanged = Notification.Name("perch.slackChanged")
+}
+
 // MARK: - Asking
 
 /// A small card in the middle of the screen that says what Perch is about to do, before it does it.
@@ -97,11 +102,13 @@ enum Asking {
 
   /// Any card of the same kind, for a question with more to it than yes or no. True when it was answered with its
   /// main button, which calls `Asking.finish(true)`. Esc and the other button are false.
-  static func card<V: View>(_ view: V, width: CGFloat) async -> Bool {
+  /// With `stays`, the card stays on screen while you work in another app, for steps you take in the browser.
+  static func card<V: View>(_ view: V, width: CGFloat, stays: Bool = false) async -> Bool {
     await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
       finish(false)
       answer = { c.resume(returning: $0) }
       present(view, width: width)
+      if stays { panel?.hidesOnDeactivate = false }
     }
   }
 
@@ -138,12 +145,36 @@ enum Asking {
     Feel.play(.step)
   }
 
+  /// The open card grows or shrinks to what it shows now, its top edge where it was.
+  static func refit() {
+    DispatchQueue.main.async {
+      // The card's view keeps no size of its own while it is shown, so it is measured with its size turned on.
+      guard let p = panel, let v = p.contentView as? Measured else { return }
+      let h = v.measure()
+      guard h > 60, abs(h - p.frame.height) > 1 else { return }
+      var f = p.frame
+      f.origin.y += f.height - h; f.size.height = h
+      p.setFrame(f, display: true, animate: true)
+    }
+  }
+
   static func finish(_ ok: Bool) {
     guard let a = answer else { return }
     answer = nil
     panel?.orderOut(nil)
     panel = nil
     a(ok)
+  }
+}
+
+/// A hosting view that can say how tall its content wants to be now.
+@MainActor protocol Measured { func measure() -> CGFloat }
+extension NSHostingView: Measured {
+  func measure() -> CGFloat {
+    let was = sizingOptions
+    sizingOptions = [.intrinsicContentSize]
+    defer { sizingOptions = was }
+    return ceil(fittingSize.height)
   }
 }
 
@@ -443,6 +474,19 @@ final class Connections: ObservableObject {
 
   // MARK: Slack
 
+  /// The guided card: Slack's create page with Perch's app filled in, then the token, then the channel.
+  func guideSlack() {
+    Task {
+      guard await SlackSetup.start() else { return }
+      rows[.slack] = Row(who: "Checking", state: .checking)
+      open = .slack
+      changed()
+      NotificationCenter.default.post(name: .slackChanged, object: nil)
+      Missions.shared.recheck()
+      rows[.slack] = await slack()
+    }
+  }
+
   /// Saves the token and the channel at once. False when the channel link is not one.
   func connectSlack(token: String, channel: String) -> Bool {
     let t = token.trimmingCharacters(in: .whitespacesAndNewlines), c = channel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -482,17 +526,19 @@ final class Connections: ObservableObject {
     switch (a, on) {
     case (.github, true): connectGitHub()
     case (.github, false): signOut(active)
-    case (.slack, true): open = .slack
+    case (.slack, true): open = .slack; guideSlack()
     case (.slack, false):
       Task {
         guard await Asking.confirm(AccessTile(access: .slack, size: 40), title: "Disconnect Slack?",
-                                   body: "Perch deletes its Slack token from this Mac and stops posting. You can paste a new one any time.",
+                                   body: "Perch deletes its Slack token and channel from this Mac and stops posting. You can connect again any time.",
                                    action: "Disconnect") else { return }
         now {
           Secret.save("slack-token", "")
           Since.clear("slack")
           UserDefaults.standard.removeObject(forKey: "slackChannel")
           for k in UserDefaults.standard.dictionaryRepresentation().keys where k.hasPrefix("allowed.slack.") { UserDefaults.standard.removeObject(forKey: k) }
+          NotificationCenter.default.post(name: .slackChanged, object: nil)
+          Missions.shared.recheck()
         }
       }
     case (.ai, true):
@@ -539,8 +585,6 @@ struct ConnectionsBody: View {
   @StateObject private var slackBad = Box(false)
   @ObservedObject private var missions = Missions.shared
   @StateObject private var missionsOpen = Box(false)
-  @StateObject private var missionToken = Box("")
-  @StateObject private var scopesCopied = Box(false)
   /// Open when Send reviews back was turned on with no agent connected: it asks for one first.
   @StateObject private var needsAgent = Box(CommandLine.arguments.contains("--needs-agent"))
   @StateObject private var connecting = Box(false)
@@ -579,6 +623,9 @@ struct ConnectionsBody: View {
     .toggleStyle(.switch).tint(Status.approved.color)
     .onAppear { model.changed = changed; model.load() }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.load() }
+    .onReceive(NotificationCenter.default.publisher(for: .slackChanged)) { _ in
+      channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""; slackBad.v = false
+    }
   }
 
   private var rule: some View { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.leading, z(58)) }
@@ -702,28 +749,9 @@ struct ConnectionsBody: View {
             Text("Connected as \(missions.whoAmI), but this token may only send. It needs to read too.")
               .font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color).fixedSize(horizontal: false, vertical: true)
           }
-          Linked(Missions.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-          HStack(spacing: z(8)) {
-            Text(SlackRead.scopes.joined(separator: ", ")).font(.system(size: Zoom.s * 11.5, design: .monospaced))
-              .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: z(6))
-            Button(scopesCopied.v ? "Copied" : "Copy scopes") {
-              NSPasteboard.general.clearContents()
-              NSPasteboard.general.setString(SlackRead.scopes.joined(separator: ","), forType: .string)
-              scopesCopied.v = true; Feel.play(.copied)
-              DispatchQueue.main.asyncAfter(deadline: .now() + 2) { scopesCopied.v = false }
-            }
-          }
-          HStack(spacing: z(8)) {
-            SecureField("", text: $missionToken.v, prompt: Text("User token after reinstalling, xoxp-")).textFieldStyle(.roundedBorder)
-            Button("Check again") {
-              let t = missionToken.v.trimmingCharacters(in: .whitespacesAndNewlines)
-              if !t.isEmpty, t != (Secret.get("slack-token") ?? "") { Secret.save("slack-token", t); Since.mark("slack") }
-              missionToken.v = ""
-              missions.recheck(); model.load()
-            }
-            .buttonStyle(.borderedProminent).tint(.accentColor)
-          }
+          Text("Connect Slack again: the app Perch writes for you can read too.")
+            .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
         default:
           EmptyView()
         }
@@ -824,19 +852,21 @@ struct ConnectionsBody: View {
 
   @ViewBuilder private var slackPanel: some View {
     let has = (Secret.get("slack-token") ?? "") != ""
-    HStack(spacing: z(10)) {
-      SecureField("", text: $token.v, prompt: Text(has ? "Token saved. Paste a new one to replace it" : "User token, xoxp-")).textFieldStyle(.roundedBorder)
-    }
-    TextField("", text: $channel.v, prompt: Text("Channel link: right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
-    HStack(spacing: z(10)) {
-      Button(has ? "Save" : "Connect") {
-        slackBad.v = !model.connectSlack(token: token.v, channel: channel.v)
-        if !slackBad.v { token.v = "" }
+    if has {
+      TextField("", text: $channel.v, prompt: Text("Channel link: right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
+      HStack(spacing: z(10)) {
+        Button("Save channel") {
+          slackBad.v = !model.connectSlack(token: "", channel: channel.v)
+        }
+        .buttonStyle(.borderedProminent).tint(.accentColor)
+        Button("Connect again") { model.guideSlack() }
+        if slackBad.v { Text("That is not a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
       }
-      .buttonStyle(.borderedProminent).tint(.accentColor)
-      if slackBad.v { Text("Needs a token and a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
+    } else {
+      Text("Four short steps in Slack. Perch writes the app for you, so there is nothing to pick.")
+        .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
     }
-    Linked(Slack.steps).font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
   }
 
   @ViewBuilder private var aiPanel: some View {

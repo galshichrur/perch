@@ -486,8 +486,6 @@ final class Missions: ObservableObject {
 
   static var isOn: Bool { UserDefaults.standard.bool(forKey: "missions") }
 
-  /// Written from what Slack shows today. Markdown, so the page is a link to press.
-  static let steps = "1. Open [api.slack.com/apps](https://api.slack.com/apps) and pick the Perch app you made for Slack, or press Create New App, From scratch.\n2. Open OAuth & Permissions. Under User Token Scopes, add the read scopes below.\n3. Press Reinstall to Workspace, then Allow. If the User OAuth Token (xoxp-) changed, paste it here."
 
   private var loop: Task<Void, Never>?
   private var me: SlackRead.Me?
