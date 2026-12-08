@@ -1,6 +1,6 @@
 # Pricing — Perch
 
-Last updated: 2026-12-07
+Last updated: 2026-12-08
 Current version: 2.3.0
 
 ## Free & Open Source (Only Tier)

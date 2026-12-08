@@ -656,6 +656,30 @@ SIMPLE = [
 
 POSTS = [
   dict(
+    slug="gta-6-missions-at-work", date="2026-12-08", title="I played GTA 6 all weekend. So I turned my Slack into GTA missions.",
+    desc="Monday came and Slack was full of side quests with none of the fun. Now every message that asks something of me pops up as a GTA 6 mission, and I just play all day.",
+    blocks=[
+      ("p", "I played GTA 6 all weekend. Friday night to Sunday night. One shower. Zero regrets."),
+      ("p", "In GTA, someone texts you \"Pleaseeeeeee\" and you get this:"),
+      ("img", "gta-6-quest.webp", 1100, 540, "A GTA 6 side quest card: Pickup her dry cleaning. Jess will appreciate this. Pleaseeeeeee. Hudson Street.", "GTA 6. Jess wants her dry cleaning. You drive across the map for it and feel like a hero. (Screenshot: Rockstar Games.)"),
+      ("p", "A pink card. A heart. A little pin on the map. You have never wanted to pick up dry cleaning more in your life."),
+      ("p", "Then Monday came. Slack had the exact same messages. \"Can you review my PR?\" \"pleaseeeee look at the login bug.\" Same energy as Jess. But no pink card. No heart. Just a red badge and a sinking feeling."),
+      ("p", "So I did the reasonable thing. I put GTA 6 in my work."),
+      ("h2", "Slack missions"),
+      ("img", "perch-slack-missions.webp", 1100, 1130, "Three Perch mission cards stacked in the corner of a Mac screen: Bring Jess coffee, Review Dana's PR, Fix the login bug.", "Perch, Monday morning. Same messages. Now they are quests."),
+      ("p", "Perch reads my Slack now. When someone asks me for something, a quest card slides into the bottom right corner of my Mac. Same pink line. Same tall capitals. Same <b>+&#9829; Dana will appreciate this</b>. Where the game shows how far away the quest is, Perch shows how long ago they asked. That number is how guilty I should feel."),
+      ("p", "The AI already on my Mac (Claude Code, Codex or Gemini) reads each message and writes the card in the game's voice. \"Can you review my PR for the billing webhook when you get a sec?\" becomes <b>REVIEW DANA'S PR</b>. \"pleaseeeee\" stays \"pleaseeeee\". That part was not up for discussion."),
+      ("p", "It also skips the boring ones. \"lunch is here\" is not a quest. \"thanks!!\" is not a quest. In my tests it threw out every one of them."),
+      ("h2", "The fine print, in GTA terms"),
+      ("ul", ["<b>It only looks.</b> Perch can read Slack and nothing else. It cannot post, react or mark a message read. Those parts of Slack are not in its code at all.",
+              "<b>Only quests for you.</b> Direct messages, group messages, and channel messages that tag you or @here. Not all of #random.",
+              "<b>Three on screen.</b> The newest sits at the bottom with a NEW QUEST tag. The X closes one. A click opens the message in Slack.",
+              "<b>Off until you say so.</b> Settings, Connections, Slack missions."]),
+      ("h2", "Results"),
+      ("p", "I have not worked since. I just play. My coworkers think I got faster at replying. I did not get faster. I just really want the heart."),
+      ("p", "Slack missions ship in the next Perch update. <a href=\"../install/\">Install Perch</a>, turn it on, and press <b>Show a sample</b> if your coworkers are quiet today. The code is on <a href=\"https://github.com/galshichrur/perch\">GitHub</a>."),
+    ]),
+  dict(
     slug="gemini-4-neon-347x-faster", date="2026-12-07", title="I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.",
     desc="I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.",
     blocks=[
@@ -876,11 +900,18 @@ def _windows():
            _dot(764, 78, 6) + _dot(784, 78, 6) + _dot(804, 78, 6)
 def _emerge():
     return _dot(600, 220, 150, .1) + _dot(600, 220, 105, .16) + _dot(600, 220, 64, .28) + _dot(600, 220, 30)
+def _quest():
+    # A map pin with a heart: the mark of a side quest.
+    return '<path d="M600 118a62 62 0 0 1 62 62c0 46-62 130-62 130s-62-84-62-130a62 62 0 0 1 62-62z" fill="#fff"/>' + \
+           '<circle cx="600" cy="178" r="22" fill="#dd72a8"/>' + \
+           '<path d="M672 120c-8-14-30-10-30 6 0 14 30 30 30 30s30-16 30-30c0-16-22-20-30-6z" fill="#fff" fill-opacity=".85"/>' + \
+           _line("M520 330a94 30 0 0 0 160 0", ".6", 6)
 def _nine():
     os = [1, .55, .3, .55, 1, 1, .3, .55, 1]
     return "".join(_dot(510 + (i % 3) * 90, 130 + (i // 3) * 90, 24, o) for i, o in enumerate(os))
 # Flat grounds in the site's own colours, a white drawing on each.
 BANNERS = {
+    "gta-6-missions-at-work": ("#dd72a8", _quest),
     "gemini-4-neon-347x-faster": ("#1f9d68", _speed),
     "how-to-build-with-agents": ("#4f7fe6", _loop),
     "green-is-not-proof": ("#4caf66", _checks),

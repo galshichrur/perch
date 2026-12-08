@@ -6,7 +6,14 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Sun, 06 Dec 2026 22:58:39 +0000</lastBuildDate>
+  <lastBuildDate>Tue, 08 Dec 2026 17:15:03 +0000</lastBuildDate>
+  <item>
+    <title>I played GTA 6 all weekend. So I turned my Slack into GTA missions.</title>
+    <link>https://perchgit.com/blog/gta-6-missions-at-work/</link>
+    <guid isPermaLink="true">https://perchgit.com/blog/gta-6-missions-at-work/</guid>
+    <pubDate>Tue, 08 Dec 2026 12:00:00 +0000</pubDate>
+    <description>Monday came and Slack was full of side quests with none of the fun. Now every message that asks something of me pops up as a GTA 6 mission, and I just play all day.</description>
+  </item>
   <item>
     <title>I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.</title>
     <link>https://perchgit.com/blog/gemini-4-neon-347x-faster/</link>

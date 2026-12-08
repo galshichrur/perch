@@ -20,11 +20,11 @@
 - [Changelog](https://perchgit.com/changelog/): every release, newest first
 
 ## Blog
+- [I played GTA 6 all weekend. So I turned my Slack into GTA missions.](https://perchgit.com/blog/gta-6-missions-at-work/) (2026-12-08): Monday came and Slack was full of side quests with none of the fun. Now every message that asks something of me pops up as a GTA 6 mission, and I just play all day.
 - [I let Gemini 4 Neon loose on my native Mac app. Builds got 347x faster and idle CPU dropped 78x.](https://perchgit.com/blog/gemini-4-neon-347x-faster/) (2026-12-07): I thought my 20,500-line native Swift app was already fast. Then I gave Gemini 4 Neon a profiler, hard millisecond budgets, and a keep-or-revert loop.
 - [How to build with AI agents, the short version](https://perchgit.com/blog/how-to-build-with-agents/) (2026-12-05): Accept all, babysit or run a swarm? The people who build these tools agree on a fourth way. Here it is in five rules, with the tools for each part.
 - [The checks were green. The pull request was still wrong.](https://perchgit.com/blog/green-is-not-proof/) (2026-12-05): Perch 2.0.2 reads every pull request for what a green check hides, gives you five seconds to take a merge back, and closes the loop with the agent that wrote it.
 - [No, AI did not break encryption this week](https://perchgit.com/blog/post-quantum-in-plain-words/) (2026-12-05): A short, calm read of this week's post-quantum news: what happened, what it means, and why Perch users have nothing to do.
-- [Perch 1.6: an app, a quick look and a menu bar sheet](https://perchgit.com/blog/perch-1-6/) (2026-12-03): Perch 1.6 splits one window into three views that each do one job: the app, a quick look on Option-Space, and a small sheet under the menu bar.
 
 ## Facts
 - Platform: macOS 14 or later, universal binary (Apple silicon and Intel). Not available for Windows or Linux.
