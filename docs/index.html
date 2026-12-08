@@ -83,7 +83,7 @@ if(document.prerendering)document.addEventListener("prerenderingchange",init,{on
 main>section.fin{width:auto;max-width:none;margin:var(--gap) var(--gap) 0}
 .fin-in{position:relative;overflow:hidden;border-radius:var(--r);background:#121316;padding:clamp(4.5rem,11vh,8rem) var(--in) clamp(2.5rem,5vw,4rem);isolation:isolate;color:var(--blue)}
 .fin-in::before{content:"";position:absolute;inset:0;z-index:-1;background:radial-gradient(circle,#ffffff24 1px,#0000 1.7px) 0 0/22px 22px;-webkit-mask:radial-gradient(75% 60% at 50% 38%,#000 0,#0000 100%);mask:radial-gradient(80% 70% at 50% 45%,#000 0,#0000 100%)}
-/* the backdrop: Perch's four status colors as slow color fields, and many lanes that meet at one finish line */
+/* the backdrop: Perch's four status colors as slow color fields, */
 .fin-sky{position:absolute;inset:0;z-index:-2;overflow:hidden;pointer-events:none}
 .fin-sky i{position:absolute;border-radius:50%;background:radial-gradient(closest-side,var(--c),#0000);mix-blend-mode:screen;opacity:.42;transition:opacity 1.2s var(--ease),scale 1.2s var(--ease);animation:fin-drift 26s ease-in-out infinite alternate}
 .fin-sky i:nth-child(1){--c:var(--blue);width:62%;aspect-ratio:1;left:-14%;top:18%}
@@ -93,26 +93,24 @@ main>section.fin{width:auto;max-width:none;margin:var(--gap) var(--gap) 0}
 .fin-sky i:nth-child(5){--c:var(--red);width:34%;aspect-ratio:1;left:4%;bottom:-8%;animation-duration:27s;animation-delay:-20s;opacity:.26}
 .fin-in[data-s="0"] .fin-sky i:nth-child(1),.fin-in[data-s="1"] .fin-sky i:nth-child(1),.fin-in[data-s="2"] .fin-sky i:nth-child(3),.fin-in[data-s="3"] .fin-sky i:nth-child(4){opacity:.7;scale:1.12}
 @keyframes fin-drift{to{translate:6% -5%;scale:1.08}}
-.fin-lanes{position:absolute;inset:0;width:100%;height:100%}
-.fin-lanes path{fill:none;stroke:url(#fin-lane);stroke-width:1.2;vector-effect:non-scaling-stroke}
 .fin-in{background:#0e0f13}
 .fin-in::after{content:"";position:absolute;left:0;right:0;top:0;height:1px;background:linear-gradient(90deg,#0000,#ffffff26,#0000)}
 .fin-tx{text-align:center}
 .fin-tx h2{font-size:clamp(2rem,3.9vw,3.6rem);letter-spacing:-.035em;line-height:1.1;margin:0;color:#fff;text-wrap:balance;text-shadow:0 1px 30px #05080c99}
 .fin-tx h2 u{text-decoration:none;background:linear-gradient(#fff,#fff) 0 100%/100% .09em no-repeat;padding-bottom:.08em}
 .fin-tx .sub{font-size:clamp(1.0625rem,1.3vw,1.25rem);line-height:1.45;max-width:38rem;margin:1rem auto 0;color:#ffffffd1;text-wrap:pretty}
-.fin-steps{list-style:none;margin:clamp(2rem,4vw,3rem) auto clamp(1.5rem,3vw,2.25rem);padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.5rem;max-width:68rem}
-.fin-steps button{all:unset;box-sizing:border-box;cursor:pointer;display:flex;gap:.7rem;width:100%;height:100%;padding:.85rem 1rem;border-radius:1rem;background:#0c1016a6;-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);box-shadow:inset 0 0 0 1px #ffffff14;color:#ffffff9e;transition:background .35s,color .35s,box-shadow .35s}
-.fin-steps [aria-pressed=false]:hover{color:#fff;background:#ffffff0f}
+.fin-steps{list-style:none;margin:clamp(2rem,4vw,2.75rem) auto clamp(2rem,4vw,3rem);padding:0;display:flex;justify-content:center;gap:clamp(.25rem,1.5vw,1rem)}
+.fin-steps button{all:unset;box-sizing:border-box;position:relative;cursor:pointer;display:flex;align-items:center;gap:.5rem;padding:.6rem .9rem;border-radius:999px;color:#ffffff80;font-weight:500;font-size:.9375rem;white-space:nowrap;transition:color .4s,background .4s}
+.fin-steps button:hover{color:#ffffffd9}
 .fin-steps button:focus-visible{box-shadow:inset 0 0 0 2px var(--blue)}
-.fin-steps i{flex:none;width:.55rem;height:.55rem;margin-top:.42rem;border-radius:50%;background:currentColor;opacity:.6;transition:background .35s,opacity .35s}
-.fin-steps span{display:flex;flex-direction:column;gap:.2rem;min-width:0}
-.fin-steps b{font-weight:600;font-size:.9375rem;line-height:1.3}
-.fin-steps small{font-size:.8125rem;line-height:1.35;opacity:.75}
-.fin-steps .done i{background:var(--green);opacity:1}
-.fin-steps [aria-pressed=true]{background:#fff;color:#18181a;box-shadow:none}
-.fin-steps [aria-pressed=true] i{background:var(--blue);opacity:1}
-.fin-steps li:last-child [aria-pressed=true] i{background:var(--green)}
+.fin-steps .i{width:1.1rem;height:1.1rem;margin:0}
+.fin-steps u{position:absolute;left:.9rem;right:.9rem;bottom:.2rem;height:2px;border-radius:2px;background:#ffffff1f;overflow:hidden;opacity:0;transition:opacity .4s}
+.fin-steps u::after{content:"";position:absolute;inset:0;background:#fff;transform-origin:0 50%;transform:scaleX(0)}
+.fin-steps [aria-pressed=true]{color:#fff;background:#ffffff14}
+.fin-steps [aria-pressed=true] u{opacity:1}
+.fin-steps [aria-pressed=true] u::after{animation:fin-fill var(--d,3.2s) linear forwards}
+.fin-in.held .fin-steps u::after{animation:none;transform:none}
+@keyframes fin-fill{to{transform:scaleX(1)}}
 .fin-view{perspective:1800px;perspective-origin:50% 0}
 .fin-stage{position:relative;max-width:68rem;margin:0 auto;padding:0 0 clamp(3rem,7vw,5.5rem);transform-origin:50% 0;transform:rotateX(calc(var(--p,0)*26deg)) scale(calc(1 - var(--p,0)*.08));will-change:transform}
 .fin-win{margin:0;border-radius:.9rem;overflow:hidden;box-shadow:0 0 0 1px #ffffff1f,0 30px 80px -20px #000d,0 8px 24px #0008}
@@ -128,9 +126,8 @@ main>section.fin{width:auto;max-width:none;margin:var(--gap) var(--gap) 0}
 .fin-perch figcaption{position:absolute;left:.2rem;bottom:calc(100% + .6rem);display:flex;align-items:center;gap:.45rem;font-size:.8125rem;font-weight:600;color:#fff;text-shadow:0 1px 12px #000}
 .fin-perch figcaption img{border-radius:.25rem}
 
-@media (max-width:62rem){.fin-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:40rem){main>section.fin{margin:var(--gap) 0 0}.fin-in{border-radius:0;padding-left:16px;padding-right:16px}
-.fin-steps small{display:none}.fin-steps button{padding:.7rem .8rem}
+.fin-steps{gap:.1rem}.fin-steps button{padding:.55rem .7rem}.fin-steps [aria-pressed=false] span{display:none}
 .fin-t3{width:100%}.fin-bar{height:1.4rem}.fin-bar span{display:none}
 .fin-perch{position:relative;bottom:auto;width:84%;margin:-10% 0 0 auto}.fin-stage{padding-bottom:1.5rem}}
 @media (prefers-reduced-motion:reduce){.fin-shots img,.fin-steps button,.fin-sky i{transition:none;animation:none}.fin-stage{transform:none}}
@@ -220,12 +217,12 @@ main>section.fin{width:auto;max-width:none;margin:var(--gap) var(--gap) 0}
 
 <section id="loop" class="fin">
   <div class="fin-in rv">
-    <div class="fin-sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><svg class="fin-lanes" viewBox="0 0 100 100" preserveAspectRatio="none"><defs><linearGradient id="fin-lane" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".45" stop-color="#fff" stop-opacity=".07"/><stop offset="1" stop-color="#fff" stop-opacity=".2"/></linearGradient></defs><path d="M-8.0 -4 C-8.0 42,50 58,50 104"/><path d="M1.7 -4 C1.7 42,50 58,50 104"/><path d="M11.3 -4 C11.3 42,50 58,50 104"/><path d="M21.0 -4 C21.0 42,50 58,50 104"/><path d="M30.7 -4 C30.7 42,50 58,50 104"/><path d="M40.3 -4 C40.3 42,50 58,50 104"/><path d="M50.0 -4 C50.0 42,50 58,50 104"/><path d="M59.7 -4 C59.7 42,50 58,50 104"/><path d="M69.3 -4 C69.3 42,50 58,50 104"/><path d="M79.0 -4 C79.0 42,50 58,50 104"/><path d="M88.7 -4 C88.7 42,50 58,50 104"/><path d="M98.3 -4 C98.3 42,50 58,50 104"/><path d="M108.0 -4 C108.0 42,50 58,50 104"/></svg></div>
+    <div class="fin-sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
     <div class="fin-tx">
       <h2>Many chats. One <u>finish line</u>.</h2>
       <p class="sub">Every chat opens a pull request. Every review goes back to the chat that wrote it. You decide what ships.</p>
     </div>
-    <ol class="fin-steps" aria-label="The loop, step by step"><li><button type="button" aria-pressed="true" data-i="0"><i></i><span><b>Chats write</b><small>Three chats in T3 Code, each on its own task.</small></span></button></li><li><button type="button" aria-pressed="false" data-i="1"><i></i><span><b>Pull requests open</b><small>Each chat opens its pull request. Perch lists them.</small></span></button></li><li><button type="button" aria-pressed="false" data-i="2"><i></i><span><b>Reviews go back</b><small>Perch sends the review to the chat that wrote it.</small></span></button></li><li><button type="button" aria-pressed="false" data-i="3"><i></i><span><b>You merge</b><small>The chat fixed it. Approved, ready for you.</small></span></button></li></ol>
+    <ol class="fin-steps" aria-label="The loop, step by step"><li><button type="button" aria-pressed="true" data-i="0"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H10l-6 4.5z"/></svg><span>Chats write</span><u></u></button></li><li><button type="button" aria-pressed="false" data-i="1"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.2"/><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><path d="M6 8.2v7.6M18 15.8V10a3 3 0 0 0-3-3h-4m2.5-2.5L11 7l2.5 2.5"/></svg><span>PRs open</span><u></u></button></li><li><button type="button" aria-pressed="false" data-i="2"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg><span>Reviews go back</span><u></u></button></li><li><button type="button" aria-pressed="false" data-i="3"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg><span>You merge</span><u></u></button></li></ol>
     <div class="fin-view"><div class="fin-stage" data-i="0">
       <figure class="fin-win fin-t3"><div class="fin-bar" aria-hidden="true"><i></i><i></i><i></i><span>T3 Code</span></div><div class="fin-shots"><img src="img/loop/t3-0.webp" width="1600" height="1013" loading="lazy" decoding="async" alt="T3 Code with three chats in the billing project. Claude is working on: Add a CSV export to the billing page, with a test." class=on><img src="img/loop/t3-1.webp" width="1600" height="1013" loading="lazy" decoding="async" alt="T3 Code: Claude finished the CSV export, its tests pass, and it opened pull request #412."><img src="img/loop/t3-2.webp" width="1600" height="1013" loading="lazy" decoding="async" alt="T3 Code: Perch sent the reviewer's message on #412 back into the chat, and Claude is working on it."><img src="img/loop/t3-3.webp" width="1600" height="1013" loading="lazy" decoding="async" alt="T3 Code: Claude named the export file by month, all four tests pass, and it pushed to #412."></div></figure>
       <figure class="fin-win fin-perch"><div class="fin-shots"><img src="img/loop/perch-0.webp" width="1040" height="480" loading="lazy" decoding="async" alt="Perch lists two pull requests waiting for review: #413 and #414." class=on><img src="img/loop/perch-1.webp" width="1040" height="480" loading="lazy" decoding="async" alt="Perch now lists #412 Export invoices as CSV, waiting for review, above #413 and #414."><img src="img/loop/perch-2.webp" width="1040" height="480" loading="lazy" decoding="async" alt="Perch shows #412 in red, Name the export file by month, sent back to its chat. #413 is approved."><img src="img/loop/perch-3.webp" width="1040" height="480" loading="lazy" decoding="async" alt="Perch shows #412 approved and #413 approved, ready to merge."></div><figcaption><img src="img/icon-128.png" width="16" height="16" alt="">Perch</figcaption></figure>
@@ -552,11 +549,11 @@ if(lookSec){
 /* the loop: real T3 Code and Perch frames, four moments. Plays while in view; a tap on a step holds it there. */
 (function(){var sec=document.getElementById("loop");if(!sec)return;
   var box=sec.querySelector(".fin-in"),st=sec.querySelector(".fin-stage"),bs=sec.querySelectorAll(".fin-steps button"),wins=sec.querySelectorAll(".fin-shots"),cur=0,timer=0,held=false,seen=false;
-  function show(n){cur=n;st.dataset.i=n;box.dataset.s=n;
-    bs.forEach(function(b,k){b.setAttribute("aria-pressed",k===n?"true":"false");b.classList.toggle("done",k<n)});
+  function show(n){cur=n;st.dataset.i=n;box.dataset.s=n;box.style.setProperty("--d",(n===bs.length-1?4.2:3.2)+"s");
+    bs.forEach(function(b,k){b.setAttribute("aria-pressed",k===n?"true":"false")});
     wins.forEach(function(w){w.querySelectorAll("img").forEach(function(im,k){im.classList.toggle("on",k===n)})})}
   function tick(){clearTimeout(timer);if(held||still)return;timer=setTimeout(function(){show((cur+1)%bs.length);tick()},cur===bs.length-1?4200:3200)}
-  bs.forEach(function(b,k){b.addEventListener("click",function(){held=true;clearTimeout(timer);show(k)})});
+  bs.forEach(function(b,k){b.addEventListener("click",function(){held=true;box.classList.add("held");clearTimeout(timer);show(k)})});
   /* the windows lie back and stand up as they scroll in, like a screen on a desk */
   if(!still){var raf=0;function tilt(){raf=0;var r=st.getBoundingClientRect(),h=innerHeight,p=(r.top-h*.18)/(h*.72);st.style.setProperty("--p",(p<0?0:p>1?1:p).toFixed(3))}
     function ask(){if(!raf)raf=requestAnimationFrame(tilt)}addEventListener("scroll",ask,{passive:true});addEventListener("resize",ask);tilt()}
