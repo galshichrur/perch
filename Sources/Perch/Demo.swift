@@ -54,6 +54,34 @@ extension PRStore {
       loadDemoAsks()
       return
     }
+    // `--loop <step>` is the site's "Many chats. One finish line." scene: three T3 Code chats in acme/billing and
+    // the pull requests they open, at four moments: chats write, #412 opens, its review goes back, it is ready to merge.
+    if let i = args.firstIndex(of: "--loop"), args.count > i + 1, let step = Int(args[i + 1]) {
+      let m = 1.0 / 60
+      func one(_ id: Int, _ title: String, _ line: String, _ status: Status, note: String = "", rounds r: [(Double, Status)] = [], pending: Double? = nil) {
+        add(id, title, status, note: note, group: 1, kind: .group, name: "Billing", rounds: r, pending: pending, sent: pending.map { $0 / 2 })
+        list[list.count - 1].repo = "acme/billing"; list[list.count - 1].url = "https://github.com/acme/billing/pull/\(id)"; list[list.count - 1].short = line
+      }
+      if step >= 1 {
+        one(412, "Export invoices as CSV", "A CSV of the month's invoices, with a test",
+            step == 1 ? .unreviewed : step == 2 ? .blocked : .approved, note: step == 2 ? "Name the export file by month" : "",
+            rounds: step == 2 ? [(1 * m, .blocked)] : step == 3 ? [(9 * m, .blocked), (1 * m, .approved)] : [], pending: step == 1 ? 1 * m : nil)
+      }
+      one(413, "Add passkey sign-in to login", "Sign in with a passkey, next to the password",
+          step >= 2 ? .approved : .unreviewed, rounds: step >= 2 ? [(4 * m, .approved)] : [], pending: step < 2 ? 6 * m : nil)
+      one(414, "Retry failed webhooks with backoff", "Three tries, 1s, 2s and 4s apart",
+          step >= 3 ? .waiting : .unreviewed, note: step >= 3 ? "Reviewer signs off on the backoff" : "", rounds: step >= 3 ? [(3 * m, .waiting)] : [], pending: step < 3 ? 8 * m : nil)
+      for i in list.indices { Self.dressFacts(&list[i]) }
+      colorGroups(&list)
+      prs = list
+      chats[412] = [Chat(id: "l1", title: "Add Billing Page CSV Export", updated: now, working: step == 0 || step == 2, archived: false)]
+      chats[413] = [Chat(id: "l2", title: "Add Passkey Sign-In to Login", updated: now.addingTimeInterval(-540), working: false, archived: false)]
+      chats[414] = [Chat(id: "l3", title: "Retry Failed Webhooks with Backoff", updated: now.addingTimeInterval(-480), working: false, archived: false)]
+      if step >= 2 { relayed["412|r0"] = now.addingTimeInterval(-40) }
+      updated = now
+      error = nil
+      return
+    }
     // `--story` puts one pull request first: built by one agent, sent back twice by another, and now waiting for a person.
     if CommandLine.arguments.contains("--story") {
       add(442, "Queue edits while offline", .waiting, note: "A human's yes", group: 9, kind: .other, name: "On their own",
