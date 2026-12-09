@@ -964,8 +964,6 @@ struct DetailHead: View {
   var guideSeen: Set<String> = []
   var openSpot: (Guide.Spot) -> Void = { _ in }
   var openFile: (String) -> Void = { _ in }
-  @StateObject private var open = Box(false)
-
   private var state: (label: String, color: Color, icon: String) {
     if d?.state == "MERGED" { return ("Merged", merged, "arrow.triangle.merge") }
     if d?.state == "CLOSED" { return ("Closed", .gray, "xmark") }
@@ -996,13 +994,20 @@ struct DetailHead: View {
     VStack(alignment: .leading, spacing: z(14)) {
       Text(title).font(.system(size: Zoom.s * 26, weight: .bold, design: .rounded)).lineSpacing(1)
         .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-      if d != nil || pr != nil { HeadMeta(pr: pr, d: d).padding(.top, z(-6)) }
+      // One line on what it does: the guide's when there is one, or else the short line from the list.
+      if let sub = [guide?.gist ?? "", pr?.short ?? ""].first(where: { !$0.isEmpty }) {
+        Text(sub).font(.system(size: Zoom.s * 15.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .textSelection(.enabled).padding(.top, z(-8))
+      }
+      if d != nil || pr != nil { HeadMeta(pr: pr, d: d).padding(.top, z(-4)) }
       // Its pictures first: for most pull requests they say more than any line of text.
       if let media = pr?.media, !media.isEmpty { PictureStrip(urls: fullMedia ? media : Array(media.prefix(6))) }
       // One line: where it stands. The color is the state's own.
       HStack(spacing: z(8)) {
         Circle().fill(pr?.conflicting == true || pr?.ciFailed == true ? Status.blocked.color : state.color).frame(width: z(9), height: z(9))
         Text(words).font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
+        Spacer(minLength: z(10))
+        if let pr, !pr.labels.isEmpty { LabelChips(pr: pr) }
       }
       if let pr, live {
         HStack(spacing: z(10)) {
@@ -1012,10 +1017,10 @@ struct DetailHead: View {
         .padding(.top, z(2))
         if pr.kind == .stack { StackStrip(store: store, pr: pr) }
         // What there is to know before a merge, on the left; who reviews it and its labels beside it.
-        VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
-          .padding(.top, z(4))
+        board(pr).padding(.top, z(4))
       }
-      more
+      // A closed pull request has no review tile above: its reviewers show here.
+      if pr == nil, let r = d?.reviewers, !r.isEmpty { ScrollView(.horizontal, showsIndicators: false) { ReviewersRow(reviewers: r) } }
     }
     .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(10))
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1024,7 +1029,8 @@ struct DetailHead: View {
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
       Vitals(store: store, pr: pr, d: d, p: p, proof: store.proof(pr.id), hasGuide: guide != nil)
-      if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, tint: tint, open: openSpot, openFile: openFile) }
+      if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, tint: tint, gist: false, open: openSpot, openFile: openFile) }
+      history(pr)
       if let since = sinceWords {
         Label(since, systemImage: "clock.arrow.circlepath").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
           .padding(.leading, z(4))
@@ -1073,33 +1079,15 @@ struct DetailHead: View {
     }
   }
 
-  /// The rest of what is known about it, folded away: the branches, the size, who reviews it and every review so far.
-  @ViewBuilder private var more: some View {
-    if d != nil || pr != nil {
-      VStack(alignment: .leading, spacing: z(10)) {
-        Button { Feel.play(.step); withAnimation(.snappy(duration: 0.2)) { open.v.toggle() } } label: {
-          HStack(spacing: z(5)) {
-            Image(systemName: "chevron.right").font(.system(size: Zoom.s * 8.5, weight: .bold)).rotationEffect(.degrees(open.v ? 90 : 0))
-            Text("Details").font(.system(size: Zoom.s * 12.5, weight: .medium))
-          }
-          .foregroundStyle(.secondary).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        if open.v {
-          VStack(alignment: .leading, spacing: z(10)) {
-            if let d, d.commitCount > 0 {
-              Text(d.commitCount == 1 ? "1 commit" : "\(d.commitCount) commits").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary)
-            }
-            if let line = pr?.short, !line.isEmpty { Text(line).font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
-            // A closed pull request has no review area above: its reviewers show here.
-            if pr == nil, let r = d?.reviewers, !r.isEmpty { ScrollView(.horizontal, showsIndicators: false) { ReviewersRow(reviewers: r) } }
-            if let pr, !pr.rounds.isEmpty || pr.pendingSince != nil {
-              ScrollView(.horizontal, showsIndicators: false) { RoundsStrip(pr: pr, store: store, all: true) }.defaultScrollAnchor(.trailing)
-            }
-          }
-          .transition(.opacity)
-        }
+  /// Every review so far, oldest first, when there was more than one. A dot opens that review.
+  @ViewBuilder private func history(_ pr: PR) -> some View {
+    if pr.rounds.count > 1 || (pr.pendingSince != nil && !pr.rounds.isEmpty) {
+      HStack(spacing: z(10)) {
+        Text("Reviews so far").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
+        ScrollView(.horizontal, showsIndicators: false) { RoundsStrip(pr: pr, store: store, all: true) }.defaultScrollAnchor(.trailing).fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 0)
       }
+      .padding(.leading, z(4))
     }
   }
 }
@@ -1111,20 +1099,39 @@ struct StackStrip: View {
 
   var body: some View {
     let mates = store.list(of: pr).filter { $0.group == pr.group }
-    HStack(spacing: z(6)) {
-      Text(pr.groupName).font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.secondary)
-      ForEach(mates) { m in
-        Button { if m.id != pr.id { store.open(m.id) } } label: {
-          Circle().fill(m.dot).frame(width: z(19), height: z(19))
-            .overlay(Text("\(m.order)").font(.system(size: Zoom.s * 10, weight: .bold).monospacedDigit()).foregroundStyle(.white))
-            .opacity(m.id == pr.id ? 1 : 0.55)
-            .padding(z(2.5))
-            .overlay(Circle().strokeBorder(Color.primary.opacity(m.id == pr.id ? 0.85 : 0), lineWidth: 1.5))
-        }
-        .buttonStyle(.plain).help("#\(String(m.number)) \(m.title)")
+    let named = mates.count <= 6
+    VStack(alignment: .leading, spacing: z(9)) {
+      HStack(spacing: z(6)) {
+        Image(systemName: "square.stack.3d.up.fill").font(.system(size: Zoom.s * 10.5, weight: .semibold))
+        Text(pr.groupName).font(.system(size: Zoom.s * 11.5, weight: .medium))
+        Spacer(minLength: z(6))
+        Text("\(pr.order) of \(mates.count) in this stack").font(.system(size: Zoom.s * 11.5).monospacedDigit())
       }
-      Text("\(pr.order) of \(mates.count)").font(.system(size: Zoom.s * 11).monospacedDigit()).foregroundStyle(.secondary)
+      .foregroundStyle(.secondary)
+      HStack(spacing: z(6)) {
+        ForEach(mates) { m in
+          let here = m.id == pr.id
+          Button { if !here { Feel.play(.step); store.open(m.id) } } label: {
+            HStack(spacing: z(7)) {
+              Circle().fill(m.dot).frame(width: z(18), height: z(18))
+                .overlay(Text("\(m.order)").font(.system(size: Zoom.s * 10, weight: .bold).monospacedDigit()).foregroundStyle(.white))
+              if named {
+                Text(m.title).font(.system(size: Zoom.s * 12, weight: here ? .semibold : .regular)).foregroundStyle(here ? .primary : .secondary).lineLimit(1)
+                Spacer(minLength: 0)
+              }
+            }
+            .padding(.horizontal, z(7)).frame(height: z(30)).frame(maxWidth: named ? .infinity : nil, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(Color.primary.opacity(here ? 0.11 : 0.04)))
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).help("#\(String(m.number)) \(m.title)" + (here ? " (this one)" : ""))
+        }
+        if !named { Spacer(minLength: 0) }
+      }
     }
+    .padding(z(12))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
   }
 }
 
@@ -1648,30 +1655,23 @@ struct DiffBlocks: View {
   }
 }
 
-/// Beside the merge board: who reviews it and what each said, then its labels.
-struct SideFacts: View {
+/// Its labels, each in its GitHub color.
+struct LabelChips: View {
   let pr: PR
-  let d: PRDetail?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: z(14)) {
-      if !pr.labels.isEmpty {
-        VStack(alignment: .leading, spacing: z(7)) {
-          Text("Labels").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
-          HStack(spacing: z(5)) {
-            ForEach(pr.labels, id: \.self) { l in
-              let c = tagColor(l.color)
-              Text(l.name).font(.system(size: Zoom.s * 11, weight: .semibold)).lineLimit(1)
-                .foregroundStyle(c).padding(.horizontal, z(8)).frame(height: z(20))
-                .background(Capsule().fill(c.opacity(0.16)))
-                .overlay(Capsule().strokeBorder(c.opacity(0.3), lineWidth: 1))
-            }
-          }
-        }
+    HStack(spacing: z(5)) {
+      ForEach(pr.labels.prefix(4), id: \.self) { l in
+        let c = tagColor(l.color)
+        Text(l.name).font(.system(size: Zoom.s * 11, weight: .semibold)).lineLimit(1)
+          .foregroundStyle(c).padding(.horizontal, z(8)).frame(height: z(20))
+          .background(Capsule().fill(c.opacity(0.16)))
+          .overlay(Capsule().strokeBorder(c.opacity(0.3), lineWidth: 1))
       }
+      if pr.labels.count > 4 { Text("+\(pr.labels.count - 4)").font(.system(size: Zoom.s * 11, weight: .semibold)).foregroundStyle(.secondary) }
     }
+    .help(pr.labels.map(\.name).joined(separator: ", "))
   }
-
 }
 
 /// Who reviews it, as faces on the review tile. Each face carries what that person said: a tick, a turn back, a dot

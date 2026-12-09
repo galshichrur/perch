@@ -297,9 +297,9 @@ struct Vitals: View {
     if let f = proof?.facts.first(where: { $0.id == "review" }) {
       text = f.text.replacingOccurrences(of: " to review", with: ""); kind = f.kind; icon = f.icon
       // A tile is narrow: the long ones are said shorter.
-      if text.hasSuffix(", not approved yet") { text = "Not approved yet" } else if text.hasSuffix(", a bot") { text = "Only a bot approved" }
+      if text.hasSuffix(", not approved yet") { text = "Not approved yet" } else if text.hasSuffix(" asked for changes"), !people.isEmpty { text = "Changes requested" } else if text.hasSuffix(", a bot") { text = "Only a bot approved" }
       if yes.count > 1, kind == .good { text = yes.count == people.count ? "All \(yes.count) approved" : "\(yes.count) of \(people.count) approved" }
-    } else if let n = no.first { text = "\(n.login) asked for changes"; kind = .bad }
+    } else if !no.isEmpty { text = "Changes requested"; kind = .bad }
     else if !yes.isEmpty { text = yes.count == 1 ? "Approved by \(yes[0].login)" : "\(yes.count) of \(people.count) approved"; kind = .good }
     else if let a = asked.first { text = asked.count == 1 ? "Waiting for \(a.login)" : "Waiting for \(asked.count) people"; kind = .info }
     else { text = "No review yet"; kind = .info }

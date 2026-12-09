@@ -394,6 +394,8 @@ struct GuideCard: View {
   var seen: Set<String> = []
   /// The pull request's own color, so the guide is a part of its page.
   var tint: Color = .accentColor
+  /// The page's top already says what the change does; among the files the card says it.
+  var gist = true
   let open: (Guide.Spot) -> Void
   let openFile: (String) -> Void
   @StateObject private var more = Box("")       // "skim", "skip", or nothing
@@ -447,7 +449,7 @@ struct GuideCard: View {
         } label: { Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: Zoom.s * 11, weight: .medium)) }
         .buttonStyle(.plain).foregroundStyle(.tertiary).help("Copy the guide as Markdown, for the pull request's description")
       }
-      if !guide.gist.isEmpty {
+      if gist, !guide.gist.isEmpty {
         Text(guide.gist).font(.system(size: Zoom.s * 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
       }
     }
