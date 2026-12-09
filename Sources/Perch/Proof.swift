@@ -244,35 +244,134 @@ extension PRStore {
 
 // MARK: - The card
 
-/// The proof under the big button: one quiet line each, the worst first. A line that points somewhere opens it.
-struct ProofCard: View {
+/// Where a pull request stands, each thing said once. Three tiles: the checks, the review, the comments. Under them,
+/// as chips, the few other things worth knowing before a merge, the worst first. A tile or a chip opens what it names.
+struct Vitals: View {
   @ObservedObject var store: PRStore
-  let id: Int
-  let proof: Proof
+  let pr: PR
+  let d: PRDetail?
+  var p: Parsed? = nil
+  let proof: Proof?
+  /// The guide already says how large the change is.
+  var hasGuide = false
 
   var body: some View {
-    VStack(alignment: .leading, spacing: z(2)) {
-      ForEach(proof.facts) { f in
-        if let go = f.go {
-          Button { open(go) } label: { line(f, link: true) }.buttonStyle(ProofLineStyle())
-        } else {
-          line(f, link: false).padding(.horizontal, z(8))
+    VStack(alignment: .leading, spacing: z(10)) {
+      HStack(spacing: z(10)) { checks; review; comments }
+      let rest = chips
+      if !rest.isEmpty {
+        Flow(gap: z(6)) {
+          ForEach(rest) { f in
+            if let go = f.go { Button { open(go) } label: { chip(f, link: true) }.buttonStyle(Press()) } else { chip(f, link: false) }
+          }
         }
       }
     }
-    .padding(.vertical, z(6)).padding(.horizontal, z(4))
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
   }
 
-  private func line(_ f: Proof.Fact, link: Bool) -> some View {
-    HStack(spacing: z(9)) {
-      Image(systemName: f.icon).font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(color(f.kind)).frame(width: z(16))
-      Text(f.text).font(.system(size: Zoom.s * 13)).foregroundStyle(f.kind == .info ? .secondary : .primary).lineLimit(1).truncationMode(.middle)
-      Spacer(minLength: z(6))
-      if link { Image(systemName: "chevron.right").font(.system(size: Zoom.s * 9, weight: .semibold)).foregroundStyle(.tertiary) }
+  // MARK: The tiles
+
+  private var checks: some View {
+    let total: Int, failed: Int, running: Int, skipped: Bool
+    if let d {
+      // Neutral is a finished check that did not fail. Skipped and stale ones did not run.
+      let ran = d.checks.filter { $0.state != "SKIPPED" && $0.state != "STALE" }
+      total = ran.count; failed = ran.filter { $0.rank == 0 }.count; running = ran.filter { $0.rank == 1 }.count
+      skipped = ran.isEmpty && !d.checks.isEmpty
+    } else {
+      failed = pr.checksFailed; running = pr.checksRunning; total = pr.checksPassed + failed + running; skipped = false
     }
-    .frame(height: z(26))
+    let text = skipped ? "All skipped" : total == 0 ? "None ran" : failed > 0 ? (failed == total ? "\(failed) failed" : "\(failed) of \(total) failed")
+      : running > 0 ? "\(running) of \(total) running" : total == 1 ? "Passed" : "All \(total) passed"
+    let kind: Proof.Kind = total == 0 ? .info : failed > 0 ? .bad : running > 0 ? .info : .good
+    let icon = total == 0 ? "circle.dashed" : failed > 0 ? "xmark" : running > 0 ? "clock" : "checkmark"
+    return tile("Checks", text, kind) { badge(icon, kind) } go: { store.open(pr.id, tab: .checks) }
+  }
+
+  private var review: some View {
+    let people = (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers
+    let yes = people.filter { $0.state == "APPROVED" }, no = people.filter { $0.state == "CHANGES_REQUESTED" }
+    let asked = people.filter { $0.state == "REQUESTED" }
+    var text: String, kind: Proof.Kind, icon = "person"
+    // The proof read every review sent, so it knows a bot's yes from a person's.
+    if let f = proof?.facts.first(where: { $0.id == "review" }) {
+      text = f.text.replacingOccurrences(of: " to review", with: ""); kind = f.kind; icon = f.icon
+      // A tile is narrow: the long ones are said shorter.
+      if text.hasSuffix(", not approved yet") { text = "Not approved yet" } else if text.hasSuffix(", a bot") { text = "Only a bot approved" }
+      if yes.count > 1, kind == .good { text = yes.count == people.count ? "All \(yes.count) approved" : "\(yes.count) of \(people.count) approved" }
+    } else if let n = no.first { text = "\(n.login) asked for changes"; kind = .bad }
+    else if !yes.isEmpty { text = yes.count == 1 ? "Approved by \(yes[0].login)" : "\(yes.count) of \(people.count) approved"; kind = .good }
+    else if let a = asked.first { text = asked.count == 1 ? "Waiting for \(a.login)" : "Waiting for \(asked.count) people"; kind = .info }
+    else { text = "No review yet"; kind = .info }
+    return tile("Review", text, kind) {
+      if people.isEmpty { badge(icon, kind) } else { ReviewerFaces(people: people) }
+    } go: { store.open(pr.id, tab: .talk) }
+  }
+
+  private var comments: some View {
+    let open: Int, done: Int, said: Int
+    if let p {
+      open = p.unresolvedThreads; done = p.totalThreads - open; said = p.commentCount
+    } else {
+      let threads = d?.events.flatMap(\.threads) ?? []
+      open = d == nil ? pr.unresolved : threads.filter { !$0.resolved }.count
+      done = d == nil ? 0 : threads.count - open
+      said = d.map { $0.events.filter { !$0.body.isEmpty }.count + threads.reduce(0) { $0 + $1.notes.count } } ?? pr.comments
+    }
+    let text = open > 0 ? "\(open) to resolve" : done > 0 ? "All resolved" : said == 0 ? "None yet" : said == 1 ? "1 comment" : "\(said) comments"
+    let kind: Proof.Kind = open > 0 ? .warn : done > 0 ? .good : .info
+    return tile("Comments", text, kind) { badge(open > 0 ? "bubble.left.fill" : done > 0 ? "checkmark" : "bubble.left", kind) } go: { store.open(pr.id, tab: .talk) }
+  }
+
+  private func tile<Mark: View>(_ label: String, _ text: String, _ kind: Proof.Kind, @ViewBuilder mark: () -> Mark, go: @escaping () -> Void) -> some View {
+    Button { Feel.play(.step); go() } label: {
+      VStack(alignment: .leading, spacing: z(7)) {
+        HStack(spacing: z(6)) {
+          Text(label).font(.system(size: Zoom.s * 11.5, weight: .medium)).foregroundStyle(.secondary)
+          Spacer(minLength: 0)
+          mark()
+        }
+        .frame(height: z(22))
+        Text(text).font(.system(size: Zoom.s * 15, weight: .semibold).monospacedDigit())
+          .foregroundStyle(kind == .bad || kind == .warn ? color(kind) : Color.primary).lineLimit(1).minimumScaleFactor(0.75)
+          .frame(height: z(20), alignment: .leading)
+      }
+      .padding(.horizontal, z(14)).padding(.vertical, z(12))
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .buttonStyle(VitalStyle())
+    .accessibilityLabel(label + ": " + text)
+  }
+
+  /// A tile's mark: the state as one round sign, in the state's color.
+  private func badge(_ icon: String, _ kind: Proof.Kind) -> some View {
+    Image(systemName: icon).font(.system(size: Zoom.s * 10.5, weight: .bold)).foregroundStyle(kind == .info ? Color.secondary : Color.white)
+      .frame(width: z(22), height: z(22))
+      .background(Circle().fill(kind == .info ? Color.primary.opacity(0.09) : color(kind)))
+  }
+
+  // MARK: The chips
+
+  /// What the tiles and the top of the page do not already say.
+  private var chips: [Proof.Fact] {
+    (proof?.facts ?? []).filter { f in
+      if f.id == "checks" || f.id == "review" { return false }
+      if f.id == "size" { return f.kind == .warn && !hasGuide }
+      return true
+    }
+  }
+
+  private func chip(_ f: Proof.Fact, link: Bool) -> some View {
+    let loud = f.kind == .bad || f.kind == .warn
+    return HStack(spacing: z(6)) {
+      Image(systemName: f.icon).font(.system(size: Zoom.s * 10.5, weight: .semibold)).foregroundStyle(color(f.kind))
+      Text(f.text).font(.system(size: Zoom.s * 12, weight: loud ? .semibold : .medium)).foregroundStyle(loud ? .primary : .secondary)
+        .lineLimit(1).truncationMode(.middle)
+      if link { Image(systemName: "chevron.right").font(.system(size: Zoom.s * 7.5, weight: .bold)).foregroundStyle(.tertiary) }
+    }
+    .padding(.horizontal, z(10)).frame(height: z(26))
+    .background(Capsule().fill(loud ? color(f.kind).opacity(0.14) : Color.primary.opacity(0.055)))
+    .contentShape(Capsule())
   }
 
   private func color(_ k: Proof.Kind) -> Color {
@@ -287,25 +386,52 @@ struct ProofCard: View {
   private func open(_ go: Proof.Go) {
     Feel.play(.step)
     switch go {
-    case .checks: store.open(id, tab: .checks)
-    case .talk: store.open(id, tab: .talk)
-    case .file(let path): store.open(id, focus: path, tab: .files)
+    case .checks: store.open(pr.id, tab: .checks)
+    case .talk: store.open(pr.id, tab: .talk)
+    case .file(let path): store.open(pr.id, focus: path, tab: .files)
     case .link(let url): openLink(url)
-    case .chat: if let c = store.chats[id]?.first { T3.open(c) }
+    case .chat: if let c = store.chats[pr.id]?.first { T3.open(c) }
     }
   }
 }
 
-private struct ProofLineStyle: ButtonStyle {
+private struct VitalStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View { Inner(configuration: configuration) }
   private struct Inner: View {
     let configuration: Configuration
     @StateObject private var hover = Box(false)
     var body: some View {
-      configuration.label.padding(.horizontal, z(8))
-        .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(Color.primary.opacity(configuration.isPressed ? 0.09 : hover.v ? 0.055 : 0)))
+      configuration.label
+        .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(configuration.isPressed ? 0.1 : hover.v ? 0.075 : 0.045)))
         .contentShape(Rectangle())
         .onHover { hover.v = $0 }
+    }
+  }
+}
+
+/// Lays its views in a row and starts a new row when the next one does not fit.
+struct Flow: Layout {
+  var gap: CGFloat = 6
+
+  private func rows(_ width: CGFloat, _ subviews: Subviews) -> (spots: [CGRect], size: CGSize) {
+    var spots: [CGRect] = [], x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, wide: CGFloat = 0
+    for v in subviews {
+      var s = v.sizeThatFits(.unspecified)
+      if s.width > width { s = v.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
+      if x > 0, x + s.width > width { x = 0; y += rowH + gap; rowH = 0 }
+      spots.append(CGRect(origin: CGPoint(x: x, y: y), size: s))
+      x += s.width + gap; rowH = max(rowH, s.height); wide = max(wide, x - gap)
+    }
+    return (spots, CGSize(width: wide, height: y + rowH))
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    rows(proposal.width ?? .greatestFiniteMagnitude, subviews).size
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    for (v, r) in zip(subviews, rows(bounds.width, subviews).spots) {
+      v.place(at: CGPoint(x: bounds.minX + r.minX, y: bounds.minY + r.minY), proposal: ProposedViewSize(r.size))
     }
   }
 }

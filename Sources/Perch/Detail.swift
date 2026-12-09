@@ -1003,8 +1003,6 @@ struct DetailHead: View {
       HStack(spacing: z(8)) {
         Circle().fill(pr?.conflicting == true || pr?.ciFailed == true ? Status.blocked.color : state.color).frame(width: z(9), height: z(9))
         Text(words).font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
-        Spacer(minLength: z(10))
-        if let pr, live { ReviewerFaces(people: (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers) }
       }
       if let pr, live {
         HStack(spacing: z(10)) {
@@ -1025,9 +1023,8 @@ struct DetailHead: View {
 
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
+      Vitals(store: store, pr: pr, d: d, p: p, proof: store.proof(pr.id), hasGuide: guide != nil)
       if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, tint: tint, open: openSpot, openFile: openFile) }
-      if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
-      MergeBoard(pr: pr, d: d, p: p)
       if let since = sinceWords {
         Label(since, systemImage: "clock.arrow.circlepath").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
           .padding(.leading, z(4))
@@ -1651,99 +1648,6 @@ struct DiffBlocks: View {
   }
 }
 
-/// Where the merge stands, in three equal cells: the checks, the open comments, the approvals.
-struct MergeBoard: View {
-  let pr: PR
-  let d: PRDetail?
-  var p: Parsed? = nil
-
-  var body: some View {
-    HStack(spacing: 0) {
-      checks
-      Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1).padding(.vertical, z(10))
-      comments
-      Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1).padding(.vertical, z(10))
-      approvals
-    }
-    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
-  }
-
-  private var checks: some View {
-    let passed = p?.passedChecks ?? d.map { $0.checks.filter { $0.rank == 2 }.count } ?? pr.checksPassed
-    let failed = p?.failedChecks ?? d.map { $0.checks.filter { $0.rank == 0 }.count } ?? pr.checksFailed
-    let running = p?.runningChecks ?? d.map { $0.checks.filter { $0.rank == 1 }.count } ?? pr.checksRunning
-    let total = passed + failed + running
-    let text = total == 0 ? "No checks" : failed > 0 ? "\(failed) failed" : running > 0 ? "\(passed) of \(total) passed" : "All \(total) passed"
-    return cell("Checks", text, failed > 0 ? Status.blocked.color : nil, [(Status.approved.color, passed), (Status.blocked.color, failed), (Color.primary.opacity(0.2), running)])
-  }
-
-  private var comments: some View {
-    let open: Int
-    let done: Int
-    let said: Int
-    if let p {
-      open = p.unresolvedThreads
-      done = p.totalThreads - open
-      said = p.commentCount
-    } else {
-      let threads = d?.events.flatMap(\.threads) ?? []
-      open = d == nil ? pr.unresolved : threads.filter { !$0.resolved }.count
-      done = d == nil ? 0 : threads.count - open
-      said = d.map { $0.events.filter { !$0.body.isEmpty }.count + threads.reduce(0) { $0 + $1.notes.count } } ?? pr.comments
-    }
-    let text = open > 0 ? "\(open) unresolved" : done > 0 ? "All resolved" : said == 0 ? "None yet" : said == 1 ? "1 comment" : "\(said) comments"
-    return cell("Comments", text, open > 0 ? Ask.back.color : nil, [(Status.approved.color, done), (Ask.back.color, open)])
-  }
-
-  private var approvals: some View {
-    let people = (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers
-    let yes = people.filter { $0.state == "APPROVED" }.count
-    let no = people.filter { $0.state == "CHANGES_REQUESTED" }.count
-    let text = people.isEmpty ? "No reviewers" : no > 0 && yes == 0 ? (no == 1 ? "1 asked for changes" : "\(no) asked for changes") : "\(yes) of \(people.count) approved"
-    return cell("Approvals", text, no > 0 && yes == 0 ? Status.blocked.color : nil, [(Status.approved.color, yes), (Status.blocked.color, no), (Color.primary.opacity(0.2), people.count - yes - no)])
-  }
-
-  private func cell(_ label: String, _ text: String, _ tint: Color?, _ parts: [(Color, Int)]) -> some View {
-    VStack(alignment: .leading, spacing: z(5)) {
-      Text(label).font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
-      Text(text).font(.system(size: Zoom.s * 13, weight: .semibold).monospacedDigit()).foregroundStyle(tint ?? Color.primary).lineLimit(1).minimumScaleFactor(0.85)
-      Segments(parts: parts).padding(.top, z(2))
-    }
-    .padding(.horizontal, z(14)).padding(.vertical, z(11))
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-/// A thin bar cut in one piece per thing counted, drawn in a single Canvas (1 node instead of 14 Capsules).
-struct Segments: View {
-  let parts: [(Color, Int)]
-
-  var body: some View {
-    let total = parts.reduce(0) { $0 + $1.1 }
-    let n = min(total, 14)
-    var colors: [Color] = []
-    if n > 0 {
-      for (c, k) in parts where k > 0 { colors += Array(repeating: c, count: max(1, Int((Double(k) / Double(total) * Double(n)).rounded()))) }
-    }
-    return Canvas { ctx, size in
-      let h = size.height
-      let r = h / 2
-      if colors.isEmpty {
-        ctx.fill(Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: r), with: .color(Color.primary.opacity(0.1)))
-        return
-      }
-      let gap = z(2)
-      let segW = max(1, (size.width - gap * CGFloat(colors.count - 1)) / CGFloat(colors.count))
-      var x: CGFloat = 0
-      for c in colors {
-        ctx.fill(Path(roundedRect: CGRect(x: x, y: 0, width: segW, height: h), cornerRadius: r), with: .color(c))
-        x += segW + gap
-      }
-    }
-    .frame(height: z(4))
-  }
-}
-
 /// Beside the merge board: who reviews it and what each said, then its labels.
 struct SideFacts: View {
   let pr: PR
@@ -1770,24 +1674,24 @@ struct SideFacts: View {
 
 }
 
-/// Who reviews it, as faces on the state line. Each face carries what that person said: a tick, a turn back, a dot
+/// Who reviews it, as faces on the review tile. Each face carries what that person said: a tick, a turn back, a dot
 /// for asked and not yet. The name and the state are in words on hover.
 struct ReviewerFaces: View {
   let people: [PRDetail.Reviewer]
 
   var body: some View {
-    HStack(spacing: z(6)) {
-      ForEach(people.prefix(6)) { r in
-        Face(login: r.login, url: r.avatar, size: 24)
+    HStack(spacing: z(5)) {
+      ForEach(people.prefix(4)) { r in
+        Face(login: r.login, url: r.avatar, size: 22)
           .overlay(alignment: .bottomTrailing) {
-            mark(r.state).frame(width: z(13), height: z(13))
+            mark(r.state).frame(width: z(12), height: z(12))
               .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
               .offset(x: z(4), y: z(3))
           }
           .help(r.login + ": " + Self.words(r.state))
           .accessibilityLabel(r.login + ", " + Self.words(r.state))
       }
-      if people.count > 6 { Text("+\(people.count - 6)").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.secondary) }
+      if people.count > 4 { Text("+\(people.count - 4)").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.secondary) }
     }
     .padding(.trailing, z(4))
   }
