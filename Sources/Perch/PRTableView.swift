@@ -491,6 +491,15 @@ private final class PRTableCell: NSTableCellView {
 
   func handleMouseDown(at pt: NSPoint, event: NSEvent) -> Bool {
     guard let entry else { return false }
+    // The open card opens on the press itself, not on the release.
+    if case .prRow(let d) = entry, !openRect.isEmpty, openRect.contains(pt), !d.merged, let app = d.openApp, !d.openTarget.isEmpty {
+      OpenCardPanel.shared.toggle(self, rect: openRect, target: d.openTarget, app: app)
+      return true
+    }
+    if case .groupHead(let d) = entry, !sharedOpenRect.isEmpty, sharedOpenRect.contains(pt), let app = d.openApp, !d.openTarget.isEmpty {
+      OpenCardPanel.shared.toggle(self, rect: sharedOpenRect, target: d.openTarget, app: app)
+      return true
+    }
     if case .prRow(let d) = entry, !thumbRect.isEmpty, thumbRect.contains(pt), let img = d.thumb {
       let first = d.pr.videos.isEmpty ? (d.pr.media.firstIndex(of: d.pr.imageURL ?? "") ?? 0) : 0
       PhotoViewer.show(d.pr.media, at: first, preview: d.pr.videos.isEmpty ? img : nil)
@@ -507,10 +516,6 @@ private final class PRTableCell: NSTableCellView {
       Feel.play(.step)
       nav.folded[d.key] = d.open
     case .groupHead(let d):
-      if !sharedOpenRect.isEmpty, sharedOpenRect.contains(pt), let app = d.openApp, !d.openTarget.isEmpty {
-        OpenCardPopover.shared.toggle(self, rect: sharedOpenRect, target: d.openTarget, app: app)
-        return
-      }
       if !mergeStackRect.isEmpty, mergeStackRect.contains(pt) {
         if d.wholeReady || d.mergeBusy || d.mergeUndo {
           if !d.mergeBusy { store.mergeStack(d.group) }
@@ -528,10 +533,6 @@ private final class PRTableCell: NSTableCellView {
         openLink("https://github.com/\(d.group[0].repo)/stack/\(num)")
       }
     case .prRow(let d):
-      if !openRect.isEmpty, openRect.contains(pt), !d.merged, let app = d.openApp, !d.openTarget.isEmpty {
-        OpenCardPopover.shared.toggle(self, rect: openRect, target: d.openTarget, app: app)
-        return
-      }
       if !actionRect.isEmpty, actionRect.contains(pt), !d.merged {
         let busy = MergeLook.of(d.merging, oneWay: false).busy
         if busy { return }

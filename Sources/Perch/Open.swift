@@ -270,23 +270,6 @@ enum Opener {
   private static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 }
 
-/// The open card of one row's button. It opens on a press only, never on hover, and one card is open at a time
-/// across the whole app.
-@MainActor
-final class HoverCard: ObservableObject {
-  @Published var shown = false
-  private static weak var current: HoverCard?
-
-  func close() { if shown { shown = false } }
-  /// A press: the card opens at once, or closes if it is already open.
-  func toggle() {
-    if shown { shown = false; return }
-    if let other = Self.current, other !== self { other.close() }
-    Self.current = self
-    shown = true
-  }
-}
-
 /// Pure value-driven open button with zero `@ObservedObject` subscriptions, preserving `PRRow: Equatable`.
 /// At rest it is one quiet glyph. A press opens a card to its right (or wherever there is room) that names the app
 /// the pull request was built in and lists every way back into that work. Nothing opens until you pick a line of the card.
@@ -295,7 +278,8 @@ struct RowOpenButton: View, Equatable {
   let app: OpenApp
   var size: CGFloat = 24
   var glass = false
-  @StateObject private var card = HoverCard()
+  @StateObject private var card = Box(false)
+  @StateObject private var anchor = Box<NSView?>(nil)
   @StateObject private var h = Box(false)
 
   static func == (a: RowOpenButton, b: RowOpenButton) -> Bool {
@@ -306,8 +290,12 @@ struct RowOpenButton: View, Equatable {
   private var others: [OpenApp] { OpenApp.used.filter { $0.kind != .chat && target.can($0) } }
 
   var body: some View {
-    let on = h.v || card.shown
-    Button { card.toggle() } label: {
+    let on = h.v || card.v
+    Button {
+      guard let v = anchor.v else { return }
+      card.v = true
+      OpenCardPanel.shared.toggle(v, rect: v.bounds, target: target, app: app) { card.v = false }
+    } label: {
       Image(systemName: app.symbol).font(.system(size: z(size) * 0.5, weight: .regular))
       .foregroundStyle(on ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
       .frame(width: z(size), height: z(size))
@@ -323,14 +311,17 @@ struct RowOpenButton: View, Equatable {
       .animation(.spring(response: 0.26, dampingFraction: 0.72), value: on)
     }
     .buttonStyle(Press())
+    .background(AnchorView(box: anchor))
     .onHover { Hover.set(h, $0) }
     .contextMenu { openMenu(target) }
-    // The right first: the card then sits beside the row instead of over the rows under it. AppKit moves it to
-    // another side by itself when the screen has no room on the right.
-    .popover(isPresented: $card.shown, arrowEdge: .trailing) {
-      OpenCard(target: target, first: app, others: others) { card.close() }
-    }
   }
+}
+
+/// Hands a SwiftUI view's AppKit view out, for a window to be placed beside it.
+private struct AnchorView: NSViewRepresentable {
+  let box: Box<NSView?>
+  func makeNSView(context: Context) -> NSView { let v = NSView(); DispatchQueue.main.async { box.v = v }; return v }
+  func updateNSView(_ v: NSView, context: Context) {}
 }
 
 /// The open card. On top, where the pull request was built. Under it, the chats that wrote it, the working one
@@ -430,53 +421,137 @@ private struct OpenCard: View {
   }
 }
 
-/// The same card for the list, which is drawn by hand in AppKit and has no SwiftUI button to hang a popover on.
-/// It opens on a press of the open button only, never on hover, to the right of the button when there is room.
-/// A click anywhere else closes it, and there is only ever one.
+/// The open card's window, for the list and for every SwiftUI open button alike. It opens on the press itself, to
+/// the right of the button, and only goes to the left when the screen has no room on the right. It springs out of
+/// the button in a fifth of a second. A click anywhere else, Esc or a scroll closes it, and there is only ever one.
 @MainActor
-final class OpenCardPopover: NSObject, NSPopoverDelegate {
-  static let shared = OpenCardPopover()
-  private var popover: NSPopover?
+final class OpenCardPanel {
+  static let shared = OpenCardPanel()
+  private var panel: NSPanel?
   private weak var anchor: NSView?
+  private var spot: CGRect = .zero          // the button, in its window
   private var target = OpenTarget()
-  /// When the card last closed by itself, and whose it was. The click on its own button closes it first, so that
-  /// same click must not open it again.
-  private var shut: (view: NSView?, target: OpenTarget, at: Date)?
+  private var monitors: [Any] = []
+  private var closed: (() -> Void)?
+  /// Room for the card's shadow around it, inside the window.
+  private let pad: CGFloat = 18
 
   /// A press on the button: the card opens at once, or closes if it is this button's card that is open.
-  func toggle(_ view: NSView, rect: CGRect, target: OpenTarget, app: OpenApp) {
-    if popover?.isShown == true, anchor === view, self.target == target { close(); return }
-    if let s = shut, s.view === view, s.target == target, Date().timeIntervalSince(s.at) < 0.3 { shut = nil; return }
-    anchor = view; self.target = target
-    show(view, rect: rect, target: target, app: app)
+  func toggle(_ view: NSView, rect: CGRect, target: OpenTarget, app: OpenApp, closed: (() -> Void)? = nil) {
+    let at = view.convert(rect, to: nil)
+    if panel != nil, anchor === view, self.target == target, spot == at { close(); return }
+    close()
+    anchor = view; spot = at; self.target = target; self.closed = closed
+    show(view, at: at, app: app)
+  }
+
+  /// Lays a card out once, off screen, so the first press opens as fast as every other one.
+  func warm() {
+    _ = OpenApp.used; _ = OpenApp.t3.icon   // the apps on this Mac are looked up once, and that is the slow part
+    let h = NSHostingView(rootView: OpenCardChrome(open: Box(true), right: Box(true), pad: pad) {
+      OpenCard(target: OpenTarget(), first: .t3, others: []) {}
+    })
+    _ = h.fittingSize
   }
 
   func close() {
-    popover?.close(); popover = nil
+    monitors.forEach(NSEvent.removeMonitor); monitors = []
+    NotificationCenter.default.removeObserver(self)
+    if let p = panel {
+      panel = nil
+      p.parent?.removeChildWindow(p)
+      NSAnimationContext.runAnimationGroup({ c in c.duration = 0.1; p.animator().alphaValue = 0 }, completionHandler: { p.orderOut(nil) })
+    }
     anchor = nil
+    let c = closed; closed = nil; c?()
   }
 
-  private func show(_ view: NSView, rect: CGRect, target: OpenTarget, app: OpenApp) {
-    popover?.close()
+  private func show(_ view: NSView, at: CGRect, app: OpenApp) {
+    guard let window = view.window, let screen = window.screen ?? NSScreen.main else { return }
     let others = OpenApp.used.filter { $0.kind != .chat && target.can($0) }
-    let card = OpenCard(target: target, first: app, others: others) { [weak self] in self?.close() }
-    let host = NSHostingController(rootView: card)
-    host.sizingOptions = .preferredContentSize
-    let p = NSPopover()
-    p.contentViewController = host
-    p.behavior = .transient
-    p.animates = true
-    p.delegate = self
-    // The right first, beside the row. AppKit moves it to another side by itself when the screen has no room there.
-    p.show(relativeTo: rect, of: view, preferredEdge: .maxX)
-    popover = p
-  }
+    let b = window.convertToScreen(at)
+    let room = screen.visibleFrame
+    // Built once and measured as it is, to know whether it fits on the right.
+    let open = Box(false), side = Box(true)
+    let host = NSHostingView(rootView: OpenCardChrome(open: open, right: side, pad: pad) {
+      OpenCard(target: self.target, first: app, others: others) { [weak self] in self?.close() }
+    })
+    let size = host.fittingSize
+    host.sizingOptions = []
+    let right = b.maxX + 6 + size.width - pad <= room.maxX
+    side.v = right
+    var x = right ? b.maxX + 6 - pad : b.minX - 6 - size.width + pad
+    x = min(max(x, room.minX), room.maxX - size.width)
+    let y = min(max(b.midY - size.height / 2, room.minY), room.maxY - size.height)
+    let p = KeyPanel(contentRect: NSRect(x: x, y: y, width: size.width, height: size.height),
+                     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+    p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
+    p.isReleasedWhenClosed = false; p.hidesOnDeactivate = false
+    p.contentView = host
+    window.addChildWindow(p, ordered: .above)
+    p.orderFront(nil)
+    panel = p
+    DispatchQueue.main.async {
+      if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { open.v = true }
+      else { withAnimation(.spring(response: 0.22, dampingFraction: 0.82)) { open.v = true } }
+    }
 
-  func popoverDidClose(_ notification: Notification) {
-    guard let p = notification.object as? NSPopover, p === popover else { return }
-    shut = (anchor, target, Date())
-    popover = nil; anchor = nil
+    // A click on the card's own button is left to toggle(), so the same press does not close and reopen it.
+    monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] e in
+      guard let self, let p = self.panel else { return e }
+      if e.window === p { return e }
+      if e.window === self.anchor?.window, self.spot.contains(e.locationInWindow) { return e }
+      self.close(); return e
+    } as Any)
+    monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .scrollWheel]) { [weak self] e in
+      guard let self else { return e }
+      if e.type == .keyDown, e.keyCode != 53 { return e }
+      if e.type == .scrollWheel, e.window === self.panel { return e }
+      self.close(); return e.type == .keyDown ? nil : e
+    } as Any)
+    if let g = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in self?.close() }) {
+      monitors.append(g)
+    }
+    NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.close() }
+    }
   }
+}
+
+/// A borderless panel whose buttons answer the first click.
+private final class KeyPanel: NSPanel {
+  override var canBecomeKey: Bool { true }
+}
+
+/// The card's own glass, corner and shadow, and the way it comes out of the button: from its side, a little small
+/// and clear, to full size.
+private struct OpenCardChrome<C: View>: View {
+  @ObservedObject var open: Box<Bool>
+  @ObservedObject var right: Box<Bool>
+  let pad: CGFloat
+  @ViewBuilder let content: () -> C
+
+  var body: some View {
+    content()
+      .background(PopGlass())
+      .clipShape(RoundedRectangle(cornerRadius: z(14), style: .continuous))
+      .overlay(RoundedRectangle(cornerRadius: z(14), style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
+      .shadow(color: .black.opacity(0.28), radius: 14, y: 6)
+      .scaleEffect(open.v ? 1 : 0.92, anchor: right.v ? .leading : .trailing)
+      .offset(x: open.v ? 0 : (right.v ? -8 : 8))
+      .opacity(open.v ? 1 : 0)
+      .padding(pad)
+      .fixedSize()
+  }
+}
+
+private struct PopGlass: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let v = NSVisualEffectView()
+    v.material = .popover; v.blendingMode = .behindWindow; v.state = .active
+    return v
+  }
+  func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 /// Lines of the card come in one after the other, a few points up into place.

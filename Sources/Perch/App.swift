@@ -1147,6 +1147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
           self.giveLinksBack()
           self.prs.startPulse()
           Missions.shared.start()
+          DispatchQueue.main.asyncAfter(deadline: .now() + 2) { OpenCardPanel.shared.warm() }
           Updater.start { [weak self] in self?.visible == true || self?.settings?.isVisible == true }
         }
       }
