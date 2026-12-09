@@ -386,7 +386,8 @@ struct DetailView: View {
     case "u" where ui.tab == .files && canSplit: rv.split.toggle()
     case "g":
       guard let g = guides.guide(id, sha), !g.read.isEmpty else { return false }
-      ui.spot = (ui.spot + 1) % g.read.count
+      let seen = guides.seen(id, sha)
+      ui.spot = g.read.firstIndex { !seen.contains($0.id) } ?? (ui.spot + 1) % g.read.count
       goSpot(g.read[ui.spot], proxy)
     case "n" where ui.tab == .files: step(1, files, proxy)
     case "p" where ui.tab == .files: step(-1, files, proxy)
@@ -419,6 +420,7 @@ struct DetailView: View {
   /// A place of the review guide: its file opens among the changes and the page moves to its first changed line.
   private func goSpot(_ s: Guide.Spot, _ proxy: ScrollViewProxy) {
     if let i = guides.guide(id, sha)?.read.firstIndex(of: s) { ui.spot = i }
+    guides.saw(id, sha, s)
     if ui.browse != nil { ui.browse = nil }
     if rv.showsSince(id, pr, store.details[id]) { rv.since[id] = false }
     let late = ui.tab != .files
@@ -521,7 +523,7 @@ struct DetailView: View {
     } else {
       DetailHead(store: store, id: opened.id, pr: pr, d: d, p: p, tint: tint, wide: ui.width >= z(680), fullMedia: ui.whole,
                  guide: ui.tab == .files ? nil : guides.guide(id, sha), guideThinking: guides.isThinking(id, sha), mine: mine,
-                 openSpot: { goSpot($0, proxy) })
+                 guideSeen: guides.seen(id, sha), openSpot: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
       if let d, let p { GuideAsk(key: GuideStore.key(id, sha)) { askGuide(d, p) } }
     }
     if let d, let p {
@@ -674,7 +676,7 @@ struct DetailView: View {
     let done = rv.viewedCount(id, p.files, d)
     GuideAsk(key: GuideStore.key(id, sha)) { askGuide(d, p) }
     if !since, let g = guides.guide(id, sha) {
-      GuideCard(guide: g, thinking: guides.isThinking(id, sha), mine: mine, open: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
+      GuideCard(guide: g, thinking: guides.isThinking(id, sha), mine: mine, seen: guides.seen(id, sha), open: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
         .padding(.horizontal, z(2)).padding(.bottom, z(4))
     }
     HStack(spacing: z(8)) {
@@ -959,7 +961,9 @@ struct DetailHead: View {
   var guide: Guide? = nil
   var guideThinking = false
   var mine = false
+  var guideSeen: Set<String> = []
   var openSpot: (Guide.Spot) -> Void = { _ in }
+  var openFile: (String) -> Void = { _ in }
   @StateObject private var open = Box(false)
 
   private var state: (label: String, color: Color, icon: String) {
@@ -999,6 +1003,8 @@ struct DetailHead: View {
       HStack(spacing: z(8)) {
         Circle().fill(pr?.conflicting == true || pr?.ciFailed == true ? Status.blocked.color : state.color).frame(width: z(9), height: z(9))
         Text(words).font(.system(size: Zoom.s * 14, weight: .medium)).foregroundStyle(.secondary).lineLimit(2)
+        Spacer(minLength: z(10))
+        if let pr, live { ReviewerFaces(people: (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers) }
       }
       if let pr, live {
         HStack(spacing: z(10)) {
@@ -1008,14 +1014,8 @@ struct DetailHead: View {
         .padding(.top, z(2))
         if pr.kind == .stack { StackStrip(store: store, pr: pr) }
         // What there is to know before a merge, on the left; who reviews it and its labels beside it.
-        Group {
-          if wide {
-            HStack(alignment: .top, spacing: z(32)) { board(pr); SideFacts(pr: pr, d: d).frame(width: z(230), alignment: .leading) }
-          } else {
-            VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
-          }
-        }
-        .padding(.top, z(4))
+        VStack(alignment: .leading, spacing: z(14)) { board(pr); SideFacts(pr: pr, d: d) }
+          .padding(.top, z(4))
       }
       more
     }
@@ -1025,9 +1025,9 @@ struct DetailHead: View {
 
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
-      if let guide { GuideCard(guide: guide, thinking: guideThinking, compact: true, mine: mine, open: openSpot, openFile: { _ in }) }
+      if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, open: openSpot, openFile: openFile) }
       if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
-      MergeBoard(pr: pr, d: d, p: p).frame(maxWidth: z(520))
+      MergeBoard(pr: pr, d: d, p: p)
       if let since = sinceWords {
         Label(since, systemImage: "clock.arrow.circlepath").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
           .padding(.leading, z(4))
@@ -1750,22 +1750,7 @@ struct SideFacts: View {
   let d: PRDetail?
 
   var body: some View {
-    let people = (d?.reviewers).flatMap { $0.isEmpty ? nil : $0 } ?? pr.reviewers
     VStack(alignment: .leading, spacing: z(14)) {
-      if !people.isEmpty {
-        VStack(alignment: .leading, spacing: z(7)) {
-          Text("Reviewers").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
-          ForEach(people) { r in
-            HStack(spacing: z(7)) {
-              Face(login: r.login, url: r.avatar, size: 18)
-              Text(r.login).font(.system(size: Zoom.s * 12.5, weight: .medium)).lineLimit(1)
-              Spacer(minLength: z(6))
-              mark(r.state)
-            }
-            .help(r.login + ": " + (["APPROVED": "approved", "CHANGES_REQUESTED": "asked for changes", "REQUESTED": "asked to review, not yet", "COMMENTED": "commented", "DISMISSED": "dismissed"][r.state] ?? r.state.lowercased()))
-          }
-        }
-      }
       if !pr.labels.isEmpty {
         VStack(alignment: .leading, spacing: z(7)) {
           Text("Labels").font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
@@ -1783,12 +1768,40 @@ struct SideFacts: View {
     }
   }
 
+}
+
+/// Who reviews it, as faces on the state line. Each face carries what that person said: a tick, a turn back, a dot
+/// for asked and not yet. The name and the state are in words on hover.
+struct ReviewerFaces: View {
+  let people: [PRDetail.Reviewer]
+
+  var body: some View {
+    HStack(spacing: z(6)) {
+      ForEach(people.prefix(6)) { r in
+        Face(login: r.login, url: r.avatar, size: 24)
+          .overlay(alignment: .bottomTrailing) {
+            mark(r.state).frame(width: z(13), height: z(13))
+              .background(Circle().fill(Color(nsColor: .windowBackgroundColor)))
+              .offset(x: z(4), y: z(3))
+          }
+          .help(r.login + ": " + Self.words(r.state))
+          .accessibilityLabel(r.login + ", " + Self.words(r.state))
+      }
+      if people.count > 6 { Text("+\(people.count - 6)").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.secondary) }
+    }
+    .padding(.trailing, z(4))
+  }
+
+  static func words(_ state: String) -> String {
+    ["APPROVED": "approved", "CHANGES_REQUESTED": "asked for changes", "REQUESTED": "asked to review, not yet", "COMMENTED": "commented", "DISMISSED": "dismissed"][state] ?? state.lowercased()
+  }
+
   @ViewBuilder private func mark(_ state: String) -> some View {
     switch state {
-    case "APPROVED": Image(systemName: "checkmark").font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(Status.approved.color)
-    case "CHANGES_REQUESTED": Image(systemName: "arrow.uturn.backward").font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(Status.blocked.color)
-    case "REQUESTED": Circle().fill(Status.waiting.color).frame(width: z(7), height: z(7))
-    default: Image(systemName: "bubble.left").font(.system(size: Zoom.s * 10, weight: .semibold)).foregroundStyle(.secondary)
+    case "APPROVED": Image(systemName: "checkmark.circle.fill").font(.system(size: Zoom.s * 11, weight: .bold)).foregroundStyle(Status.approved.color)
+    case "CHANGES_REQUESTED": Image(systemName: "arrow.uturn.backward.circle.fill").font(.system(size: Zoom.s * 11, weight: .bold)).foregroundStyle(Status.blocked.color)
+    case "REQUESTED": Circle().fill(Status.waiting.color).padding(z(3))
+    default: Image(systemName: "bubble.left.circle.fill").font(.system(size: Zoom.s * 11, weight: .semibold)).foregroundStyle(.secondary)
     }
   }
 }

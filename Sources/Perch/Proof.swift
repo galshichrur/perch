@@ -261,7 +261,7 @@ struct ProofCard: View {
       }
     }
     .padding(.vertical, z(6)).padding(.horizontal, z(4))
-    .frame(maxWidth: z(520), alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: .leading)
     .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
   }
 
