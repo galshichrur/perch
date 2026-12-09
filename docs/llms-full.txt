@@ -1,4 +1,4 @@
-# Perch — Complete Reference (v2.4.1)
+# Perch — Complete Reference (v2.4.2)
 
 Last updated: 2026-12-09
 Website: https://perchgit.com/
@@ -410,6 +410,11 @@ curl -fsSL https://perchgit.com/install.sh | sh
 
 ## Recent Releases
 
+### Perch 2.4.2 (2026-12-09)
+- **Connect Slack just connects.** The card is three short steps and ends at your token. Nothing turns on by itself.
+- **Send to Slack is its own switch.** Off by default, under What Perch does. Turn it on when you want it, and it asks for the channel then.
+
+
 ### Perch 2.4.1 (2026-12-09)
 - **The open card opens on the press, to the right.** It springs out of the button in a fifth of a second, beside the row instead of over it, and goes to the left only when the screen has no room on the right. The first press is as fast as every other one. A click anywhere else, Esc or a scroll closes it.
 
@@ -432,16 +437,4 @@ curl -fsSL https://perchgit.com/install.sh | sh
 ### Perch 2.2.3 (2026-12-06)
 - **No more stuck window.** When Perch opens your pull request links, it hands every other link to your browser. With two copies of Perch on the Mac, a link could go round between Perch and macOS, and Perch kept jumping to the front until you quit it. Perch now always sends those links straight to your browser, and a link that comes back is not passed on again.
 - **Simpler Slack setup.** The Get a token button is gone. The steps in Settings link to api.slack.com/apps and say where to find the token.
-
-
-### Perch 2.2.2 (2026-12-06)
-A faster Files tab, and a window that keeps its room.
-
-## Changed
-
-- **Scrolling the Files tab is smoother.** Code is now drawn in runs of lines, not as one piece per line, and each line is laid out once and kept. On a pull request with about 8,000 changed lines, a scroll step takes about a quarter less time, and the Conversation tab scrolls about twice as fast.
-
-## Fixed
-
-- **The window no longer shrinks to almost nothing.** It now stops at 1200 by 740, or at the size of a smaller screen. A window saved smaller opens at that size.
 

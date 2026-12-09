@@ -6,7 +6,14 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Wed, 09 Dec 2026 14:04:12 +0000</lastBuildDate>
+  <lastBuildDate>Wed, 09 Dec 2026 14:36:57 +0000</lastBuildDate>
+  <item>
+    <title>Perch 2.4.2 released</title>
+    <link>https://perchgit.com/changelog/#v2.4.2</link>
+    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.2</guid>
+    <pubDate>Wed, 09 Dec 2026 14:36:54 +0000</pubDate>
+    <description>- **Connect Slack just connects.** The card is three short steps and ends at your token. Nothing turns on by itself.</description>
+  </item>
   <item>
     <title>Perch 2.4.1 released</title>
     <link>https://perchgit.com/changelog/#v2.4.1</link>
@@ -48,13 +55,6 @@
     <guid isPermaLink="true">https://perchgit.com/changelog/#v2.2.3</guid>
     <pubDate>Sun, 06 Dec 2026 13:44:42 +0000</pubDate>
     <description>- **No more stuck window.** When Perch opens your pull request links, it hands every other link to your browser. With two copies of Perch on the Mac, a link could go round between Perch and macOS, and Perch kept jumping to the front until y</description>
-  </item>
-  <item>
-    <title>Perch 2.2.2 released</title>
-    <link>https://perchgit.com/changelog/#v2.2.2</link>
-    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.2.2</guid>
-    <pubDate>Sun, 06 Dec 2026 09:36:28 +0000</pubDate>
-    <description>A faster Files tab, and a window that keeps its room.</description>
   </item>
   <item>
     <title>How to build with AI agents, the short version</title>
