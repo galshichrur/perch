@@ -4,6 +4,13 @@
 # Usage:
 #   ./scripts/fast_build.sh [--debug|--release] [--arch arm64|x86_64] [--clean] [--out <path>]
 set -euo pipefail
+# One build at a time. Several agents build this folder at once; two compilers writing the same incremental
+# objects link a Perch made of two versions of the code, which crashes on launch with random bad memory.
+if [[ -z "${PERCH_BUILD_LOCKED:-}" ]]; then
+  mkdir -p "$(dirname "$0")/../.build"
+  export PERCH_BUILD_LOCKED=1
+  exec /usr/bin/lockf -k "$(dirname "$0")/../.build/perch-build.lock" "$0" "$@"
+fi
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
