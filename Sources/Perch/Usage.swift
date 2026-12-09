@@ -33,13 +33,13 @@ enum Quota {
   }
 
   /// One limit window: what is left of it, in percent, and when it fills up again.
-  struct Window: Hashable {
+  struct Window: Hashable, Codable {
     var label: String
     var left: Double
     var resets: Date?
   }
 
-  struct Usage {
+  struct Usage: Codable {
     var windows: [Window]
     var plan: String?
     /// The window that runs out first: the one that decides whether you can work now.
@@ -58,7 +58,10 @@ enum Quota {
     var errorDescription: String? { message }
   }
 
-  struct HTTPError: Error { let status: Int }
+  struct HTTPError: LocalizedError {
+    let status: Int
+    var errorDescription: String? { status == 429 ? "Asked too often, trying again soon" : "The provider said \(status)" }
+  }
 
   static var home: String { NSHomeDirectory() }
 
@@ -167,16 +170,6 @@ enum Quota {
     private let lock = NSLock()
     private var done = false
     func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
-  }
-
-  /// Gives up on `work` after `seconds`, so one stuck provider never holds the others or the next look.
-  static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { g in
-      g.addTask { try await work() }
-      g.addTask { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); throw Failure("Took too long, trying again soon") }
-      defer { g.cancelAll() }
-      return try await g.next()!
-    }
   }
 
   /// The Keychain, through /usr/bin/security, which Claude Code's own item already trusts: no prompts.
@@ -458,11 +451,9 @@ enum Quota {
     return out
   }
 
+  /// Every step has its own deadline (a tool 15 to 30 seconds, a request 20), so this always ends.
+  /// No wrapper with a deadline of its own around it: a generic one crashed the optimized build on every launch.
   static func usage(_ p: Provider) async throws -> Usage {
-    try await within(45) { try await fetch(p) }
-  }
-
-  private static func fetch(_ p: Provider) async throws -> Usage {
     switch p {
     case .claude: return try await Claude.usage()
     case .codex: return try await Codex.usage()
@@ -506,10 +497,17 @@ final class UsageStore: ObservableObject {
   @Published private(set) var states: [String: State] = [:]
   @Published private(set) var updated: Date?
   private var busy = false
+  /// A provider that said "too often" is left alone until then.
+  private var restUntil: [String: Date] = [:]
+  /// The last numbers each provider gave, kept so a restart, or a provider that is busy, still shows them.
+  private static let saved = Config.supportDir.appendingPathComponent("usage.json")
   private var timer: Timer?
 
   private init() {
     if demo { fill(); return }
+    if let d = try? Data(contentsOf: Self.saved), let last = try? JSONDecoder().decode([String: Quota.Usage].self, from: d) {
+      for (id, u) in last { states[id] = .ok(u) }
+    }
     timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { _ in Task { @MainActor in await UsageStore.shared.load() } }
     NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
       Task { @MainActor in
@@ -528,24 +526,30 @@ final class UsageStore: ObservableObject {
     let found = await Quota.accounts()
     accounts = found
     for a in found where states[a.id] == nil { states[a.id] = .loading }
-    await withTaskGroup(of: (String, Result<Quota.Usage, Error>).self) { g in
-      for a in found {
-        g.addTask {
-          do { return (a.id, .success(try await Quota.usage(a.provider))) } catch { return (a.id, .failure(error)) }
-        }
-      }
-      for await (id, r) in g {
-        switch r {
-        case .success(let u): states[id] = .ok(u)
-        case .failure(let e): states[id] = .failed(Self.say(e), last: states[id]?.usage)
-        }
+    // One plain task per account, all at once, then each result as it is waited for.
+    let now = Date()
+    let ask = found.filter { (restUntil[$0.id] ?? .distantPast) <= now }
+    let runs = ask.map { a in
+      Task.detached { () -> (String, Result<Quota.Usage, Error>) in
+        do { return (a.id, .success(try await Quota.usage(a.provider))) } catch { return (a.id, .failure(error)) }
       }
     }
+    for t in runs {
+      let (id, r) = await t.value
+      switch r {
+      case .success(let u): states[id] = .ok(u)
+      case .failure(let e):
+        if (e as? Quota.HTTPError)?.status == 429 { restUntil[id] = Date().addingTimeInterval(300) }
+        states[id] = .failed(Self.say(e), last: states[id]?.usage)
+      }
+    }
+    var keep: [String: Quota.Usage] = [:]
+    for a in found { if let u = states[a.id]?.usage { keep[a.id] = u } }
+    if let d = try? JSONEncoder().encode(keep) { try? d.write(to: Self.saved, options: .atomic) }
     updated = Date()
   }
 
   nonisolated private static func say(_ e: Error) -> String {
-    if let h = e as? Quota.HTTPError { return h.status == 429 ? "Asked too often, trying again soon" : "The provider said \(h.status)" }
     if let u = e as? URLError { return u.code == .notConnectedToInternet ? "Offline" : "Could not reach the provider" }
     return e.localizedDescription
   }
