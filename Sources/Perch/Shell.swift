@@ -187,21 +187,21 @@ struct Sidebar: View {
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
     VStack(alignment: .leading, spacing: z(2)) {
-      Color.clear.frame(height: titleBarHeight + z(6)).background(WindowDragArea())
+      // Settings sits up by the window buttons: always there, never in the way of the lists.
+      HStack {
+        Spacer()
+        tool("gearshape", "Settings (⌘,)", key: "⌘,") { NotificationCenter.default.post(name: .openSettings, object: nil) }
+      }
+      .frame(height: titleBarHeight).padding(.bottom, z(6)).background(WindowDragArea())
       row(.finish, "flag.checkered", "Finish line", finishCount, finishCount > 0 ? Status.approved.color : nil, "⌘1")
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil, "⌘2")
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil, "⌘3")
       row(.team, "person.2", "Team", store.team.count, nil, "⌘4")
+      if T3.installed || demo { row(.agents, "person.2.badge.gearshape", "Agents", 0, nil, "⌘5") }
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
-      HStack(spacing: z(6)) {
-        if T3.installed || demo { tool("person.2", "Agents: what each chat's helpers were told, and what came of it (⌘5)", key: "⌘5", on: listNav.side == .agents) { go(.agents) } }
-        tool("arrow.clockwise", "Refresh (⌘R)", key: "⌘R", spin: store.loading) { Task { await store.refresh() } }
-        tool("gearshape", "Settings (⌘,)", key: "⌘,") { NotificationCenter.default.post(name: .openSettings, object: nil) }
-        Spacer()
-      }
-      .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(12))
+      Color.clear.frame(height: z(12))
     }
     .padding(.horizontal, z(10))
   }
@@ -217,14 +217,11 @@ struct Sidebar: View {
     SideRow(icon: icon, title: title, count: count, mark: mark, on: listNav.side == side, key: key) { go(side) }
   }
 
-  private func tool(_ icon: String, _ help: String, key: String, on: Bool = false, spin: Bool = false, _ action: @escaping () -> Void) -> some View {
+  private func tool(_ icon: String, _ help: String, key: String, _ action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: icon).font(.system(size: Zoom.s * 12, weight: .medium))
-        .rotationEffect(.degrees(spin ? 360 : 0))
-        .animation(spin ? .linear(duration: 0.9).repeatForever(autoreverses: false) : .default, value: spin)
-        .foregroundStyle(on ? Color.primary : Color.secondary)
+        .foregroundStyle(Color.secondary)
         .frame(width: z(30), height: z(30))
-        .background(RoundedRectangle(cornerRadius: z(8), style: .continuous).fill(Color.primary.opacity(on ? 0.1 : 0)))
         .contentShape(Rectangle())
     }
     .buttonStyle(Press()).help(help).keyHint(key)
