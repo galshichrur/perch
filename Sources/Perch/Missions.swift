@@ -547,9 +547,16 @@ final class Missions: ObservableObject {
       }
       state = .watching(convos.count)
       var found: [(SlackRead.Message, SlackRead.Convo)] = []
+      let fresh = seen.isEmpty
+      if fresh || UserDefaults.standard.string(forKey: "missions.started") == nil {
+        UserDefaults.standard.set(Self.now(), forKey: "missions.started")
+      }
+      let started = UserDefaults.standard.string(forKey: "missions.started") ?? Self.now()
       for c in pick() {
         guard !Task.isCancelled else { return 60 }
-        guard let after = seen[c.id] else { seen[c.id] = Self.now(); continue }   // new to Perch: from now on
+        // The first time missions run, every conversation starts from now. A conversation that turns up later, like a
+        // new direct message, is read from when missions started, so the message that opened it is not lost.
+        guard let after = seen[c.id] ?? (fresh ? nil : started) else { seen[c.id] = Self.now(); continue }
         // A night away does not come back as a pile: only the last two hours count.
         let floor = Date().timeIntervalSince1970 - 2 * 3600
         let from = String(format: "%.6f", max(Double(after) ?? floor, floor))
@@ -637,7 +644,8 @@ final class Missions: ObservableObject {
                       link: link, at: Date(timeIntervalSince1970: Double(m.ts) ?? Date().timeIntervalSince1970)))
     }
     let myName = await name(me.id, token: token)
-    for (k, mission) in (await Self.cards(for: asks, me: myName)).enumerated() {
+    let made = await Self.cards(for: asks, me: myName)
+    for (k, mission) in made.enumerated() {
       DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.7) { MissionBoard.shared.post(mission) }
     }
   }
@@ -654,12 +662,14 @@ final class Missions: ObservableObject {
   /// Short on purpose: it runs on a small model, often, and the cards are a few words each.
   static let voice = """
   You write GTA 6 side-quest cards from Slack messages sent to ME. Answer every message, in order, with its number.
-  keep is true only when the message asks ME to do, answer, review, fix, send or decide something. FYIs, chatter, \
-  thanks, jokes and announcements are false.
+  keep is true when the message asks ME to do, answer, review, fix, send or decide something. A Direct message \
+  that opens a conversation or waits for my reply (hi, hey, you there?, got a sec?) is keep true too: the ask is to \
+  answer them. FYIs, thanks, jokes, chatter in channels and announcements are false. A question to a group that \
+  I could answer (who can send me X?) is keep true.
   When keep is true, also write:
   - title: the ask as a GTA mission objective. 2 to 5 words, imperative, ALL CAPS, no punctuation except an \
   apostrophe. Name the sender by first name, never he, she, him or her. Like: BRING JESS COFFEE, REVIEW DANA'S PR, \
-  FIX THE LOGIN BUG, PICKUP SAM'S PACKAGE.
+  FIX THE LOGIN BUG, PICKUP SAM'S PACKAGE, ANSWER YOAV.
   - line: the sender's own words cut to one short casual line, at most 45 characters. Keep their voice, slang and \
   stretched letters, like "Pleaseeeee". No quotes, emoji, @names or links.
   - icon: one of review, bug, fix, ship, meet, question, food, doc, money, chat.
