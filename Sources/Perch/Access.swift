@@ -588,9 +588,22 @@ struct ConnectionsBody: View {
   @StateObject private var connecting = Box(false)
   let go: (SetupView.Tab) -> Void
   var changed: () -> Void = {}
+  /// Which half of the page: the accounts and what Perch does with them, or the agents and the apps.
+  var part = 0
 
   var body: some View {
     VStack(alignment: .leading, spacing: z(24)) {
+      if part == 0 { accountsPart } else { agentsPart }
+    }
+    .toggleStyle(.switch).tint(Status.approved.color)
+    .onAppear { model.changed = changed; model.load() }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.load() }
+    .onReceive(NotificationCenter.default.publisher(for: .slackChanged)) { _ in
+      channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""; slackBad.v = false
+    }
+  }
+
+  @ViewBuilder private var accountsPart: some View {
       group("Accounts", "The accounts Perch works with, as you.") {
         access(.github, mark: .github, more: true) { githubPanel }
         rule
@@ -608,6 +621,9 @@ struct ConnectionsBody: View {
         rule
         missionsRow
       }
+  }
+
+  @ViewBuilder private var agentsPart: some View {
       group("Agents", "Connecting one adds Perch's check to its own tools. Nothing else on this Mac changes.") {
         agents
       }
@@ -619,15 +635,8 @@ struct ConnectionsBody: View {
         rule
         nav(.folders, icon: "folder.fill", to: .runs)
         rule
-        nav(.updates, icon: "arrow.down.circle.fill", to: .general)
+        nav(.updates, icon: "arrow.down.circle.fill", to: .mac)
       }
-    }
-    .toggleStyle(.switch).tint(Status.approved.color)
-    .onAppear { model.changed = changed; model.load() }
-    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in model.load() }
-    .onReceive(NotificationCenter.default.publisher(for: .slackChanged)) { _ in
-      channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""; slackBad.v = false
-    }
   }
 
   private var rule: some View { Rectangle().fill(Color.primary.opacity(0.07)).frame(height: 1).padding(.leading, z(58)) }
@@ -639,8 +648,8 @@ struct ConnectionsBody: View {
   private func group<C: View, F: View>(_ title: String, _ words: String, @ViewBuilder _ content: () -> C, @ViewBuilder foot: () -> F) -> some View {
     VStack(alignment: .leading, spacing: z(8)) {
       HStack(alignment: .firstTextBaseline, spacing: z(8)) {
-        Text(title).font(.system(size: Zoom.s * 14, weight: .semibold))
-        Text(words).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(1)
+        Text(title).font(.system(size: Zoom.s * 14, weight: .medium))
+        if !words.isEmpty { Image(systemName: "info.circle").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.tertiary).help(words) }
       }
       .padding(.horizontal, z(4))
       VStack(spacing: 0, content: content)

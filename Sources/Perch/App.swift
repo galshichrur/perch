@@ -15,11 +15,6 @@ struct DeskRoot: View {
       VStack(spacing: 0) {
         Desk(runs: runs, prs: prs, nav: nav, crews: prs.crews)
       }
-      .opacity(nav.settings ? 0 : 1).allowsHitTesting(!nav.settings)
-      if nav.settings {
-        SetupView(first: false, done: { nav.settings = false; runs.settingsChanged(); prs.settingsChanged(); Task { await BuildWay.shared.refresh(force: true) } },
-                  page: true, cancel: { nav.settings = false })
-      }
     }
     // The page is the window's size, whatever it is. A smallest size here, bigger than a window that was zoomed,
     // restored or put on a smaller screen, pushed the page past both edges and cut off the sidebar.
@@ -1189,6 +1184,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if let a = t.best(OpenPrefs.shared) { Opener.open(t, in: a); return nil }
       }
       guard e.keyCode == 53, !(e.window?.firstResponder is NSTextView) else { return e }
+      // Esc in Settings is Cancel there, and must not also go back in the app's window.
+      if e.window is SettingsWindow { return e }
       // Esc sends the panel away. In the app it goes back from an open pull request.
       if e.window === self.window, !CommandLine.arguments.contains("--app"), self.prs.nav.clash == nil, self.prs.opened == nil {
         if self.summoned { self.dismissSummoned() } else { self.window.orderOut(nil) }
@@ -1581,16 +1578,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
   @objc func openShortcuts() { if Settings.isSetUp { SetupView.open(.keys) } }
 
   @objc func openSettings() {
-    // Once set up, Settings are a page of the app. The small panel is only for the first start.
-    if Settings.isSetUp {
-      raise()
-      Hover.clear()
-      // The page asks which tools are on this Mac. The first ask reads the shell's environment, which must
-      // not happen while the page is being drawn.
-      _ = Assistant.current
-      prs.nav.settings = true
-      return
-    }
+    // Once set up, Settings are a window of their own, the size of what they hold. The small panel is only
+    // for the first start.
+    if Settings.isSetUp { openSettingsWindow(); return }
     settings?.close()
     // A rounded panel of its own shape: no title bar strip, only the close button, at the corner.
     let w = RoundPanel(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -1635,6 +1625,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     for delay in [0.0, 0.1, 0.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak w] in w.map(Self.quietScrollers) } }
   }
 
+  /// Settings beside the app, not in place of it: a window with a sidebar, which keeps its own size and place.
+  func openSettingsWindow() {
+    if let w = settings, w.isVisible, w is SettingsWindow {
+      NSApp.activate(ignoringOtherApps: true)
+      w.makeKeyAndOrderFront(nil)
+      return
+    }
+    settings?.close()
+    // The page asks which tools are on this Mac. The first ask reads the shell's environment, which must
+    // not happen while the page is being drawn.
+    _ = Assistant.current
+    let w = SettingsWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                           backing: .buffered, defer: false)
+    w.title = "Settings"
+    w.titleVisibility = .hidden
+    w.titlebarAppearsTransparent = true
+    w.isReleasedWhenClosed = false
+    w.tabbingMode = .disallowed
+    w.collectionBehavior.insert(.fullScreenNone)
+    // An empty toolbar makes the title bar as tall as System Settings', so the window's buttons sit in the sidebar.
+    w.toolbar = NSToolbar(identifier: "settings")
+    w.toolbarStyle = .unified
+    w.toolbar?.showsBaselineSeparator = false
+    // No Save: the window saves each change as it is made, and Esc or the close button just close it.
+    w.contentView = NSHostingView(rootView: SetupView(first: false, done: { [weak self] in
+      self?.runs.settingsChanged()
+      self?.prs.settingsChanged()
+      Task { await BuildWay.shared.refresh(force: true) }
+    }, page: true))
+    (w.contentView as? NSHostingView<SetupView>)?.sizingOptions = []
+    let s = Zoom.s
+    let v = (NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900))
+    w.contentMinSize = NSSize(width: 680 * s, height: 440 * s)
+    w.setContentSize(NSSize(width: min(860 * s, v.width - 80), height: min(620 * s, v.height - 80)))
+    // Where it was last time, or over the middle of the app's window.
+    if !w.setFrameUsingName("PerchSettings") {
+      w.center()
+      if app.isVisible {
+        var f = w.frame
+        f.origin.x = min(max(app.frame.midX - f.width / 2, v.minX), v.maxX - f.width)
+        f.origin.y = min(max(app.frame.midY - f.height / 2, v.minY), v.maxY - f.height)
+        w.setFrame(f, display: false)
+      }
+    }
+    w.setFrameAutosaveName("PerchSettings")
+    settings = w
+    NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { [weak self] _ in
+      DispatchQueue.main.async { self?.syncPolicy() }
+    }
+    Hover.clear()
+    NSApp.activate(ignoringOtherApps: true)
+    w.makeKeyAndOrderFront(nil)
+    syncPolicy()
+    for delay in [0.0, 0.15] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak w] in w?.makeFirstResponder(nil) } }
+    for delay in [0.0, 0.1, 0.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak w] in w.map(Self.quietScrollers) } }
+  }
+
   static func quietScrollers(_ w: NSWindow) {
     func scrolls(_ v: NSView) -> [NSScrollView] { (v as? NSScrollView).map { [$0] } ?? v.subviews.flatMap(scrolls) }
     for s in w.contentView.map(scrolls) ?? [] where s.scrollerStyle != .overlay {
@@ -1668,7 +1715,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       }
       // `--clash` takes the picture of the conflicts page of the first pull request that has conflicts.
       // `--settings <part>` takes the picture of that part of Settings.
-      if args.contains("--settings") { _ = Assistant.current; prs.nav.settings = true }
+      if args.contains("--settings") { openSettingsWindow() }
       if args.contains("--clash"), let p = prs.prs.first(where: \.conflicting) { prs.openClash(p) }
       try? await Task.sleep(nanoseconds: demo ? 1_500_000_000 : 14_000_000_000)
       // `--grab` takes the picture from the screen instead, so the glass is in it. The window has to be in view

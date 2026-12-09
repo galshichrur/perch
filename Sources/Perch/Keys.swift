@@ -124,8 +124,8 @@ struct ShortcutsBody: View {
       ForEach(Keys.all) { g in
         VStack(alignment: .leading, spacing: z(8)) {
           HStack(alignment: .firstTextBaseline, spacing: z(8)) {
-            Text(g.title).font(.system(size: Zoom.s * 14, weight: .semibold))
-            if !g.note.isEmpty { Text(g.note).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(1) }
+            Text(g.title).font(.system(size: Zoom.s * 14, weight: .medium))
+            if !g.note.isEmpty { Image(systemName: "info.circle").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.tertiary).help(g.note) }
           }
           .padding(.horizontal, z(4))
           VStack(spacing: 0) {

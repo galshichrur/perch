@@ -45,9 +45,9 @@ struct SetupView: View {
   }
   let first: Bool
   var done: () -> Void
-  /// A page inside the app's window, in place of the small panel of the first start.
+  /// The Settings window, in place of the small panel of the first start. It saves as you change things,
+  /// and `done` then says that settings changed.
   var page = false
-  var cancel: () -> Void = {}
   @StateObject private var tab = Box(Tab(rawValue: argValue("--settings") ?? "") ?? .general)
   @StateObject private var repos = Box(Repos.all)
   @StateObject private var found = Box<[(name: String, open: Int)]>([])
@@ -68,20 +68,25 @@ struct SetupView: View {
   @StateObject private var updating = Box("")
   @StateObject private var assistant = Box(Assistant.current)
   @StateObject private var gh = Box("")  // what the GitHub CLI said: a login, or why not
+  @StateObject private var saved = Box("")  // the edits as last saved, so the page saves only what changed
+  @StateObject private var query = Box("")  // what is typed in the sidebar's search
 
   private var ready: Bool { !repos.v.isEmpty && !author.v.trimmingCharacters(in: .whitespaces).isEmpty }
 
   @ViewBuilder var body: some View { if page { pageBody } else { panel } }
 
-  /// The parts of Settings as a page in the app shows them, one at a time.
+  /// The pages of the Settings window, one at a time.
   enum Tab: String, CaseIterable, Identifiable {
-    case general, connections, repos, runs, sounds, keys
+    case general, mac, connections, agents, repos, pulls, runs, sounds, keys
     var id: String { rawValue }
     var name: String {
       switch self {
-      case .general: return "General"
-      case .connections: return "Connections"
+      case .general: return "Appearance"
+      case .mac: return "This Mac"
+      case .connections: return "Accounts"
+      case .agents: return "Agents and apps"
       case .repos: return "Repositories"
+      case .pulls: return "Pull requests"
       case .runs: return "Local runs"
       case .sounds: return "Sounds and taps"
       case .keys: return "Shortcuts"
@@ -89,12 +94,43 @@ struct SetupView: View {
     }
     var icon: String {
       switch self {
-      case .general: return "gearshape"
-      case .connections: return "link"
-      case .repos: return "shippingbox"
-      case .runs: return "play"
-      case .sounds: return "speaker.wave.2"
+      case .general: return "paintbrush.pointed.fill"
+      case .mac: return "laptopcomputer"
+      case .connections: return "person.crop.circle.fill"
+      case .agents: return "terminal.fill"
+      case .repos: return "shippingbox.fill"
+      case .pulls: return "arrow.triangle.pull"
+      case .runs: return "play.fill"
+      case .sounds: return "speaker.wave.2.fill"
       case .keys: return "command"
+      }
+    }
+    /// What the sidebar's search finds this page by, beside its name.
+    var words: String {
+      switch self {
+      case .general: return "theme appearance dark light zoom size window review history dots"
+      case .mac: return "login startup update version uninstall shortcut quick look"
+      case .connections: return "github slack token channel summaries ai guide missions send back"
+      case .agents: return "agents claude codex open in ide editor default app folders"
+      case .repos: return "repository repositories"
+      case .pulls: return "github name reviewer pull requests login"
+      case .runs: return "local runs folder command server branch project"
+      case .sounds: return "sounds taps haptics trackpad"
+      case .keys: return "shortcuts keys keyboard"
+      }
+    }
+    /// The square behind its icon, the way System Settings colors each page.
+    var tint: Color {
+      switch self {
+      case .general: return Color(red: 0.36, green: 0.55, blue: 1.00)
+      case .mac: return Color(red: 0.55, green: 0.56, blue: 0.62)
+      case .connections: return Color(red: 0.30, green: 0.68, blue: 0.95)
+      case .agents: return Color(red: 0.85, green: 0.47, blue: 0.34)
+      case .repos: return Color(red: 0.48, green: 0.52, blue: 0.98)
+      case .pulls: return Color(red: 0.62, green: 0.45, blue: 0.95)
+      case .runs: return Color(red: 0.22, green: 0.76, blue: 0.62)
+      case .sounds: return Color(red: 0.95, green: 0.38, blue: 0.55)
+      case .keys: return Color(red: 0.55, green: 0.56, blue: 0.62)
       }
     }
   }
@@ -108,7 +144,7 @@ struct SetupView: View {
     if page {
       VStack(alignment: .leading, spacing: z(8)) {
         if !title.isEmpty, title != tab.v.name {
-          Text(title).font(.system(size: f(12), weight: .semibold)).foregroundStyle(.secondary).padding(.leading, z(4))
+          Text(title).font(.system(size: z(14), weight: .medium)).padding(.leading, z(4))
         }
         _VariadicView.Tree(CardRows()) { content() }
           .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Tone.card))
@@ -297,67 +333,127 @@ struct SetupView: View {
     }
   }
 
-  /// Settings as a page of the app: the parts on the left, one of them at a size that reads well beside them.
+  /// Settings in a window of their own: a sidebar of glass with the parts, the chosen part on the app's sheet
+  /// beside it, under a glass pill that picks a part of the page.
   private var pageBody: some View {
     HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: z(2)) {
-        Color.clear.frame(height: titleBarHeight).background(WindowDragArea())
-        Text("Settings").font(.system(size: Zoom.s * 22, weight: .bold)).padding(.horizontal, z(10)).padding(.bottom, z(12))
-        ForEach(Tab.allCases) { t in
-          let on = tab.v == t
-          Button { if !on { Feel.play(.step) }; tab.v = t } label: {
-            HStack(spacing: z(10)) {
-              Image(systemName: t.icon).font(.system(size: Zoom.s * 14, weight: .medium)).frame(width: z(22))
-                .foregroundStyle(on ? Color.primary : Color.secondary)
-              Text(t.name).font(.system(size: Zoom.s * 14, weight: on ? .semibold : .regular))
-              Spacer(minLength: 0)
-            }
-            .padding(.horizontal, z(10)).frame(height: z(36))
-            .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(on ? 0.09 : 0)))
-            .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-        }
-        Spacer(minLength: 0)
-      }
-      .padding(.horizontal, z(12)).frame(width: z(250))
-      Rectangle().fill(Color.primary.opacity(0.08)).frame(width: 1)
-      VStack(spacing: 0) {
-        HStack(spacing: z(10)) {
-          Spacer()
-          Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-          Button("Save", action: save).keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!ready)
-        }
-        .controlSize(.large)
-        .padding(.horizontal, z(20)).frame(height: max(titleBarHeight, z(56))).background(WindowDragArea())
+      sidebar
+      ZStack(alignment: .top) {
         ScrollView {
-          VStack(alignment: .leading, spacing: z(24)) {
-            Text(tab.v.name).font(.system(size: Zoom.s * 28, weight: .bold))
-            switch tab.v {
-            case .general: sLook; s8; s10; s11; s1; UninstallRow()
-            case .connections: ConnectionsBody(go: { tab.v = $0 }, changed: pickUp)
-            case .repos: s2; s3
-            case .runs: s4
-            case .sounds: s9
-            case .keys: ShortcutsBody()
-            }
+          VStack(alignment: .leading, spacing: z(26)) {
+            Text(tab.v.name).font(.system(size: z(22), weight: .bold)).padding(.leading, z(4)).padding(.bottom, z(-8))
+            content
           }
-          .frame(maxWidth: z(700), alignment: .leading)
-          .padding(.horizontal, z(36)).padding(.top, z(8)).padding(.bottom, z(40))
-          .frame(maxWidth: .infinity)
+            .frame(maxWidth: z(620), alignment: .leading)
+            .padding(.horizontal, z(28)).padding(.top, z(52)).padding(.bottom, z(40))
+            .frame(maxWidth: .infinity)
+            .id(tab.v)
         }
+        .scrollIndicators(.automatic)
+        .background(QuietScroller())
+        // The page fades out under the title bar as it scrolls, instead of being cut by its edge.
+        LinearGradient(stops: [.init(color: deskColor, location: 0), .init(color: deskColor, location: 0.5), .init(color: deskColor.opacity(0), location: 1)],
+                       startPoint: .top, endPoint: .bottom)
+          .frame(height: z(44)).allowsHitTesting(false)
+        Color.clear.frame(height: z(40)).background(WindowDragArea())
       }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(deskColor)
     }
-    .font(.system(size: Zoom.s * 14))
+    .font(.system(size: Zoom.s * 13.5))
     .toggleStyle(RowSwitch())
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(deskColor)
+    .ignoresSafeArea()
     .onAppear(perform: detect)
     .onAppear { if let t = Self.wanted { tab.v = t; Self.wanted = nil } }
-    .onReceive(NotificationCenter.default.publisher(for: .settingsTab)) { _ in if let t = Self.wanted { tab.v = t; Self.wanted = nil } }
+    .onReceive(NotificationCenter.default.publisher(for: .settingsTab)) { _ in if let t = Self.wanted { go(t) ; Self.wanted = nil } }
     .task { found.v = await Repos.suggest() }
     .task { newest.v = await Updater.latestVersion() ?? "" }
+    .onAppear { saved.v = edits }
+    .task(id: edits) { await autosave() }
+    // Closing the window keeps what was typed last, even within the moment the page waits.
+    .onDisappear { Task { await autosave(now: true) } }
   }
+
+  /// The chosen page.
+  @ViewBuilder private var content: some View {
+    switch tab.v {
+    case .general: sLook; s8
+    case .mac: s10; s11; s1; UninstallRow()
+    case .connections: ConnectionsBody(go: { go($0) }, changed: pickUp, part: 0)
+    case .agents: ConnectionsBody(go: { go($0) }, changed: pickUp, part: 1)
+    case .repos: s2
+    case .pulls: s3
+    case .runs: s4
+    case .sounds: s9
+    case .keys: ShortcutsBody()
+    }
+  }
+
+  /// Everything on the page that waits to be saved, as one value. When it changes, the page saves itself.
+  private var edits: String {
+    [repos.v.joined(separator: ","), author.v, reviewer.v, channel.v, token.v,
+     projects.v.map { p in ([p.name, p.folder] + p.runs.flatMap { [$0.name, $0.command] }).joined(separator: "|") }.joined(separator: ";")]
+      .joined(separator: "\n")
+  }
+
+  /// Saves what changed a moment after the last change, so typing in a field does not save each letter.
+  /// A page that cannot be saved yet (no repository, no GitHub name) keeps what was saved before.
+  private func autosave(now: Bool = false) async {
+    guard edits != saved.v else { return }
+    if !now { try? await Task.sleep(nanoseconds: 600_000_000); if Task.isCancelled { return } }
+    guard ready else { return }
+    saved.v = edits
+    save()
+  }
+
+  /// The pages in the sidebar, in groups with a gap between them.
+  private static let groups: [[Tab]] = [[.general, .mac], [.connections, .agents], [.repos, .pulls, .runs], [.sounds, .keys]]
+
+  private func matches(_ t: Tab) -> Bool {
+    let q = query.v.trimmingCharacters(in: .whitespaces).lowercased()
+    return q.isEmpty || t.name.lowercased().contains(q) || t.words.contains(q)
+  }
+
+  /// The sidebar: a search, who you are on GitHub, and the pages as a list.
+  private var sidebar: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      // Room for the window's buttons, and a place to drag the window by.
+      Color.clear.frame(height: z(46)).background(WindowDragArea())
+      SearchField(text: $query.v) { if let t = Tab.allCases.first(where: matches) { go(t); query.v = "" } }
+      AccountRow(login: author.v.trimmingCharacters(in: .whitespaces)) { go(.pulls) }
+        .padding(.top, z(16)).padding(.bottom, z(14))
+      ScrollView {
+        VStack(alignment: .leading, spacing: z(14)) {
+          let found = Self.groups.map { $0.filter(matches) }.filter { !$0.isEmpty }
+          ForEach(Array(found.enumerated()), id: \.offset) { _, g in
+            VStack(spacing: z(2)) {
+              ForEach(g) { t in TabRow(tab: t, on: tab.v == t) { go(t); query.v = "" } }
+            }
+          }
+          if found.isEmpty {
+            Text("Nothing matches").font(.system(size: z(13))).foregroundStyle(.secondary).padding(.horizontal, z(8)).padding(.top, z(4))
+          }
+        }
+      }
+      .scrollIndicators(.never)
+      if Updater.current != "0" {
+        Text("Perch \(Updater.current)").font(.system(size: z(11))).foregroundStyle(.tertiary).padding(.leading, z(8)).padding(.top, z(8))
+      }
+    }
+    .padding(.horizontal, z(12)).padding(.bottom, z(14))
+    .frame(width: z(240))
+    .frame(maxHeight: .infinity)
+    .background(SidebarGlass())
+    .overlay(alignment: .trailing) { Rectangle().fill(Color.primary.opacity(0.07)).frame(width: 1) }
+  }
+
+  private func go(_ t: Tab) {
+    guard tab.v != t else { return }
+    Feel.play(.step)
+    tab.v = t
+  }
+
 
   private var panel: some View {
     VStack(spacing: 0) {
@@ -550,6 +646,102 @@ struct SetupView: View {
     }
     done()
   }
+}
+
+/// A page in the sidebar: a colored square with its icon, and its name. The chosen one is lit in the accent color.
+private struct TabRow: View {
+  let tab: SetupView.Tab
+  let on: Bool
+  let action: () -> Void
+  @StateObject private var h = Box(false)
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: z(10)) {
+        Image(systemName: tab.icon).font(.system(size: z(11.5), weight: .semibold)).foregroundStyle(.white)
+          .frame(width: z(24), height: z(24))
+          .background(RoundedRectangle(cornerRadius: z(7), style: .continuous).fill(tab.tint.gradient))
+          .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+        Text(tab.name).font(.system(size: z(13.5), weight: on ? .semibold : .regular))
+          .foregroundStyle(on ? Color.white : Color.primary)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, z(6)).frame(height: z(34))
+      .background(RoundedRectangle(cornerRadius: z(9), style: .continuous)
+        .fill(on ? Color.accentColor : Color.primary.opacity(h.v ? 0.06 : 0)))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .onHover { Hover.set(h, $0) }
+    .animation(.easeOut(duration: 0.12), value: h.v)
+  }
+}
+
+/// The sidebar's search: a rounded field with a magnifying glass. Return goes to the first page it finds.
+private struct SearchField: View {
+  @Binding var text: String
+  let submit: () -> Void
+  @FocusState private var focused: Bool
+
+  var body: some View {
+    HStack(spacing: z(7)) {
+      Image(systemName: "magnifyingglass").font(.system(size: z(12.5), weight: .medium)).foregroundStyle(.secondary)
+      TextField("", text: $text, prompt: Text("Search settings")).textFieldStyle(.plain).labelsHidden()
+        .font(.system(size: z(13.5))).focused($focused).onSubmit(submit)
+      if !text.isEmpty {
+        Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain)
+      }
+    }
+    .padding(.horizontal, z(10)).frame(height: z(32))
+    .background(RoundedRectangle(cornerRadius: z(10), style: .continuous).fill(Color.primary.opacity(focused ? 0.1 : 0.07)))
+    .overlay(RoundedRectangle(cornerRadius: z(10), style: .continuous).strokeBorder(Color.primary.opacity(0.08), lineWidth: 1))
+    .contentShape(Rectangle())
+    .onTapGesture { focused = true }
+  }
+}
+
+
+/// Who Perch works as: the GitHub picture and name at the top of the sidebar. A click goes to where it is set.
+private struct AccountRow: View {
+  let login: String
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: z(10)) {
+        ZStack {
+          Circle().fill(LinearGradient(colors: [Color(red: 0.42, green: 0.78, blue: 0.55), Color(red: 0.25, green: 0.6, blue: 0.45)], startPoint: .top, endPoint: .bottom))
+          Text(initials).font(.system(size: z(15), weight: .bold, design: .rounded)).foregroundStyle(.white)
+          if !login.isEmpty, let url = URL(string: "https://github.com/\(login).png?size=96") {
+            AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.clear }
+          }
+        }
+        .frame(width: z(40), height: z(40)).clipShape(Circle())
+        VStack(alignment: .leading, spacing: z(1)) {
+          Text(login.isEmpty ? "Not set up yet" : login).font(.system(size: z(14), weight: .semibold)).lineLimit(1)
+          Text("GitHub account").font(.system(size: z(11.5))).foregroundStyle(.secondary)
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, z(4))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("Change it under Repositories")
+  }
+
+  private var initials: String { login.isEmpty ? "?" : String(login.prefix(2)).uppercased() }
+}
+
+/// The sidebar's glass, the material of System Settings' own sidebar.
+private struct SidebarGlass: NSViewRepresentable {
+  func makeNSView(context: Context) -> NSVisualEffectView {
+    let v = NSVisualEffectView()
+    if plainMode { v.wantsLayer = true; v.layer?.backgroundColor = NSColor(white: lightTest ? 0.9 : 0.17, alpha: 1).cgColor; v.state = .inactive; return v }
+    v.material = .sidebar; v.blendingMode = .behindWindow; v.state = .active
+    return v
+  }
+  func updateNSView(_ v: NSVisualEffectView, context: Context) {}
 }
 
 /// The rows of a card on the Settings page, with a hairline between them.

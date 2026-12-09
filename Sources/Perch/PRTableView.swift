@@ -619,7 +619,7 @@ private final class PRTableCell: NSTableCellView {
     m.addItem(.separator())
     let def = NSMenuItem(title: "Choose the Default App…", action: #selector(doMenuAction(_:)), keyEquivalent: "")
     def.target = self
-    def.representedObject = { SetupView.open(.connections) } as () -> Void
+    def.representedObject = { SetupView.open(.agents) } as () -> Void
     m.addItem(def)
     return m
   }

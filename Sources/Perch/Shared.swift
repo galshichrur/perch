@@ -278,3 +278,8 @@ private struct PeekBlur: NSViewRepresentable {
 final class RoundPanel: NSWindow {
   override func cancelOperation(_ sender: Any?) { close() }
 }
+
+/// The Settings window. Esc closes it, as Cancel does.
+final class SettingsWindow: NSWindow {
+  override func cancelOperation(_ sender: Any?) { close() }
+}

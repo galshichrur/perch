@@ -606,7 +606,7 @@ private struct CardRow<Mark: View>: View {
     }
   }
   Divider()
-  Button("Choose the Default App…") { SetupView.open(.connections) }
+  Button("Choose the Default App…") { SetupView.open(.agents) }
 }
 
 /// The one button: the icon of the app it opens in. A press opens the work there; a right-click lists the other
