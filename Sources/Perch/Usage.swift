@@ -20,12 +20,14 @@ enum Quota {
       case .antigravity: return Color(red: 0.30, green: 0.52, blue: 0.96)
       }
     }
-    var symbol: String {
+    /// The mark's color: the maker's own where it has one, the text color where its mark is black and white.
+    var ink: Color { self == .codex || self == .grok ? Color.primary : color }
+    var mark: Mark {
       switch self {
-      case .claude: return "asterisk"
-      case .codex: return "chevron.left.forwardslash.chevron.right"
-      case .grok: return "xmark"
-      case .antigravity: return "sparkle"
+      case .claude: return .claude
+      case .codex: return .openai
+      case .grok: return .grok
+      case .antigravity: return .antigravity
       }
     }
   }
@@ -125,10 +127,62 @@ enum Quota {
     }
   }
 
+  /// Runs a tool and gives back what it printed. Its output goes to a file, not a pipe: a helper the tool leaves
+  /// running (agy does) would hold a pipe open and the read would never end. Past the deadline the tool is stopped
+  /// and the call fails, so a usage row can never wait forever.
+  static func exec(_ path: String, _ args: [String], stdin: String? = nil, timeout: TimeInterval = 20, merge: Bool = false) async -> (out: String, ok: Bool) {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("perch-usage-\(UUID().uuidString)")
+    guard FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+          let out = try? FileHandle(forWritingTo: file) else { return ("", false) }
+    defer { try? FileManager.default.removeItem(at: file) }
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    p.currentDirectoryURL = URL(fileURLWithPath: home)
+    var env = ProcessInfo.processInfo.environment
+    env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:" + home + "/.local/bin"
+    p.environment = env
+    p.standardOutput = out
+    p.standardError = merge ? out : FileHandle.nullDevice
+    let inp = Pipe()
+    p.standardInput = stdin == nil ? FileHandle.nullDevice : inp
+    let finished: Bool = await withCheckedContinuation { cont in
+      let once = OnceFlag()
+      p.terminationHandler = { _ in if once.take() { cont.resume(returning: true) } }
+      do { try p.run() } catch { if once.take() { cont.resume(returning: false) }; return }
+      if let stdin {
+        inp.fileHandleForWriting.write(Data(stdin.utf8))
+        try? inp.fileHandleForWriting.close()
+      }
+      DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+        if once.take() { if p.isRunning { p.terminate() }; cont.resume(returning: false) }
+      }
+    }
+    try? out.close()
+    let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+    return (text, finished && p.terminationStatus == 0)
+  }
+
+  final class OnceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func take() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+  }
+
+  /// Gives up on `work` after `seconds`, so one stuck provider never holds the others or the next look.
+  static func within<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T.self) { g in
+      g.addTask { try await work() }
+      g.addTask { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); throw Failure("Took too long, trying again soon") }
+      defer { g.cancelAll() }
+      return try await g.next()!
+    }
+  }
+
   /// The Keychain, through /usr/bin/security, which Claude Code's own item already trusts: no prompts.
   enum Keychain {
     static func read(_ service: String) async -> String? {
-      let r = await run("/usr/bin/security", ["find-generic-password", "-s", service, "-w"], timeout: 15)
+      let r = await exec("/usr/bin/security", ["find-generic-password", "-s", service, "-w"], timeout: 15)
       guard r.ok else { return nil }
       let s = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
       if s.hasPrefix("{") { return s }
@@ -145,7 +199,7 @@ enum Quota {
       let hex = Data(value.utf8).map { String(format: "%02x", $0) }.joined()
       // The secret goes in on stdin, never in the arguments, so `ps` never shows it.
       let cmd = "add-generic-password -U -a \"\(NSUserName())\" -s \"\(service)\" -X \(hex)\n"
-      let r = await run("/usr/bin/security", ["-i"], stdin: cmd, timeout: 15, mergeErr: true)
+      let r = await exec("/usr/bin/security", ["-i"], stdin: cmd, timeout: 15, merge: true)
       guard r.ok, !r.out.localizedCaseInsensitiveContains("error") else { throw Failure("Could not save the Claude login") }
     }
   }
@@ -372,7 +426,7 @@ enum Quota {
 
     static func usage() async throws -> Usage {
       guard let agy = cli else { throw Failure("Antigravity is not installed") }
-      let r = await run(agy, ["usage", "--json"], timeout: 30, mergeErr: true)
+      let r = await exec(agy, ["usage", "--json"], timeout: 30, merge: true)
       if r.out.localizedCaseInsensitiveContains("sign in") { throw Failure("Sign in to Antigravity") }
       // The JSON is the last thing printed; anything before it is a notice.
       let text = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -405,6 +459,10 @@ enum Quota {
   }
 
   static func usage(_ p: Provider) async throws -> Usage {
+    try await within(45) { try await fetch(p) }
+  }
+
+  private static func fetch(_ p: Provider) async throws -> Usage {
     switch p {
     case .claude: return try await Claude.usage()
     case .codex: return try await Codex.usage()
@@ -495,12 +553,14 @@ final class UsageStore: ObservableObject {
   /// The demo's accounts.
   private func fill() {
     let now = Date()
-    accounts = [Quota.Account(provider: .claude, email: "you@acme.dev"), Quota.Account(provider: .codex, email: "you@acme.dev")]
+    accounts = [.claude, .codex, .grok, .antigravity].map { Quota.Account(provider: $0, email: $0 == .antigravity ? nil : "you@acme.dev") }
     states = [
       "claude": .ok(Quota.Usage(windows: [Quota.Window(label: "5 hours", left: 72, resets: now.addingTimeInterval(9_000)),
                                           Quota.Window(label: "Week", left: 41, resets: now.addingTimeInterval(260_000))], plan: "Max 5x")),
       "codex": .ok(Quota.Usage(windows: [Quota.Window(label: "5 hours", left: 94, resets: now.addingTimeInterval(14_000)),
                                          Quota.Window(label: "Week", left: 18, resets: now.addingTimeInterval(90_000))], plan: "Pro")),
+      "grok": .ok(Quota.Usage(windows: [Quota.Window(label: "Week", left: 63, resets: now.addingTimeInterval(70_000))], plan: nil)),
+      "antigravity": .ok(Quota.Usage(windows: [Quota.Window(label: "Week", left: 8, resets: now.addingTimeInterval(330_000))], plan: nil)),
     ]
     updated = now
   }

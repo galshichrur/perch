@@ -14,6 +14,25 @@ if CommandLine.arguments.contains("--scan") {
   exit(0)
 }
 
+// `--usage` prints what each AI account on this Mac has left, through the same code the sidebar uses.
+if CommandLine.arguments.contains("--usage") {
+  let done = DispatchSemaphore(value: 0)
+  Task.detached {
+    let t = Date()
+    for a in await Quota.accounts() {
+      let s = Date()
+      do {
+        let u = try await Quota.usage(a.provider)
+        print("\(a.provider.title)|\(u.plan ?? "")|" + u.windows.map { "\($0.label) \(Int($0.left.rounded()))%" }.joined(separator: ", ") + "|\(Int(Date().timeIntervalSince(s) * 1000)) ms")
+      } catch { print("\(a.provider.title)|failed: \(error.localizedDescription)|\(Int(Date().timeIntervalSince(s) * 1000)) ms") }
+    }
+    FileHandle.standardError.write("\(Int(Date().timeIntervalSince(t) * 1000)) ms\n".data(using: .utf8)!)
+    done.signal()
+  }
+  done.wait()
+  exit(0)
+}
+
 // `--mdtest <saved page> <author>` prints how that author's first comment is cut into blocks.
 // `--signcheck <app>` says whether the updater would take that build.
 if let i = CommandLine.arguments.firstIndex(of: "--signcheck"), CommandLine.arguments.count > i + 1 {

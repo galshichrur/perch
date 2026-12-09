@@ -27,15 +27,17 @@ private struct LeftBar: View {
   }
 }
 
-/// The sidebar's usage section. It stays away when no AI CLI is logged in on this Mac.
+/// The sidebar's usage section. An account shows only once its provider answered: one that is not connected,
+/// or never said how much is left, has no row. With none, the section stays away.
 struct SideUsage: View {
   @ObservedObject private var store = UsageStore.shared
 
   var body: some View {
-    if !store.accounts.isEmpty {
+    let shown = store.accounts.filter { store.states[$0.id]?.usage != nil }
+    if !shown.isEmpty {
       VStack(alignment: .leading, spacing: z(2)) {
-        Text("Usage").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.tertiary).padding(.leading, z(10)).padding(.bottom, z(2))
-        ForEach(store.accounts) { a in UsageRow(account: a, state: store.states[a.id] ?? .loading) }
+        Text("Usage").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.tertiary).padding(.leading, z(10)).padding(.bottom, z(2))
+        ForEach(shown) { a in UsageRow(account: a, state: store.states[a.id] ?? .loading) }
       }
       .padding(.bottom, z(8))
     }
@@ -50,24 +52,23 @@ private struct UsageRow: View {
 
   var body: some View {
     let w = state.usage?.tightest
-    let failed: Bool = { if case .failed = state { return true }; return false }()
+    let left = w?.left ?? 100
     Button { open.v.toggle() } label: {
       HStack(spacing: z(10)) {
-        Image(systemName: account.provider.symbol).font(.system(size: Zoom.s * 11, weight: .bold))
-          .foregroundStyle(account.provider.color).frame(width: z(20))
-        Text(account.provider.title).font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1).fixedSize()
-        Spacer(minLength: z(6))
-        if failed && w == nil {
-          Image(systemName: "exclamationmark.circle").font(.system(size: Zoom.s * 11)).foregroundStyle(.tertiary)
-        } else {
-          LeftBar(left: w?.left, color: leftColor(w?.left ?? 100, account.provider)).frame(minWidth: z(14), maxWidth: z(40))
-          Text(w.map { "\(Int($0.left.rounded()))%" } ?? "")
-            .font(.system(size: Zoom.s * 11.5, design: .rounded).monospacedDigit())
-            .foregroundStyle(w.map { $0.left <= 10 } == true ? AnyShapeStyle(Status.blocked.color) : AnyShapeStyle(.secondary))
-            .frame(width: z(32), alignment: .trailing)
+        MarkView(mark: account.provider.mark, size: z(14)).foregroundStyle(account.provider.ink).frame(width: z(20))
+        // The bar runs under the name, the same length on every row, whatever the name.
+        VStack(alignment: .leading, spacing: z(5)) {
+          HStack(spacing: z(6)) {
+            Text(account.provider.title).font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1)
+            Spacer(minLength: z(4))
+            Text(w.map { "\(Int($0.left.rounded()))%" } ?? "")
+              .font(.system(size: Zoom.s * 11.5, weight: .medium, design: .rounded).monospacedDigit())
+              .foregroundStyle(left <= 10 ? AnyShapeStyle(Status.blocked.color) : AnyShapeStyle(.secondary))
+          }
+          LeftBar(left: w?.left, color: leftColor(left, account.provider), height: z(3))
         }
       }
-      .padding(.leading, z(10)).padding(.trailing, z(8)).frame(height: z(32))
+      .padding(.leading, z(10)).padding(.trailing, z(10)).frame(height: z(40))
       .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(h.v || open.v ? 0.05 : 0)))
       .contentShape(Rectangle())
     }
@@ -86,7 +87,7 @@ private struct UsageCard: View {
     let state = store.states[account.id] ?? .loading
     VStack(alignment: .leading, spacing: z(14)) {
       HStack(spacing: z(8)) {
-        Image(systemName: account.provider.symbol).font(.system(size: Zoom.s * 12, weight: .bold)).foregroundStyle(account.provider.color)
+        MarkView(mark: account.provider.mark, size: z(16)).foregroundStyle(account.provider.ink)
         Text(account.provider.title).font(.system(size: Zoom.s * 15, weight: .semibold))
         if let plan = state.usage?.plan {
           Text(plan).font(.system(size: Zoom.s * 11, weight: .medium)).foregroundStyle(.secondary)
