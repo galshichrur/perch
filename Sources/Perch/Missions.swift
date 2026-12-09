@@ -363,7 +363,7 @@ struct MissionStackView: View {
 
 /// Slack's Web API with your token. Only the methods in `allowed` can be called, and each of them only reads.
 enum SlackRead {
-  static let allowed: Set<String> = ["auth.test", "users.conversations", "conversations.history", "users.info"]
+  static let allowed: Set<String> = ["auth.test", "users.conversations", "conversations.history", "conversations.replies", "users.info"]
   /// The user token scopes missions need. All of them only read.
   static let scopes = ["channels:read", "channels:history", "groups:read", "groups:history",
                        "im:read", "im:history", "mpim:read", "mpim:history", "users:read"]
@@ -454,6 +454,29 @@ enum SlackRead {
     .sorted { (Double($0.ts) ?? 0) < (Double($1.ts) ?? 0) }
   }
 
+  /// Your own messages in a channel since `after` that have replies, with the time of the newest reply.
+  static func threads(token: String, channel: String, me: String, after: String) async throws -> [(ts: String, latest: String)] {
+    let (j, _) = try await call("conversations.history", ["channel": channel, "oldest": after, "limit": "200"], token: token)
+    return (j["messages"] as? [[String: Any]] ?? []).compactMap { m in
+      guard m["user"] as? String == me, let ts = m["ts"] as? String, let latest = m["latest_reply"] as? String,
+            (m["reply_count"] as? Int ?? 0) > 0 else { return nil }
+      return (ts, latest)
+    }
+  }
+
+  /// The replies in one thread after `after`, oldest first, without the message that started it.
+  static func replies(token: String, channel: String, thread: String, after: String) async throws -> [Message] {
+    let (j, _) = try await call("conversations.replies", ["channel": channel, "ts": thread, "oldest": after, "limit": "50"], token: token)
+    return (j["messages"] as? [[String: Any]] ?? []).compactMap { m in
+      guard let ts = m["ts"] as? String, ts != thread, (Double(ts) ?? 0) > (Double(after) ?? 0),
+            let user = m["user"] as? String, m["bot_id"] == nil, m["subtype"] == nil else { return nil }
+      let text = m["text"] as? String ?? ""
+      guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+      return Message(channel: channel, ts: ts, user: user, text: text, thread: thread)
+    }
+    .sorted { (Double($0.ts) ?? 0) < (Double($1.ts) ?? 0) }
+  }
+
   /// A person's first name as they show it.
   static func firstName(token: String, user: String) async throws -> String {
     let (j, _) = try await call("users.info", ["user": user], token: token)
@@ -497,6 +520,9 @@ final class Missions: ObservableObject {
   private var seen: [String: String] = UserDefaults.standard.dictionary(forKey: "missions.seen") as? [String: String] ?? [:]
   /// When each conversation last had a new message, so busy ones are read every minute and quiet ones in turn.
   private var lively: [String: Double] = [:]
+  /// The newest reply already read in each thread you started, by "channel/ts".
+  private var replied: [String: String] = UserDefaults.standard.dictionary(forKey: "missions.replied") as? [String: String] ?? [:]
+  private var threadTurn = 0
 
   func start() {
     guard Self.isOn, loop == nil else { return }
@@ -565,6 +591,7 @@ final class Missions: ObservableObject {
         for m in msgs where m.user != me.id && Self.forMe(m, in: c, me: me.id) { found.append((m, c)) }
       }
       UserDefaults.standard.set(seen, forKey: "missions.seen")
+      found += try await threadReplies(token: token, me: me, started: started)
       if !found.isEmpty { await write(found.suffix(10).map { $0 }, token: token, me: me) }
       return 60
     } catch SlackRead.Failure.limited(let s) {
@@ -578,13 +605,42 @@ final class Missions: ObservableObject {
     }
   }
 
+  /// Replies under your own messages, like a review back under a pull request you posted: they name nobody, but
+  /// they are for you. A few channels a minute, in turn, looking back two days; a thread is only opened when it has
+  /// a reply newer than the last one read.
+  private func threadReplies(token: String, me: SlackRead.Me, started: String) async throws -> [(SlackRead.Message, SlackRead.Convo)] {
+    let channels = convos.filter { $0.kind == "channel" }
+    guard !channels.isEmpty else { return [] }
+    let back = String(format: "%.6f", Date().timeIntervalSince1970 - 2 * 86400)
+    let floor = max(Double(started) ?? 0, Date().timeIntervalSince1970 - 2 * 3600)
+    var out: [(SlackRead.Message, SlackRead.Convo)] = []
+    for i in 0..<min(4, channels.count) {
+      guard !Task.isCancelled else { break }
+      let c = channels[(threadTurn + i) % channels.count]
+      for t in try await SlackRead.threads(token: token, channel: c.id, me: me.id, after: back) {
+        let key = c.id + "/" + t.ts
+        let after = replied[key] ?? String(format: "%.6f", floor)
+        guard (Double(t.latest) ?? 0) > (Double(after) ?? 0) else { continue }
+        let msgs = try await SlackRead.replies(token: token, channel: c.id, thread: t.ts, after: after)
+        replied[key] = t.latest
+        for m in msgs where m.user != me.id { out.append((m, SlackRead.Convo(id: c.id, kind: "thread", name: c.name))) }
+      }
+    }
+    threadTurn = (threadTurn + 4) % max(channels.count, 1)
+    // Threads older than the look-back are forgotten.
+    let old = Date().timeIntervalSince1970 - 3 * 86400
+    replied = replied.filter { (Double($0.key.split(separator: "/").last ?? "") ?? 0) > old }
+    UserDefaults.standard.set(replied, forKey: "missions.replied")
+    return out
+  }
+
   /// Which conversations to read this minute: the busy ones every time, and the rest a few at a time, in turn.
   private func pick() -> [SlackRead.Convo] {
     let recent = Date().timeIntervalSince1970 - 6 * 3600
     let hot = convos.filter { (lively[$0.id] ?? 0) > recent }
     let cold = convos.filter { (lively[$0.id] ?? 0) <= recent }
     // Slack lets a token read about fifty times a minute. Stay well under it.
-    let budget = 36
+    let budget = 32   // and up to four more for replies in your threads
     var out = Array(hot.prefix(20))
     let room = max(0, budget - out.count)
     guard !cold.isEmpty, room > 0 else { return out }
@@ -634,7 +690,8 @@ final class Missions: ObservableObject {
     var asks: [Ask] = []
     for (i, (m, c)) in found.enumerated() {
       let who = await name(m.user, token: token)
-      let place = c.kind == "im" ? "Direct message" : c.kind == "mpim" ? "Group message" : "#" + c.name
+      let place = c.kind == "im" ? "Direct message" : c.kind == "mpim" ? "Group message"
+        : c.kind == "thread" ? "Thread in #" + c.name : "#" + c.name
       var link: String? = nil
       if !me.teamURL.isEmpty {
         link = me.teamURL + "archives/\(c.id)/p" + m.ts.replacingOccurrences(of: ".", with: "")
@@ -662,14 +719,15 @@ final class Missions: ObservableObject {
   /// Short on purpose: it runs on a small model, often, and the cards are a few words each.
   static let voice = """
   You write GTA 6 side-quest cards from Slack messages sent to ME. Answer every message, in order, with its number.
-  keep is true when the message asks ME to do, answer, review, fix, send or decide something. A Direct message \
-  that opens a conversation or waits for my reply (hi, hey, you there?, got a sec?) is keep true too: the ask is to \
-  answer them. FYIs, thanks, jokes, chatter in channels and announcements are false. A question to a group that \
-  I could answer (who can send me X?) is keep true.
+  keep is true for every message that says something real to ME: an ask, a question, a greeting or anything that \
+  waits for my reply in a Direct message, a review or feedback on my work (left comments, approved, needs changes, \
+  one nit), a reply in a thread I started, news about something of mine, a question to a group I could answer.
+  keep is false only for noise: ok, thanks, thank you, lol, nice, +1, emoji alone, a joke, chatter in a channel \
+  that is not about me, an announcement for everyone.
   When keep is true, also write:
-  - title: the ask as a GTA mission objective. 2 to 5 words, imperative, ALL CAPS, no punctuation except an \
-  apostrophe. Name the sender by first name, never he, she, him or her. Like: BRING JESS COFFEE, REVIEW DANA'S PR, \
-  FIX THE LOGIN BUG, PICKUP SAM'S PACKAGE, ANSWER YOAV.
+  - title: what to do next as a GTA mission objective. 2 to 5 words, imperative, ALL CAPS, no punctuation except \
+  an apostrophe. Name the sender by first name, never he, she, him or her. Like: BRING JESS COFFEE, REVIEW DANA'S \
+  PR, FIX THE LOGIN BUG, READ DANA'S REVIEW, ANSWER YOAV, CHECK NOA'S UPDATE.
   - line: the sender's own words cut to one short casual line, at most 45 characters. Keep their voice, slang and \
   stretched letters, like "Pleaseeeee". No quotes, emoji, @names or links.
   - icon: one of review, bug, fix, ship, meet, question, food, doc, money, chat.
@@ -678,7 +736,7 @@ final class Missions: ObservableObject {
 
   static func cards(for asks: [Ask], me: String) async -> [Mission] {
     guard !asks.isEmpty else { return [] }
-    let data = "ME: \(me)\n" + asks.map { "\($0.n) | \($0.who) in \($0.place): \(String($0.text.prefix(500)).replacingOccurrences(of: "\n", with: " "))" }
+    let data = "ME: \(me)\n" + asks.map { "\($0.n) | \($0.who) in \($0.place.replacingOccurrences(of: "Thread in", with: "a thread I started in")): \(String($0.text.prefix(500)).replacingOccurrences(of: "\n", with: " "))" }
       .joined(separator: "\n")
     guard let ai = Assistant.current, let j = await ai.ask(voice, data, timeout: 60),
           let list = j["cards"] as? [[String: Any]] else {

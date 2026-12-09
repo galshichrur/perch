@@ -205,6 +205,11 @@ if CommandLine.arguments.contains("--missiontest") {
     ("Ron", "#random", "lol did anyone see the new apple ad"),
     ("Yoav", "Direct message", "Hi broski"),
     ("Tal", "Direct message", "hey you around?"),
+    ("Dana", "Thread in #cabinet-dev", "left a few comments, the retry loop needs a cap"),
+    ("Omer", "Thread in #cabinet-dev", "approved 🚀"),
+    ("Noa", "#cabinet-dev", "deployed the new build to staging, your invoice fix is in"),
+    ("Yuli", "Direct message", "ok thanks"),
+    ("Idan", "#general", "anyone up for lunch at 1?"),
   ]
   let asks = msgs.enumerated().map { i, m in
     Missions.Ask(n: i + 1, id: "\(i)", who: m.0, place: m.1, text: m.2, link: nil, at: Date())
