@@ -93,7 +93,54 @@ private struct WrappedRow: View {
   private func tile(_ c: Color) -> some View { RoundedRectangle(cornerRadius: z(2), style: .continuous).fill(c).frame(width: z(6.5), height: z(6.5)) }
 }
 
-/// One thing that runs, in the sidebar: a green dot, its name and its port. A click opens it; the pointer brings the way to stop it.
+/// The small round mark at the end of a server row: stop, play or give up. Quiet until the pointer is on it.
+private struct SideMark: View {
+  let icon: String
+  let help: String
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: icon).font(.system(size: Zoom.s * 8.5, weight: .bold)).foregroundStyle(.secondary)
+        .frame(width: z(22), height: z(22)).glass(Circle(), plain: Color.primary.opacity(0.08)).contentShape(Circle())
+    }
+    .buttonStyle(.plain).help(help)
+  }
+}
+
+/// Where a project or server stands, in the icon slot the tabs use: green and glowing when up,
+/// a spinner while it starts, orange when the last start failed, an empty ring when it is off.
+private struct SideDot: View {
+  enum State { case up, stopping, starting, failed, off }
+  let state: State
+  var body: some View {
+    Group {
+      switch state {
+      case .starting: ProgressView().controlSize(.small).scaleEffect(0.55)
+      case .off: Circle().strokeBorder(Color.secondary.opacity(0.55), lineWidth: z(1.5)).frame(width: z(8), height: z(8))
+      case .stopping: Circle().fill(Color.secondary.opacity(0.5)).frame(width: z(8), height: z(8))
+      case .failed: Circle().fill(Paint.coral).frame(width: z(8), height: z(8))
+      case .up:
+        Circle().fill(Status.approved.color).frame(width: z(8), height: z(8))
+          .background(Circle().fill(Status.approved.color.opacity(0.22)).frame(width: z(16), height: z(16)))
+      }
+    }
+    .frame(width: z(20), height: z(20))
+  }
+}
+
+/// The port, as a small rounded tag at the end of the row.
+private struct PortTag: View {
+  let port: Int
+  var body: some View {
+    Text(":\(String(port))").font(.system(size: Zoom.s * 11, weight: .medium, design: .rounded).monospacedDigit())
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, z(6)).frame(height: z(18))
+      .background(Capsule().fill(Color.primary.opacity(0.06)))
+  }
+}
+
+/// One thing that runs, in the sidebar. Under a project it is indented with a small dot; on its own it is a full row.
+/// A click opens it; the pointer brings the way to stop it.
 private struct SideServer: View {
   @ObservedObject var runs: RunStore
   let server: Server
@@ -102,21 +149,20 @@ private struct SideServer: View {
 
   var body: some View {
     let stopping = runs.stopping.contains(server.root)
-    HStack(spacing: z(8)) {
-      Circle().fill(stopping ? Color.secondary.opacity(0.5) : Status.approved.color).frame(width: z(7), height: z(7)).frame(width: z(20))
-      Text(server.name).font(.system(size: Zoom.s * 13, weight: .medium)).lineLimit(1).truncationMode(.middle)
-      Spacer(minLength: z(4))
-      if h.v, !stopping {
-        Button { runs.stop(server, of: project) } label: {
-          Image(systemName: "xmark").font(.system(size: Zoom.s * 8.5, weight: .bold)).foregroundStyle(.secondary)
-            .frame(width: z(22), height: z(22)).glass(Circle(), plain: Color.primary.opacity(0.08)).contentShape(Circle())
-        }
-        .buttonStyle(.plain).help("Stop")
-      } else if let port = server.port {
-        Text(":\(String(port))").font(.system(size: Zoom.s * 11.5, design: .rounded).monospacedDigit()).foregroundStyle(.tertiary)
+    let nested = project != nil
+    HStack(spacing: z(10)) {
+      if nested {
+        Circle().fill(stopping ? Color.secondary.opacity(0.5) : Status.approved.color).frame(width: z(5), height: z(5)).frame(width: z(20))
+      } else {
+        SideDot(state: stopping ? .stopping : .up)
       }
+      Text(server.name).font(.system(size: Zoom.s * (nested ? 12.5 : 14), weight: .medium)).lineLimit(1).truncationMode(.middle)
+        .foregroundStyle(nested ? Color.secondary : Color.primary.opacity(0.8))
+      Spacer(minLength: z(4))
+      if h.v, !stopping { SideMark(icon: "stop.fill", help: "Stop") { runs.stop(server, of: project) } }
+      else if let port = server.port { PortTag(port: port) }
     }
-    .padding(.leading, z(10)).padding(.trailing, z(6)).frame(height: z(32))
+    .padding(.leading, z(10)).padding(.trailing, z(7)).frame(height: z(nested ? 28 : 36))
     .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(h.v ? 0.05 : 0)))
     .contentShape(Rectangle())
     .onHover { Hover.set(h, $0, row: true) }
@@ -125,32 +171,45 @@ private struct SideServer: View {
   }
 }
 
-/// A project in the sidebar: its name, and a small mark that starts it. What it runs stands under it.
+/// A project in the sidebar, as a row like the tabs: a dot for where it stands, its name, and the way to start it
+/// when the pointer is on it. With one thing up, the row is that thing: a click opens it. More than one stand under it.
 private struct SideProject: View {
   @ObservedObject var runs: RunStore
   let project: Project
+  @StateObject private var h = Box(false)
 
   var body: some View {
     let up = runs.servers[project.id] ?? []
     let job = runs.jobs[project.id]
+    let one = up.count == 1 ? up[0] : nil
+    let stopping = one.map { runs.stopping.contains($0.root) } ?? false
+    let state: SideDot.State = job != nil ? .starting : stopping ? .stopping : !up.isEmpty ? .up : runs.failed.contains(project.id) ? .failed : .off
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: z(8)) {
-        Text(project.name).font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+      HStack(spacing: z(10)) {
+        SideDot(state: state)
+        Text(project.name).font(.system(size: Zoom.s * 14, weight: .medium)).lineLimit(1)
+          .foregroundStyle(up.isEmpty && job == nil ? Color.secondary : Color.primary.opacity(0.8))
         Spacer(minLength: z(4))
         if job != nil {
-          ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: z(16), height: z(14))
-          Button { runs.cancel(project) } label: {
-            Image(systemName: "xmark").font(.system(size: Zoom.s * 8.5, weight: .bold)).foregroundStyle(.secondary)
-              .frame(width: z(22), height: z(22)).glass(Circle(), plain: Color.primary.opacity(0.08)).contentShape(Circle())
-          }
-          .buttonStyle(.plain).help("Give up on this run")
-        } else if !project.runs.isEmpty { RunButton(store: runs, project: project, side: true) }
+          SideMark(icon: "xmark", help: "Give up on this run") { runs.cancel(project) }
+        } else if let one {
+          if h.v, !stopping { SideMark(icon: "stop.fill", help: "Stop") { runs.stop(one, of: project) } }
+          else if let port = one.port { PortTag(port: port) }
+        } else if up.isEmpty, !project.runs.isEmpty {
+          // Kept in place while hidden, so its menu of ways to run stays open after the pointer leaves.
+          RunButton(store: runs, project: project, side: true).opacity(h.v ? 1 : 0)
+        }
       }
-      .padding(.leading, z(10)).padding(.trailing, z(6)).frame(height: z(30))
-      .help(job.map { $0.stage.isEmpty ? "Starting" : $0.stage } ?? (runs.failed.contains(project.id) ? "The last start brought nothing up" : project.name))
-      ForEach(up) { s in SideServer(runs: runs, server: s, project: project) }
+      .padding(.leading, z(10)).padding(.trailing, z(7)).frame(height: z(36))
+      .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(h.v && one != nil ? 0.05 : 0)))
+      .contentShape(Rectangle())
+      .onHover { Hover.set(h, $0, row: true) }
+      .onTapGesture { if let one { runs.open(one) } }
+      .help(job.map { $0.stage.isEmpty ? "Starting" : $0.stage }
+        ?? one.flatMap { $0.port.map { "Open localhost:\($0)" } }
+        ?? (runs.failed.contains(project.id) ? "The last start brought nothing up" : project.name))
+      if up.count > 1 { ForEach(up) { s in SideServer(runs: runs, server: s, project: project) } }
     }
-    .padding(.bottom, z(up.isEmpty ? 0 : 6))
   }
 }
 
@@ -160,7 +219,7 @@ private struct SideServers: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: z(2)) {
-      Text("Servers").font(.system(size: Zoom.s * 11.5, weight: .semibold)).foregroundStyle(.tertiary).padding(.leading, z(10)).padding(.bottom, z(2))
+      Text("Servers").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.tertiary).padding(.leading, z(10)).padding(.bottom, z(2))
       ScrollView(showsIndicators: false) {
         VStack(alignment: .leading, spacing: z(2)) {
           ForEach(runs.projects) { p in SideProject(runs: runs, project: p) }
@@ -169,7 +228,7 @@ private struct SideServers: View {
       }
       .frame(maxHeight: z(300)).fixedSize(horizontal: false, vertical: true)
     }
-    .padding(.bottom, z(4))
+    .padding(.bottom, z(8))
   }
 }
 
@@ -187,12 +246,7 @@ struct Sidebar: View {
   var body: some View {
     let waiting = store.asks.filter { $0.ask?.yours == true }.count
     VStack(alignment: .leading, spacing: z(2)) {
-      // Settings sits up by the window buttons: always there, never in the way of the lists.
-      HStack {
-        Spacer()
-        tool("gearshape", "Settings (⌘,)", key: "⌘,") { NotificationCenter.default.post(name: .openSettings, object: nil) }
-      }
-      .frame(height: titleBarHeight).padding(.bottom, z(6)).background(WindowDragArea())
+      Color.clear.frame(height: titleBarHeight + z(6)).background(WindowDragArea())
       row(.finish, "flag.checkered", "Finish line", finishCount, finishCount > 0 ? Status.approved.color : nil, "⌘1")
       row(.mine, "arrow.triangle.pull", "My PRs", store.prs.count, nil, "⌘2")
       row(.review, "eye", "Review", waiting, waiting > 0 ? Ask.new.color : nil, "⌘3")
@@ -200,8 +254,11 @@ struct Sidebar: View {
       if T3.installed || demo { row(.agents, "person.2.badge.gearshape", "Agents", 0, nil, "⌘5") }
       WrappedRow().padding(.top, z(14))
       Spacer(minLength: z(8)).background(WindowDragArea())
+      SideUsage()
       if !runs.projects.isEmpty || !runs.others.isEmpty { SideServers(runs: runs) }
-      Color.clear.frame(height: z(12))
+      // Settings at the foot, as a row like the tabs: easy to see, never in the way of the lists.
+      SideRow(icon: "gearshape", title: "Settings", on: false, key: "⌘,") { NotificationCenter.default.post(name: .openSettings, object: nil) }
+        .padding(.bottom, z(10))
     }
     .padding(.horizontal, z(10))
   }
@@ -215,16 +272,6 @@ struct Sidebar: View {
 
   private func row(_ side: Side, _ icon: String, _ title: String, _ count: Int, _ mark: Color?, _ key: String) -> some View {
     SideRow(icon: icon, title: title, count: count, mark: mark, on: listNav.side == side, key: key) { go(side) }
-  }
-
-  private func tool(_ icon: String, _ help: String, key: String, _ action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      Image(systemName: icon).font(.system(size: Zoom.s * 12, weight: .medium))
-        .foregroundStyle(Color.secondary)
-        .frame(width: z(30), height: z(30))
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(Press()).help(help).keyHint(key)
   }
 }
 
