@@ -191,6 +191,32 @@ if CommandLine.arguments.contains("--asktest") {
   exit(0)
 }
 
+// `--guidetest <diff file> [title]` writes the review guide of a diff, the way a pull request's page would, and
+// prints it. `--plain` stops before the AI.
+if let i = CommandLine.arguments.firstIndex(of: "--guidetest"), CommandLine.arguments.count > i + 1 {
+  _ = NSApplication.shared
+  let args = CommandLine.arguments
+  let diff = (try? String(contentsOfFile: args[i + 1], encoding: .utf8)) ?? ""
+  let title = args.count > i + 2 && !args[i + 2].hasPrefix("--") ? args[i + 2] : ""
+  Task { @MainActor in
+    let files = DiffFile.parse(diff)
+    var g = Guide.plain(files)
+    if !args.contains("--plain"), !g.small, let ai = Assistant.current {
+      let t = Date()
+      let data = Guide.digest(title: title, body: "", files: files, base: g)
+      if let j = await ai.ask(Guide.voice, data, timeout: 150) { g = Guide.merged(g, j, files) }
+      print(String(format: "%.0fs via %@, %d chars sent", Date().timeIntervalSince(t), ai.name, data.count))
+    }
+    let paths = Set(files.map(\.path))
+    let placed = g.read.map(\.path) + g.skim.flatMap(\.paths) + g.skip.flatMap(\.paths)
+    print("files \(files.count), lines \(g.total), small \(g.small), by AI \(g.byAI)")
+    print("every file placed: \(paths.isSubset(of: Set(placed))), unknown paths: \(Set(placed).subtracting(paths).count)")
+    print(g.markdown)
+    exit(0)
+  }
+  dispatchMain()
+}
+
 // `--missiontest` hands the AI a batch of Slack messages, the way missions would, and prints the cards it wrote.
 if CommandLine.arguments.contains("--missiontest") {
   _ = NSApplication.shared

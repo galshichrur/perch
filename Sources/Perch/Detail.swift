@@ -190,6 +190,7 @@ private final class DetailUI: ObservableObject {
   var looked: Bool = false
   var keys: Any? = nil
   var change: Int = -1
+  var spot: Int = -1
   let findFile = Box(0)
   let hiddenRunsBox = Box(Set<UUID>())
 
@@ -201,6 +202,7 @@ struct DetailView: View {
   @ObservedObject var store: PRStore
   @ObservedObject var pages: Pages
   @ObservedObject var rv = Reviewing.shared
+  @ObservedObject private var guides = GuideStore.shared
   let opened: Opened
   @StateObject private var ui: DetailUI
   private let home = WindowRef()
@@ -382,6 +384,10 @@ struct DetailView: View {
       ui.flipped.formSymmetricDifference([files[cur].path]); ui.bump()
     case "s" where ui.tab == .files && rv.canSince(d): rv.since[id] = !rv.showsSince(id, pr, d)
     case "u" where ui.tab == .files && canSplit: rv.split.toggle()
+    case "g":
+      guard let g = guides.guide(id, sha), !g.read.isEmpty else { return false }
+      ui.spot = (ui.spot + 1) % g.read.count
+      goSpot(g.read[ui.spot], proxy)
     case "n" where ui.tab == .files: step(1, files, proxy)
     case "p" where ui.tab == .files: step(-1, files, proxy)
     case "t" where rail: ui.findFile.v += 1
@@ -408,6 +414,50 @@ struct DetailView: View {
       Task { _ = await ProjectTree.shared.text(repo, sha, path, local: local) }
       DispatchQueue.main.async { proxy.scrollTo("browse", anchor: .top) }
     }
+  }
+
+  /// A place of the review guide: its file opens among the changes and the page moves to its first changed line.
+  private func goSpot(_ s: Guide.Spot, _ proxy: ScrollViewProxy) {
+    if let i = guides.guide(id, sha)?.read.firstIndex(of: s) { ui.spot = i }
+    if ui.browse != nil { ui.browse = nil }
+    if rv.showsSince(id, pr, store.details[id]) { rv.since[id] = false }
+    let late = ui.tab != .files
+    ui.tab = .files; ui.bump()
+    let files = store.parsed[id]?.files ?? []
+    guard let i = files.firstIndex(where: { $0.path == s.path }) else { return }
+    let f = files[i]
+    DiffCursor.shared.index[id] = i
+    if !isOpen(f, store.details[id]) { ui.flipped.formSymmetricDifference([f.path]); ui.bump() }
+    let dr = DrawnCache.shared.get(id, drawnFrom, f, ProjectTree.shared.cached(repo, sha, f.path), ui.shown[f.path] ?? [:], prebuilt: store.parsed[id]?.initialDrawn[f.path])
+    let starts = dr.lines.filter { dr.starts.contains($0.id) }
+    let at = starts.last { l in
+      let n = l.new > 0 ? l.new : (dr.lines.first { $0.id > l.id && $0.new > 0 }?.new ?? 0)
+      return n <= s.lo + 1
+    } ?? starts.first
+    let key = at.map { "chg:\(f.path):\($0.id)" } ?? "file:" + f.path
+    ui.lit = key
+    // Coming from another tab, the changes are laid out first.
+    DispatchQueue.main.asyncAfter(deadline: .now() + (late ? 0.25 : 0.02)) {
+      withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(at == nil ? key : "file:" + f.path, anchor: .top) }
+      if at != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(key, anchor: UnitPoint(x: 0.5, y: 0.3)) } } }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if ui.lit == key { ui.lit = nil; ui.bump() } }
+  }
+
+  /// A file named in the review guide.
+  private func goFile(_ path: String, _ proxy: ScrollViewProxy) {
+    let files = store.parsed[id]?.files ?? []
+    guard let i = files.firstIndex(where: { $0.path == path }) else { return }
+    if rv.showsSince(id, pr, store.details[id]) { rv.since[id] = false }
+    let late = ui.tab != .files
+    if !isOpen(files[i], store.details[id]) { ui.flipped.formSymmetricDifference([path]) }
+    ui.tab = .files; ui.bump()
+    DispatchQueue.main.asyncAfter(deadline: .now() + (late ? 0.25 : 0.02)) { go(i, files, proxy) }
+  }
+
+  /// Asks for the guide of the commit on screen.
+  private func askGuide(_ d: PRDetail, _ p: Parsed) {
+    guides.want(id: id, sha: sha, title: pr?.title ?? "", body: d.body, files: p.files)
   }
 
   /// The next or the previous change, across every file, round to the first after the last. A folded file opens.
@@ -469,7 +519,10 @@ struct DetailView: View {
       Text(pr?.title ?? d.map { store.clean($0.title) } ?? "").font(.system(size: Zoom.s * 17, weight: .bold, design: .rounded)).lineLimit(1)
         .padding(.horizontal, z(6)).padding(.top, z(4)).padding(.bottom, z(4))
     } else {
-      DetailHead(store: store, id: opened.id, pr: pr, d: d, p: p, tint: tint, wide: ui.width >= z(680), fullMedia: ui.whole)
+      DetailHead(store: store, id: opened.id, pr: pr, d: d, p: p, tint: tint, wide: ui.width >= z(680), fullMedia: ui.whole,
+                 guide: ui.tab == .files ? nil : guides.guide(id, sha), guideThinking: guides.isThinking(id, sha), mine: mine,
+                 openSpot: { goSpot($0, proxy) })
+      if let d, let p { GuideAsk(key: GuideStore.key(id, sha)) { askGuide(d, p) } }
     }
     if let d, let p {
       tabs(d, p)
@@ -619,6 +672,11 @@ struct DetailView: View {
     let since = rv.showsSince(id, pr, d)
     let split = rv.split && canSplit
     let done = rv.viewedCount(id, p.files, d)
+    GuideAsk(key: GuideStore.key(id, sha)) { askGuide(d, p) }
+    if !since, let g = guides.guide(id, sha) {
+      GuideCard(guide: g, thinking: guides.isThinking(id, sha), mine: mine, open: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
+        .padding(.horizontal, z(2)).padding(.bottom, z(4))
+    }
     HStack(spacing: z(8)) {
       Text("\(p.files.count) \(p.files.count == 1 ? "file" : "files")")
         .font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit())
@@ -796,7 +854,7 @@ struct DetailView: View {
 
   /// Folded when it is long or made by a machine, or when you have viewed it. A click turns that around.
   private func isOpen(_ f: DiffFile, _ d: PRDetail?) -> Bool {
-    let shut = f.folded || rv.state(id, f.path, d) == "VIEWED"
+    let shut = f.folded || guides.skips(id, sha, f.path) || rv.state(id, f.path, d) == "VIEWED"
     return shut == ui.flipped.contains(f.path)
   }
 }
@@ -897,6 +955,11 @@ struct DetailHead: View {
   let tint: Color
   var wide: Bool = true
   var fullMedia: Bool = true
+  /// The review guide in short, on every tab but Files, where it stands whole.
+  var guide: Guide? = nil
+  var guideThinking = false
+  var mine = false
+  var openSpot: (Guide.Spot) -> Void = { _ in }
   @StateObject private var open = Box(false)
 
   private var state: (label: String, color: Color, icon: String) {
@@ -962,6 +1025,7 @@ struct DetailHead: View {
 
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
+      if let guide { GuideCard(guide: guide, thinking: guideThinking, compact: true, mine: mine, open: openSpot, openFile: { _ in }) }
       if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
       MergeBoard(pr: pr, d: d, p: p).frame(maxWidth: z(520))
       if let since = sinceWords {

@@ -604,6 +604,8 @@ struct ConnectionsBody: View {
         rule
         access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
         rule
+        guideRow
+        rule
         missionsRow
       }
       group("Agents", "Connecting one adds Perch's check to its own tools. Nothing else on this Mac changes.") {
@@ -858,6 +860,16 @@ struct ConnectionsBody: View {
         .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
     }
+  }
+
+  /// The review guide: on by default. It reads with the AI of Summaries, and stands without one.
+  @ViewBuilder private var guideRow: some View {
+    let on = GuideStore.isOn, ai = Assistant.current
+    line(lead: ConnTile(icon: "signpost.right.fill", tint: Color(red: 0.36, green: 0.55, blue: 0.96), size: z(30)), name: "Review guide",
+         who: on ? "On" : "Off",
+         how: !on ? "the few places of a pull request a person has to read" : ai.map { "read by \($0.name), checked against the diff" } ?? "sorted by Perch, with no AI on",
+         since: nil, state: on ? .on : .off,
+         isOn: Binding(get: { GuideStore.isOn }, set: { GuideStore.setOn($0); Feel.play(.step); changed(); model.objectWillChange.send() }))
   }
 
   /// Send to Slack: a pull request goes to a channel, as you. Its own switch, off until you turn it on, and the
