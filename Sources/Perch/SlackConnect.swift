@@ -5,8 +5,8 @@ import SwiftUI
 // MARK: - Connecting Slack, one step at a time
 
 /// The one way to connect Slack: a link opens Slack's own "create app" page with Perch's app already filled in,
-/// so there is nothing to pick. The app gives a user token, so Perch posts as you, in any channel you are in,
-/// whoever made it. The same token reads for missions.
+/// so there is nothing to pick. It only connects your Slack account. What Perch then does with it, like sending a
+/// pull request to a channel or Slack missions, has its own switch, off until you turn it on.
 enum SlackSetup {
   /// What the token may do: post as you, and read for missions. Nothing else.
   static let scopes = ["chat:write"] + SlackRead.scopes
@@ -59,22 +59,18 @@ enum SlackSetup {
 
 struct SlackSetupError: Error { let words: String; init(_ w: String) { words = w } }
 
-/// Four steps, one on screen at a time. Each says the one thing to press next. The token and the channel link
-/// fill themselves in when you copy them in Slack.
+/// Three steps, one on screen at a time. Each says the one thing to press next. The token fills itself in when you
+/// copy it in Slack.
 final class SlackFlow: ObservableObject {
   @Published var step: Int
   @Published var token = ""
-  @Published var channel = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
   @Published var who: SlackSetup.Who?
   @Published var problem = ""
   @Published var checking = false
   @Published var copied = false
   @Published var showJSON = false
   var board = NSPasteboard.general.changeCount
-  init(step: Int = 0, who: SlackSetup.Who? = nil, channel: String? = nil) {
-    self.step = step; self.who = who
-    if let channel { self.channel = channel }
-  }
+  init(step: Int = 0, who: SlackSetup.Who? = nil) { self.step = step; self.who = who }
 }
 
 @MainActor
@@ -84,7 +80,7 @@ struct SlackConnectCard: View {
 
   init(_ flow: SlackFlow? = nil) { _f = StateObject(wrappedValue: flow ?? SlackFlow()) }
 
-  private let titles = ["Make Perch's Slack app", "Install it", "Copy your token", "Pick the channel"]
+  private let titles = ["Make Perch's Slack app", "Install it", "Copy your token"]
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -92,10 +88,10 @@ struct SlackConnectCard: View {
         MarkView(mark: .slack, size: 40, tile: .primary)
         VStack(alignment: .leading, spacing: 2) {
           Text("Connect Slack").font(.system(size: 16, weight: .semibold))
-          Text("Perch posts as you, in any channel you are in.").font(.system(size: 12.5)).foregroundStyle(.secondary)
+          Text("Your own Slack account, nothing turned on.").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
         Spacer()
-        Text("\(f.step + 1) of 4").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
+        Text("\(f.step + 1) of 3").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()
       }
       progress.padding(.top, 16)
       Text(titles[f.step]).font(.system(size: 15, weight: .semibold)).padding(.top, 18)
@@ -103,8 +99,7 @@ struct SlackConnectCard: View {
         switch f.step {
         case 0: make
         case 1: install
-        case 2: tokenStep
-        default: channelStep
+        default: tokenStep
         }
       }
       .padding(.top, 8)
@@ -128,7 +123,7 @@ struct SlackConnectCard: View {
 
   private var progress: some View {
     HStack(spacing: 6) {
-      ForEach(0..<4) { i in
+      ForEach(0..<3) { i in
         Capsule().fill(i <= f.step ? Color.accentColor : Color.primary.opacity(0.1)).frame(height: 4)
       }
     }
@@ -180,19 +175,6 @@ struct SlackConnectCard: View {
     }
   }
 
-  private var channelStep: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      bullets(["In Slack, right-click the channel for reviews", "Choose Copy, then Copy link"])
-      say("Any channel you are in works, also one someone else made.")
-      TextField("", text: $f.channel, prompt: Text("https://….slack.com/archives/C…")).textFieldStyle(.roundedBorder)
-      if !f.channel.isEmpty, Slack.id(in: f.channel) == nil {
-        Label("That is not a channel link yet", systemImage: "exclamationmark.circle").font(.system(size: 12.5)).foregroundStyle(Status.waiting.color)
-      } else if Slack.id(in: f.channel) != nil {
-        Label("Channel \(Slack.id(in: f.channel)!)", systemImage: "checkmark.circle.fill").font(.system(size: 12.5)).foregroundStyle(Status.approved.color)
-      }
-    }
-  }
-
   @ViewBuilder private var status: some View {
     if f.checking {
       HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Asking Slack").font(.system(size: 12.5)).foregroundStyle(.secondary) }
@@ -215,11 +197,9 @@ struct SlackConnectCard: View {
     switch f.step {
     case 0: Button("I made it") { go(1) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
     case 1: Button("I installed it") { go(2) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-    case 2:
-      if f.who == nil { Button("Check") { verify() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(f.token.isEmpty || f.checking) }
-      else { Button("Next") { go(3) }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(f.who?.missing.contains("chat:write") == true) }
     default:
-      Button("Connect") { finish() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(Slack.id(in: f.channel) == nil)
+      if f.who == nil { Button("Check") { verify() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(f.token.isEmpty || f.checking) }
+      else { Button("Connect") { finish() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent) }
     }
   }
 
@@ -247,19 +227,17 @@ struct SlackConnectCard: View {
   private func finish() {
     let t = f.token.trimmingCharacters(in: .whitespacesAndNewlines)
     if !t.isEmpty { Secret.save("slack-token", t); Since.mark("slack") }
-    UserDefaults.standard.set(f.channel.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "slackChannel")
     Feel.play(.sent)
     Asking.finish(true)
   }
 
-  /// A token or a channel link copied in Slack lands in its field by itself.
+  /// A token copied in Slack lands in its field by itself.
   private func watchClipboard() {
     let pb = NSPasteboard.general
     guard pb.changeCount != f.board else { return }
     f.board = pb.changeCount
     guard let s = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines), s.count < 400 else { return }
     if f.step == 2, s.hasPrefix("xox"), s != f.token { f.token = s; verify() }
-    if f.step == 3, s.contains("slack.com/archives/"), Slack.id(in: s) != nil { f.channel = s; Feel.play(.copied) }
   }
 
   private func copy(_ s: String) {

@@ -381,8 +381,7 @@ struct OnboardView: View {
         }
         big("Add a project folder", "plus") { m.addFolder() }
       }
-      extra("paperplane.fill", "Slack", slack ? "Connected. Perch posts a pull request to your review channel as you."
-                                              : "Perch posts a pull request to your review channel as you. Four short steps, nothing to pick.") {
+      extra("paperplane.fill", "Slack", slack ? "Connected, as you." : "Connect your own Slack account. Three short steps, nothing to pick.") {
         Button(slack ? "Connect again" : "Connect Slack") {
           Task {
             guard await SlackSetup.start() else { return }
@@ -457,7 +456,7 @@ struct OnboardView: View {
     .padding(.horizontal, 8).frame(height: 46)
   }
 
-  private var slack: Bool { !m.channel.isEmpty && !m.token.isEmpty }
+  private var slack: Bool { !m.token.isEmpty }
 
   private func slot<V: View>(@ViewBuilder _ content: () -> V) -> some View {
     content().padding(.horizontal, 10).frame(height: 30)

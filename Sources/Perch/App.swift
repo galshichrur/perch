@@ -1681,11 +1681,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         } else { print("FAIL: no picture") }
         exit(0)
       }
-      // `--slackcard <step>` takes the picture of the card that connects Slack, at step 1 to 4.
+      // `--slackcard <step>` takes the picture of the card that connects Slack, at step 1 to 3.
       if let i = args.firstIndex(of: "--slackcard") {
-        let n = max(0, min(3, (Int(args.count > i + 1 ? args[i + 1] : "1") ?? 1) - 1))
-        let f = SlackFlow(step: n, who: n >= 2 ? SlackSetup.Who(name: "mira", team: "Acme", missing: []) : nil,
-                          channel: n == 3 ? "https://acme.slack.com/archives/C0CC56N7YUW" : "")
+        let n = max(0, min(2, (Int(args.count > i + 1 ? args[i + 1] : "1") ?? 1) - 1))
+        let f = SlackFlow(step: n, who: n == 2 ? SlackSetup.Who(name: "mira", team: "Acme", missing: []) : nil)
         if n == 0, args.contains("--json") { f.showJSON = true }
         if n == 2 { f.token = "xoxp-0000000000-0000000000" }
         let h = NSHostingView(rootView: SlackConnectCard(f).padding(30).background(deskColor))

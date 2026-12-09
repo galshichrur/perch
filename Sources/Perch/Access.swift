@@ -339,7 +339,7 @@ final class Connections: ObservableObject {
   private func loadDemo() {
     accounts = [GitHubAccount(name: "you", active: true, keychain: true), GitHubAccount(name: "you-at-work", active: false, keychain: true)]
     rows = [.github: Row(who: "you", how: "GitHub tool, Keychain", since: "since 3 Dec", state: .on, on: true),
-            .slack: Row(who: "Off", how: "sends a pull request to your review channel", state: .off),
+            .slack: Row(who: "Off", how: "your own Slack account", state: .off),
             .ai: Row(who: "Claude Code on Claude Haiku", how: "your own sign-in", state: .on, on: true),
             .folders: Row(who: "2 folders", how: "for local runs", state: .on, on: true),
             .login: Row(who: "On", state: .on, on: true),
@@ -368,19 +368,19 @@ final class Connections: ObservableObject {
 
   private func slack() async -> Row {
     let token = Secret.get("slack-token") ?? ""
-    guard !token.isEmpty, Slack.channel != nil else { return Row(who: "Off", how: "sends a pull request to your review channel", state: .off) }
+    guard !token.isEmpty else { return Row(who: "Off", how: "your own Slack account", state: .off) }
     var req = URLRequest(url: URL(string: "https://slack.com/api/auth.test")!, timeoutInterval: 15)
     req.httpMethod = "POST"
     req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
     guard let (data, _) = try? await URLSession.shared.data(for: req),
           let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-      return Row(who: "Slack did not answer", how: "Perch tries again when you send", state: .warn, on: true)
+      return Row(who: "Slack did not answer", how: "Perch tries again later", state: .warn, on: true)
     }
     if j["ok"] as? Bool == true {
       return Row(who: "\(j["user"] as? String ?? "you") in \(j["team"] as? String ?? "your workspace")", how: "your own token",
                  since: Since.words("slack"), state: .on, on: true)
     }
-    return Row(who: "The token stopped working", how: "paste a new one", state: .warn, on: true)
+    return Row(who: "The token stopped working", how: "connect again", state: .warn, on: true)
   }
 
   private func folders() -> Row {
@@ -474,7 +474,8 @@ final class Connections: ObservableObject {
 
   // MARK: Slack
 
-  /// The guided card: Slack's create page with Perch's app filled in, then the token, then the channel.
+  /// The guided card: Slack's create page with Perch's app filled in, then the token. It only connects: nothing
+  /// that uses Slack turns on by itself.
   func guideSlack() {
     Task {
       guard await SlackSetup.start() else { return }
@@ -487,16 +488,12 @@ final class Connections: ObservableObject {
     }
   }
 
-  /// Saves the token and the channel at once. False when the channel link is not one.
-  func connectSlack(token: String, channel: String) -> Bool {
-    let t = token.trimmingCharacters(in: .whitespacesAndNewlines), c = channel.trimmingCharacters(in: .whitespacesAndNewlines)
-    let have = Secret.get("slack-token") ?? ""
-    guard !(t.isEmpty && have.isEmpty), c.range(of: #"[CDG][A-Z0-9]{8,}"#, options: .regularExpression) != nil else { return false }
-    if !t.isEmpty, t != have { Secret.save("slack-token", t); Since.mark("slack") }
+  /// Turns Send to Slack on with this channel. False when the link is not a channel's.
+  func sendToSlack(channel: String) -> Bool {
+    let c = channel.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard Slack.id(in: c) != nil else { return false }
     UserDefaults.standard.set(c, forKey: "slackChannel")
-    rows[.slack] = Row(who: "Checking", state: .checking)
     Feel.play(.sent); changed()
-    Task { rows[.slack] = await slack() }
     return true
   }
 
@@ -530,7 +527,7 @@ final class Connections: ObservableObject {
     case (.slack, false):
       Task {
         guard await Asking.confirm(AccessTile(access: .slack, size: 40), title: "Disconnect Slack?",
-                                   body: "Perch deletes its Slack token and channel from this Mac and stops posting. You can connect again any time.",
+                                   body: "Perch deletes its Slack token from this Mac. Send to Slack and Slack missions stop. You can connect again any time.",
                                    action: "Disconnect") else { return }
         now {
           Secret.save("slack-token", "")
@@ -583,6 +580,7 @@ struct ConnectionsBody: View {
   @StateObject private var token = Box("")
   @StateObject private var channel = Box(UserDefaults.standard.string(forKey: "slackChannel") ?? "")
   @StateObject private var slackBad = Box(false)
+  @StateObject private var sendOpen = Box(false)
   @ObservedObject private var missions = Missions.shared
   @StateObject private var missionsOpen = Box(false)
   /// Open when Send reviews back was turned on with no agent connected: it asks for one first.
@@ -593,7 +591,7 @@ struct ConnectionsBody: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: z(24)) {
-      group("Accounts", "Where pull requests come from, and where you send them.") {
+      group("Accounts", "The accounts Perch works with, as you.") {
         access(.github, mark: .github, more: true) { githubPanel }
         rule
         access(.slack, mark: .slack, more: true) { slackPanel }
@@ -601,6 +599,8 @@ struct ConnectionsBody: View {
       // What Perch does for you comes first. Each runs on an agent of yours, so the agents follow, as what they need.
       group("What Perch does", "Each one runs on an agent of yours, on this Mac.") {
         sendBack
+        rule
+        sendToSlackRow
         rule
         access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
         rule
@@ -851,21 +851,52 @@ struct ConnectionsBody: View {
   }
 
   @ViewBuilder private var slackPanel: some View {
-    let has = (Secret.get("slack-token") ?? "") != ""
-    if has {
-      TextField("", text: $channel.v, prompt: Text("Channel link: right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
-      HStack(spacing: z(10)) {
-        Button("Save channel") {
-          slackBad.v = !model.connectSlack(token: "", channel: channel.v)
-        }
-        .buttonStyle(.borderedProminent).tint(.accentColor)
-        Button("Connect again") { model.guideSlack() }
-        if slackBad.v { Text("That is not a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
-      }
+    if (Secret.get("slack-token") ?? "") != "" {
+      Button("Connect again") { model.guideSlack() }
     } else {
-      Text("Four short steps in Slack. Perch writes the app for you, so there is nothing to pick.")
+      Text("Three short steps in Slack. Perch writes the app for you, so there is nothing to pick.")
         .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
+    }
+  }
+
+  /// Send to Slack: a pull request goes to a channel, as you. Its own switch, off until you turn it on, and the
+  /// channel is asked for only then.
+  @ViewBuilder private var sendToSlackRow: some View {
+    let connected = (Secret.get("slack-token") ?? "") != ""
+    let on = Slack.channel != nil
+    line(lead: ConnTile(icon: "paperplane.fill", tint: Access.slack.tint, size: z(30)), name: "Send to Slack",
+         who: on ? "On" : "Off", how: on ? "right-click a pull request, Send to Slack" : "a pull request goes to a channel you pick, as you",
+         since: nil, state: on ? (connected ? .on : .warn) : .off,
+         isOn: Binding(get: { on || sendOpen.v }, set: { v in
+           if v { sendOpen.v = true; Feel.play(.step) }
+           else {
+             sendOpen.v = false; slackBad.v = false
+             UserDefaults.standard.removeObject(forKey: "slackChannel"); channel.v = ""
+             Feel.play(.step); changed()
+           }
+         }),
+         open: on ? sendOpen.v : nil) { if on { sendOpen.v.toggle() } }
+    if sendOpen.v {
+      VStack(alignment: .leading, spacing: z(10)) {
+        if !connected {
+          HStack(spacing: z(10)) {
+            Text("Connect Slack first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
+            Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
+          }
+        } else {
+          TextField("", text: $channel.v, prompt: Text("Channel link: in Slack, right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
+          HStack(spacing: z(10)) {
+            Button(on ? "Save" : "Turn on") {
+              slackBad.v = !model.sendToSlack(channel: channel.v)
+              if !slackBad.v { sendOpen.v = false }
+            }
+            .buttonStyle(.borderedProminent).tint(.accentColor)
+            if slackBad.v { Text("That is not a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
+          }
+        }
+      }
+      .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14))
     }
   }
 
