@@ -676,7 +676,7 @@ struct DetailView: View {
     let done = rv.viewedCount(id, p.files, d)
     GuideAsk(key: GuideStore.key(id, sha)) { askGuide(d, p) }
     if !since, let g = guides.guide(id, sha) {
-      GuideCard(guide: g, thinking: guides.isThinking(id, sha), mine: mine, seen: guides.seen(id, sha), open: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
+      GuideCard(guide: g, thinking: guides.isThinking(id, sha), mine: mine, seen: guides.seen(id, sha), tint: tint, open: { goSpot($0, proxy) }, openFile: { goFile($0, proxy) })
         .padding(.horizontal, z(2)).padding(.bottom, z(4))
     }
     HStack(spacing: z(8)) {
@@ -1025,7 +1025,7 @@ struct DetailHead: View {
 
   private func board(_ pr: PR) -> some View {
     VStack(alignment: .leading, spacing: z(10)) {
-      if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, open: openSpot, openFile: openFile) }
+      if let guide { GuideCard(guide: guide, thinking: guideThinking, mine: mine, seen: guideSeen, tint: tint, open: openSpot, openFile: openFile) }
       if let proof = store.proof(pr.id) { ProofCard(store: store, id: pr.id, proof: proof) }
       MergeBoard(pr: pr, d: d, p: p)
       if let since = sinceWords {

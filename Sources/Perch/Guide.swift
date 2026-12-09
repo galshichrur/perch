@@ -216,20 +216,19 @@ struct Guide: Codable, Equatable {
   the new file. The changed lines may be cut short to save space. Never mention that.
   Answer with JSON only:
   {"gist":"...","read":[{"path":"...","lines":[first,last],"title":"...","what":"...","check":"..."}],"skim":[{"title":"...","paths":["..."]}],"risks":["..."]}
-  - gist: one plain sentence, at most 22 words: what this change does for the product or the system. Not how.
+  - gist: one plain sentence, at most 16 words: what this change does for the product or the system. Not how.
   - read: the places that decide whether this change is right or wrong: the core new logic, a changed condition, a \
   security or money or data rule, an edge case, a changed contract others rely on. One entry is one place: a path \
   from the list, copied exactly, and the first and last line numbers of that place as given in the changed lines. \
   Order them the way to read them: the heart of the change first, then what depends on it. As few as honestly cover \
   it: 1 or 2 for a small change, up to 7 for a very large one. Never list a test, a doc, a generated file, or an \
   import-only edit here.
-    title: 2 to 6 words naming the place. what: one or two plain sentences, at most 32 words, that explain what \
-  this code does now and how it differs from before, to someone who has never seen this codebase. No file names. \
-  check: one question the reviewer must answer by reading it, concrete to this code, at most 20 words. Not "is it \
-  correct?".
+    title: 2 to 4 words naming the place. what: ONE short plain sentence, at most 14 words, saying what this \
+  code does now, to someone who has never seen this codebase. No file names, no jargon you can avoid. \
+  check: the one question to answer by reading it, concrete to this code, at most 12 words. Not "is it correct?".
   - skim: every other code or config file, in groups by what it does for the change, each with a title of 2 to 6 \
   words ("Call sites updated", "New settings wired in"). Paths copied exactly. Leave tests and docs out.
-  - risks: at most 3 short sentences, only for something real you saw in the lines: a missing check, an unhandled \
+  - risks: at most 2 sentences of at most 14 words each, only for something real you saw in the lines: a missing check, an unhandled \
   case, behaviour changed without a test. Leave it empty when you saw none. Never invent one.
   Plain words. No praise, no filler.
   """
@@ -276,14 +275,14 @@ struct Guide: Codable, Equatable {
   /// A large pull request's guide, for pictures.
   static let sample: Guide = {
     var g = Guide()
-    g.gist = "Stops links an agent run left in the data folder from letting the server read or write files outside it."
+    g.gist = "Stops links left by an agent from reaching files outside the data folder."
     g.read = [
-      Spot(path: "Sources/Sync/Queue.swift", lo: 12, hi: 40, title: "Link judgment rules", what: "Every link found in the data folder is now judged before it is followed. One that points outside the folder is refused.", check: "Does the judge refuse every link that leads outside the data folder, for reads and for writes?"),
-      Spot(path: "Sources/Sync/Queue.swift", lo: 53, hi: 75, title: "Data root held open", what: "The server opens the data folder once and keeps it open, so every later file is reached from that one handle.", check: "Can a replaced data folder make this reopen a stale root?"),
-      Spot(path: "Sources/Storage/LinkGuard.swift", lo: 36, hi: 62, title: "Read and write holds", what: "Reads and writes now take a hold on the file first, and let go when they are done or when a link is refused.", check: "Is the file handle always closed before a stray link throws?"),
-      Spot(path: "Sources/Storage/DataFS.swift", lo: 56, hi: 80, title: "Guarded entry points", what: "The file functions the rest of the server calls. On the cloud they go through the guard, on a computer they stay as they were.", check: "Does any call still fall back to the plain file system on the cloud?"),
+      Spot(path: "Sources/Sync/Queue.swift", lo: 12, hi: 40, title: "Link judgment rules", what: "Every link in the data folder is judged before it is followed.", check: "Is every link that leads outside refused?"),
+      Spot(path: "Sources/Sync/Queue.swift", lo: 53, hi: 75, title: "Data root held open", what: "The data folder is opened once and kept open.", check: "Can a replaced data folder make this reopen a stale root?"),
+      Spot(path: "Sources/Storage/LinkGuard.swift", lo: 36, hi: 62, title: "Read and write holds", what: "Reads and writes hold the file first, then let go.", check: "Is the handle always closed before it throws?"),
+      Spot(path: "Sources/Storage/DataFS.swift", lo: 56, hi: 80, title: "Guarded entry points", what: "The file functions everything else calls now go through the guard.", check: "Can any call still skip the guard on the cloud?"),
     ]
-    g.risks = ["The guard depends on a native module. If it is missing, every file operation in the data folder throws."]
+    g.risks = ["If the native module is missing, every file operation throws."]
     g.skim = [Group(title: "Callers switched to the guard", paths: (1...7).map { "Sources/Routes/R\($0).swift" }),
               Group(title: "Lint rule that enforces it", paths: ["tools/lint/a.mjs", "tools/lint/b.mjs", ".lintrc.json"]),
               Group(title: "Tests", paths: (1...9).map { "Tests/T\($0).swift" }, note: "Do they test what the change claims?")]
@@ -360,7 +359,7 @@ final class GuideStore: ObservableObject {
     asked.insert(key)
     // `--guidedemo`: a full guide for pictures, with no AI asked.
     if CommandLine.arguments.contains("--guidedemo") { set(key, Guide.sample); return }
-    let file = Self.dir.appendingPathComponent(key + "-v2.json")
+    let file = Self.dir.appendingPathComponent(key + "-v3.json")
     Task {
       let saved = await Task.detached { (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Guide.self, from: $0) } }.value
       if let saved, saved.files == files.count { set(key, saved); return }
@@ -385,242 +384,188 @@ final class GuideStore: ObservableObject {
 
 // MARK: - The card
 
-/// The guide on a pull request's page, as a walk through the change: what it does in one large sentence, then each
-/// place to read as a step with what it does in plain words and what to check there, then what is left to skim and
-/// to skip. A step opens its code. A step already opened is ticked, and one button always goes to the next.
+/// The guide on a pull request's page: a short list to tick off, not a document. One line says what the change does
+/// and how little of it there is to read. Each place to read is one line. Only the place you are on is open, with one
+/// sentence on what it does and the one thing to check. Reading a place ticks it and opens the next.
 struct GuideCard: View {
   let guide: Guide
   var thinking = false
   var mine = false
   var seen: Set<String> = []
+  /// The pull request's own color, so the guide is a part of its page.
+  var tint: Color = .accentColor
   let open: (Guide.Spot) -> Void
   let openFile: (String) -> Void
-  @StateObject private var skimOpen = Box(false)
-  @StateObject private var skipOpen = Box(false)
+  @StateObject private var more = Box("")       // "skim", "skip", or nothing
   @StateObject private var folded = Box(Set<String>())
   @StateObject private var copied = Box(false)
 
   private var next: Guide.Spot? { guide.read.first { !seen.contains($0.id) } }
+  private var done: Bool { !guide.read.isEmpty && next == nil }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: z(14)) {
+    VStack(alignment: .leading, spacing: z(12)) {
       head
-      Text(guide.gist.isEmpty ? (guide.small ? "A small change. Read it whole." : "Where to look in this change") : guide.gist)
-        .font(.system(size: Zoom.s * 19, weight: .semibold, design: .rounded)).lineSpacing(2)
-        .fixedSize(horizontal: false, vertical: true)
-      facts
-      steps
-      if !guide.risks.isEmpty { risks }
-      foot
-    }
-    .padding(z(18))
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: z(16), style: .continuous).fill(Color.accentColor.opacity(0.07)))
-    .overlay(RoundedRectangle(cornerRadius: z(16), style: .continuous).strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 1))
-    .accessibilityElement(children: .contain)
-  }
-
-  private var head: some View {
-    HStack(spacing: z(7)) {
-      Image(systemName: "signpost.right.fill").font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(Color.accentColor)
-      Text(mine ? "Review guide · what your reviewer needs to read" : "Review guide").font(.system(size: Zoom.s * 12, weight: .bold)).foregroundStyle(Color.accentColor)
-      if thinking {
-        ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: z(14), height: z(14))
-        Text("Reading the change").font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: z(2)) {
+        ForEach(Array(guide.read.enumerated()), id: \.element.id) { i, s in step(i, s) }
       }
-      Spacer(minLength: z(6))
-      Button {
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setString(guide.markdown, forType: .string)
-        copied.v = true; Feel.play(.copied)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied.v = false }
-      } label: {
-        Label(copied.v ? "Copied" : "Copy", systemImage: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: Zoom.s * 11.5, weight: .medium))
-      }
-      .buttonStyle(.plain).foregroundStyle(.secondary).help("Copy the guide as Markdown, for the pull request's description")
-    }
-  }
-
-  /// The three numbers, in words: what to read, what to skim, what to skip.
-  private var facts: some View {
-    let read = guide.small ? guide.total : guide.readLines
-    let chips = HStack(spacing: z(8)) {
-      fact("eye.fill", guide.small ? "Read all \(read.formatted()) \(read == 1 ? "line" : "lines")" : "Read \(guide.read.count == 1 ? "1 place" : "\(guide.read.count) places") · \(read.formatted()) \(read == 1 ? "line" : "lines")", strong: true)
-      if guide.skimFiles > 0 { fact("forward.fill", "Skim \(guide.skimFiles.formatted())") }
-      if guide.skipFiles > 0 { fact("forward.end.fill", "Skip \(guide.skipFiles.formatted())") }
-    }
-    let whole = Text("of \(guide.total.formatted()) lines in \(guide.files == 1 ? "1 file" : "\(guide.files.formatted()) files")")
-      .font(.system(size: Zoom.s * 12).monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
-    // The whole of it beside the chips where there is room, under them where there is not.
-    return ViewThatFits(in: .horizontal) {
-      HStack(spacing: z(10)) { chips; if !guide.small { whole }; Spacer(minLength: 0) }
-      VStack(alignment: .leading, spacing: z(6)) { chips; if !guide.small { whole } }
-    }
-  }
-
-  private func fact(_ icon: String, _ words: String, strong: Bool = false) -> some View {
-    HStack(spacing: z(5)) {
-      Image(systemName: icon).font(.system(size: Zoom.s * 9.5, weight: .bold))
-      Text(words).font(.system(size: Zoom.s * 12, weight: .semibold).monospacedDigit()).lineLimit(1)
-    }
-    .fixedSize()
-    .foregroundStyle(strong ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-    .padding(.horizontal, z(10)).frame(height: z(24))
-    .background(Capsule().fill(strong ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(Color.primary.opacity(0.09))))
-  }
-
-  /// The walk: each place to read is a step on one line down the card.
-  private var steps: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ForEach(Array(guide.read.enumerated()), id: \.element.id) { i, s in
-        let done = seen.contains(s.id)
-        let last = i == guide.read.count - 1 && guide.skim.isEmpty && guide.skip.isEmpty
-        Button { open(s) } label: {
-          HStack(alignment: .top, spacing: z(14)) {
-            rail(last: last) {
-              ZStack {
-                Circle().fill(done ? Status.approved.color : Color.accentColor)
-                if done { Image(systemName: "checkmark").font(.system(size: Zoom.s * 12, weight: .heavy)).foregroundStyle(.white) }
-                else { Text("\(i + 1)").font(.system(size: Zoom.s * 14, weight: .bold, design: .rounded)).foregroundStyle(.white) }
-              }
-            }
-            VStack(alignment: .leading, spacing: z(5)) {
-              HStack(alignment: .firstTextBaseline, spacing: z(8)) {
-                Text(s.title).font(.system(size: Zoom.s * 15.5, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: z(6))
-                Text((s.path as NSString).lastPathComponent + ":\(s.lo)" + (s.hi > s.lo ? "–\(s.hi)" : ""))
-                  .font(.system(size: Zoom.s * 11, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                Image(systemName: "arrow.right").font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(Color.accentColor)
-              }
-              if !s.what.isEmpty {
-                Text(s.what).font(.system(size: Zoom.s * 13.5)).foregroundStyle(.primary.opacity(0.85)).lineSpacing(2)
-                  .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-              }
-              if !s.check.isEmpty, s.check != "New file" {
-                HStack(alignment: .firstTextBaseline, spacing: z(6)) {
-                  Text("CHECK").font(.system(size: Zoom.s * 9.5, weight: .heavy)).tracking(0.5).foregroundStyle(Color.accentColor)
-                  Text(s.check).font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
-                }
-              }
-            }
-            .padding(.bottom, z(18))
-          }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(GuideRowStyle())
-        .help("Open " + s.path)
-      }
-      if !guide.skim.isEmpty {
-        more("forward.fill", "Skim", guide.skimFiles, "A look is enough.", skimOpen, guide.skim, last: guide.skip.isEmpty)
-      }
-      if !guide.skip.isEmpty {
-        more("forward.end.fill", "Skip", guide.skipFiles, "Nothing to judge here.", skipOpen, guide.skip, last: true)
-      }
-    }
-  }
-
-  /// A step's mark, with the line that leads down to the next one.
-  private func rail<M: View>(last: Bool, @ViewBuilder mark: () -> M) -> some View {
-    VStack(spacing: 0) {
-      mark().frame(width: z(28), height: z(28))
-      if !last { Rectangle().fill(Color.primary.opacity(0.12)).frame(width: 2).frame(maxHeight: .infinity).padding(.vertical, z(4)) }
-    }
-    .frame(width: z(28))
-  }
-
-  private var risks: some View {
-    VStack(alignment: .leading, spacing: z(6)) {
-      Text("LOOK OUT FOR").font(.system(size: Zoom.s * 9.5, weight: .heavy)).tracking(0.5).foregroundStyle(Status.waiting.color)
+      .padding(.horizontal, z(-8))
       ForEach(guide.risks, id: \.self) { r in
         HStack(alignment: .firstTextBaseline, spacing: z(8)) {
           Image(systemName: "exclamationmark.triangle.fill").font(.system(size: Zoom.s * 10.5)).foregroundStyle(Status.waiting.color)
-          Text(r).font(.system(size: Zoom.s * 13)).fixedSize(horizontal: false, vertical: true)
+          Text(r).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
       }
+      foot
+      if more.v == "skim" { groups(guide.skim) } else if more.v == "skip" { groups(guide.skip) }
     }
-    .padding(z(12)).frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: z(10), style: .continuous).fill(Status.waiting.color.opacity(0.1)))
+    .padding(z(16))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(RoundedRectangle(cornerRadius: z(12), style: .continuous).fill(Color.primary.opacity(0.045)))
+    .animation(.spring(response: 0.3, dampingFraction: 0.85), value: seen)
+    .accessibilityElement(children: .contain)
   }
 
-  /// One button that always knows where you are: start, the next place, or done.
+  /// What it does, and the number that makes you want to start: how little of it there is to read.
+  private var head: some View {
+    let read = guide.small ? guide.total : guide.readLines
+    return VStack(alignment: .leading, spacing: z(6)) {
+      HStack(spacing: z(7)) {
+        Image(systemName: done ? "checkmark.seal.fill" : "signpost.right.fill").font(.system(size: Zoom.s * 11.5, weight: .semibold))
+          .foregroundStyle(done ? Status.approved.color : tint)
+        Text(done ? "You read what matters" : guide.small ? "Small change" : mine ? "What your reviewer reads" : "Review guide")
+          .font(.system(size: Zoom.s * 12, weight: .semibold)).foregroundStyle(.secondary)
+        if thinking { ProgressView().controlSize(.small).scaleEffect(0.55).frame(width: z(14), height: z(14)) }
+        Spacer(minLength: z(6))
+        (Text("\(read.formatted())").foregroundStyle(.primary).fontWeight(.bold)
+          + Text(guide.small ? (read == 1 ? " line" : " lines") : " of \(guide.total.formatted()) lines to read").foregroundStyle(.secondary))
+          .font(.system(size: Zoom.s * 12).monospacedDigit()).lineLimit(1)
+        Button {
+          NSPasteboard.general.clearContents(); NSPasteboard.general.setString(guide.markdown, forType: .string)
+          copied.v = true; Feel.play(.copied)
+          DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied.v = false }
+        } label: { Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: Zoom.s * 11, weight: .medium)) }
+        .buttonStyle(.plain).foregroundStyle(.tertiary).help("Copy the guide as Markdown, for the pull request's description")
+      }
+      if !guide.gist.isEmpty {
+        Text(guide.gist).font(.system(size: Zoom.s * 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+      }
+    }
+  }
+
+  /// One place to read. A line when it waits or is done; open, with what it does and what to check, when it is next.
+  private func step(_ i: Int, _ s: Guide.Spot) -> some View {
+    let read = seen.contains(s.id), now = next?.id == s.id
+    return Button { open(s) } label: {
+      HStack(alignment: .top, spacing: z(11)) {
+        ZStack {
+          Circle().fill(read ? Status.approved.color : now ? tint : Color.primary.opacity(0.1))
+          if read { Image(systemName: "checkmark").font(.system(size: Zoom.s * 10, weight: .heavy)).foregroundStyle(.white) }
+          else { Text("\(i + 1)").font(.system(size: Zoom.s * 11.5, weight: .bold, design: .rounded)).foregroundStyle(now ? Color.white : Color.secondary) }
+        }
+        .frame(width: z(22), height: z(22))
+        VStack(alignment: .leading, spacing: z(4)) {
+          HStack(alignment: .firstTextBaseline, spacing: z(8)) {
+            Text(s.title).font(.system(size: Zoom.s * 13.5, weight: now ? .semibold : .medium))
+              .foregroundStyle(read ? .secondary : .primary).strikethrough(read, color: .secondary.opacity(0.5)).lineLimit(1)
+            Spacer(minLength: z(6))
+            Text((s.path as NSString).lastPathComponent).font(.system(size: Zoom.s * 11, design: .monospaced)).foregroundStyle(.tertiary)
+              .lineLimit(1).truncationMode(.middle)
+          }
+          .frame(minHeight: z(22))
+          if now {
+            if !s.what.isEmpty {
+              Text(s.what).font(.system(size: Zoom.s * 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+            }
+            if !s.check.isEmpty, s.check != "New file" {
+              HStack(alignment: .firstTextBaseline, spacing: z(6)) {
+                Image(systemName: "questionmark.circle.fill").font(.system(size: Zoom.s * 11)).foregroundStyle(tint)
+                Text(s.check).font(.system(size: Zoom.s * 13, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                  .multilineTextAlignment(.leading)
+              }
+              .padding(.bottom, z(2))
+            }
+          }
+        }
+      }
+      .padding(.vertical, z(5)).padding(.horizontal, z(8))
+      .background(RoundedRectangle(cornerRadius: z(9), style: .continuous).fill(Color.primary.opacity(now ? 0.05 : 0)))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(GuideRowStyle())
+    .help([s.what, s.check, s.path + ":\(s.lo)"].filter { !$0.isEmpty }.joined(separator: "\n"))
+  }
+
+  /// The one button that knows where you are, and what is left over: to skim and to skip.
   private var foot: some View {
     HStack(spacing: z(10)) {
       if let n = next {
-        let first = seen.isEmpty
         Button { open(n) } label: {
-          HStack(spacing: z(7)) {
-            Text(first ? (guide.small ? "Read it" : "Start the walk") : "Next: " + n.title).font(.system(size: Zoom.s * 13.5, weight: .bold)).lineLimit(1)
-            Image(systemName: "arrow.right").font(.system(size: Zoom.s * 11, weight: .heavy))
+          HStack(spacing: z(6)) {
+            Text(seen.isEmpty ? (guide.small ? "Read it" : "Start") : "Next").font(.system(size: Zoom.s * 13, weight: .bold))
+            Image(systemName: "arrow.right").font(.system(size: Zoom.s * 10.5, weight: .heavy))
           }
-          .foregroundStyle(.white).padding(.horizontal, z(16)).frame(height: z(34))
-          .background(Capsule().fill(Color.accentColor))
+          .foregroundStyle(.white).padding(.horizontal, z(14)).frame(height: z(30)).background(Capsule().fill(tint))
         }
-        .buttonStyle(Press())
-        if guide.read.count > 1 {
-          Text("\(seen.count) of \(guide.read.count) read · press g for the next").font(.system(size: Zoom.s * 12).monospacedDigit()).foregroundStyle(.secondary)
-        }
-      } else if !guide.read.isEmpty {
-        Label("You read every place that matters", systemImage: "checkmark.seal.fill").font(.system(size: Zoom.s * 13.5, weight: .semibold))
-          .foregroundStyle(Status.approved.color)
+        .buttonStyle(Press()).help("Opens the next place to read (g)")
       }
-      Spacer(minLength: 0)
+      if guide.read.count > 1 {
+        HStack(spacing: z(4)) {
+          ForEach(guide.read) { s in
+            Capsule().fill(seen.contains(s.id) ? Status.approved.color : Color.primary.opacity(0.14)).frame(width: z(14), height: z(4))
+          }
+        }
+        .accessibilityLabel("\(seen.count) of \(guide.read.count) read")
+      }
+      Spacer(minLength: z(6))
+      if guide.skimFiles > 0 { rest("skim", "Skim \(guide.skimFiles.formatted())") }
+      if guide.skipFiles > 0 { rest("skip", "Skip \(guide.skipFiles.formatted())") }
     }
   }
 
-  /// The last steps of the walk: what to skim and what to skip. Shut until wanted: its groups, and under each its files.
-  private func more(_ icon: String, _ title: String, _ count: Int, _ why: String, _ box: Box<Bool>, _ groups: [Guide.Group], last: Bool) -> some View {
-    HStack(alignment: .top, spacing: z(14)) {
-      rail(last: last) {
-        ZStack {
-          Circle().fill(Color.primary.opacity(0.1))
-          Image(systemName: icon).font(.system(size: Zoom.s * 10, weight: .bold)).foregroundStyle(.secondary)
-        }
+  private func rest(_ id: String, _ words: String) -> some View {
+    Button { more.v = more.v == id ? "" : id; Feel.play(.step) } label: {
+      HStack(spacing: z(4)) {
+        Text(words).font(.system(size: Zoom.s * 12, weight: .medium).monospacedDigit())
+        Image(systemName: "chevron.down").font(.system(size: Zoom.s * 8, weight: .bold)).rotationEffect(.degrees(more.v == id ? 180 : 0))
       }
-      VStack(alignment: .leading, spacing: z(5)) {
-        Button { box.v.toggle(); Feel.play(.step) } label: {
+      .foregroundStyle(more.v == id ? .primary : .secondary)
+      .padding(.horizontal, z(9)).frame(height: z(24)).background(Capsule().fill(Color.primary.opacity(more.v == id ? 0.12 : 0.07)))
+    }
+    .buttonStyle(.plain)
+    .help(id == "skim" ? "Files a look is enough for" : "Files with nothing to judge")
+  }
+
+  /// The files to skim or to skip, by group. A group opens to its files, and a file opens among the changes.
+  private func groups(_ list: [Guide.Group]) -> some View {
+    VStack(alignment: .leading, spacing: z(4)) {
+      ForEach(list) { g in
+        let shut = !folded.v.contains(g.id)
+        Button { folded.v.formSymmetricDifference([g.id]) } label: {
           HStack(alignment: .firstTextBaseline, spacing: z(8)) {
-            Text("\(title) \(count == 1 ? "1 file" : "\(count.formatted()) files")").font(.system(size: Zoom.s * 14, weight: .semibold))
-            Text(why).font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
+            Image(systemName: "chevron.right").font(.system(size: Zoom.s * 8, weight: .bold)).foregroundStyle(.tertiary).rotationEffect(.degrees(shut ? 0 : 90))
+            Text(g.title).font(.system(size: Zoom.s * 12.5, weight: .medium))
+            Text("\(g.paths.count)").font(.system(size: Zoom.s * 11.5).monospacedDigit()).foregroundStyle(.tertiary)
+            if !g.note.isEmpty { Text(g.note).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.tertiary).lineLimit(1) }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.system(size: Zoom.s * 9, weight: .bold)).foregroundStyle(.tertiary).rotationEffect(.degrees(box.v ? 90 : 0))
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        if !box.v {
-          Text(groups.map { g in g.paths.count > 1 ? "\(g.title) (\(g.paths.count))" : g.title }.joined(separator: " · "))
-            .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-        } else {
-          ForEach(groups) { g in
-            let shut = !folded.v.contains(g.id)
-            VStack(alignment: .leading, spacing: z(2)) {
-              Button { folded.v.formSymmetricDifference([g.id]) } label: {
-                HStack(alignment: .firstTextBaseline, spacing: z(8)) {
-                  Text(g.title).font(.system(size: Zoom.s * 13, weight: .medium))
-                  Text(g.paths.count == 1 ? (g.paths[0] as NSString).lastPathComponent : "\(g.paths.count)")
-                    .font(.system(size: Zoom.s * 11.5).monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.middle)
-                  if !g.note.isEmpty { Text(g.note).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.tertiary).lineLimit(1).truncationMode(.tail) }
-                  Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-              }
-              .buttonStyle(.plain)
-              if !shut {
-                ForEach(g.paths.prefix(40), id: \.self) { p in
-                  Button { openFile(p) } label: {
-                    Text(p).font(.system(size: Zoom.s * 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                      .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                  }
-                  .buttonStyle(.plain).padding(.leading, z(10))
-                }
-                if g.paths.count > 40 { Text("and \(g.paths.count - 40) more").font(.system(size: Zoom.s * 11.5)).foregroundStyle(.tertiary).padding(.leading, z(10)) }
-              }
+        if !shut {
+          ForEach(g.paths.prefix(40), id: \.self) { p in
+            Button { openFile(p) } label: {
+              Text(p).font(.system(size: Zoom.s * 11.5, design: .monospaced)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
+                .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
+            .buttonStyle(.plain).padding(.leading, z(16))
           }
+          if g.paths.count > 40 { Text("and \(g.paths.count - 40) more").font(.system(size: Zoom.s * 11.5)).foregroundStyle(.tertiary).padding(.leading, z(16)) }
         }
       }
-      .padding(.top, z(4)).padding(.bottom, last ? 0 : z(16))
     }
+    .padding(.top, z(2))
   }
 }
 
