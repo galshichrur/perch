@@ -1,4 +1,4 @@
-# Perch — Complete Reference (v2.4.0)
+# Perch — Complete Reference (v2.4.1)
 
 Last updated: 2026-12-09
 Website: https://perchgit.com/
@@ -410,6 +410,10 @@ curl -fsSL https://perchgit.com/install.sh | sh
 
 ## Recent Releases
 
+### Perch 2.4.1 (2026-12-09)
+- **The open card opens on the press, to the right.** It springs out of the button in a fifth of a second, beside the row instead of over it, and goes to the left only when the screen has no room on the right. The first press is as fast as every other one. A click anywhere else, Esc or a scroll closes it.
+
+
 ### Perch 2.4.0 (2026-12-09)
 - **Slack missions.** A Slack message for you pops up as a GTA 6 style quest card at the bottom right, written by your own AI tool: a question, a request, a hi in a direct message, a review or feedback on your work. Replies under your own messages count too, so a review that comes back under a pull request you posted becomes a mission. Noise (ok, thanks, emoji, chatter that isn't about you) stays out. Read-only: Perch never posts, reacts or marks anything read.
 - **Connect Slack in four short steps.** Press Connect and a card walks you through it. Slack's create page opens with Perch's app already filled in, so there is nothing to pick. The token and the channel link fill themselves in when you copy them. Perch posts as you, in any channel you're in, including ones someone else made. Disconnect removes the token and the channel.
@@ -440,25 +444,4 @@ A faster Files tab, and a window that keeps its room.
 ## Fixed
 
 - **The window no longer shrinks to almost nothing.** It now stops at 1200 by 740, or at the size of a smaller screen. A window saved smaller opens at that size.
-
-
-### Perch 2.2.1 (2026-12-06)
-Open any pull request where its work lives, and move around Perch from the keyboard.
-
-## New
-
-- **Open in your app.** Every pull request has one small button with the icon of the app it opens in. T3 Code opens the chat that wrote it. cmux and Terminal resume the agent's own session in the pull request's folder. Orca and the editors open the folder. It is on every row, on stacks, on the Finish line, in the quick look and on the pull request's page. Right-click it for the other apps.
-- **Pick your app.** Settings, Connections, Open in lists the apps on your Mac. One press makes one the default.
-- **Shortcuts.** ⌘1 to ⌘5 open the pages, ⌥⌘1 to ⌥⌘9 pick a repository, ⌘[ goes back, ⌘O opens the pull request on screen in your app.
-- **Hold ⌘ to see them.** Each shortcut shows beside the thing it opens. ⌘/ opens the full list in Settings, Shortcuts.
-- **Turn off an agent.** Perch can stop using an agent completely. Copilot is off by default.
-
-## Changed
-
-- **What Perch does comes first.** Send reviews back and Summaries have their own group in Connections, above the agents they run on. Turning on Send reviews back with no agent connected asks you to connect one, with one button.
-- Picking a repository moved from ⌘1 to ⌘9 to ⌥⌘1 to ⌥⌘9, so ⌘1 to ⌘5 can open the pages.
-
-## Fixed
-
-- Maximizing, restoring or moving the window to a smaller screen no longer cuts off the sidebar and the page.
 
