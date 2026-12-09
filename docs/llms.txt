@@ -1,6 +1,6 @@
 # Perch
 
-> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, sends reviews asking for changes back to the coding agent session over ACP, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: 2.4.2. License: MIT. Price: $0 (free).
+> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, sends reviews asking for changes back to the coding agent session over ACP, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: 2.4.3. License: MIT. Price: $0 (free).
 
 - Install: `curl -fsSL https://perchgit.com/install.sh | sh`
 - Full machine-readable handbook: [https://perchgit.com/llms-full.txt](https://perchgit.com/llms-full.txt)

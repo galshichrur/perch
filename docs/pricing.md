@@ -1,7 +1,7 @@
 # Pricing — Perch
 
 Last updated: 2026-12-09
-Current version: 2.4.2
+Current version: 2.4.3
 
 ## Free & Open Source (Only Tier)
 - Price: $0 forever

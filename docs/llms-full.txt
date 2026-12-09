@@ -1,4 +1,4 @@
-# Perch — Complete Reference (v2.4.2)
+# Perch — Complete Reference (v2.4.3)
 
 Last updated: 2026-12-09
 Website: https://perchgit.com/
@@ -410,6 +410,11 @@ curl -fsSL https://perchgit.com/install.sh | sh
 
 ## Recent Releases
 
+### Perch 2.4.3 (2026-12-09)
+- **Settings in a window of their own.** They no longer take over the app's window. A small window opens beside it, with a sidebar to search, your GitHub account, and nine pages in four groups.
+- **No Save button.** Each change saves as you make it. Close the window when you are done.
+
+
 ### Perch 2.4.2 (2026-12-09)
 - **Connect Slack just connects.** The card is three short steps and ends at your token. Nothing turns on by itself.
 - **Send to Slack is its own switch.** Off by default, under What Perch does. Turn it on when you want it, and it asks for the channel then.
@@ -432,9 +437,4 @@ curl -fsSL https://perchgit.com/install.sh | sh
 - **Instant Photo Viewer and lighter images.** Rewritten directly on AppKit and Core Animation (0.9 ms warm reopen, 3.4x faster cold open) with off-main-thread decoding and downscaled strip thumbnails.
 - **Direct GitHub HTTP/2 and near-zero idle footprint.** Pull request refreshes talk directly over HTTP/2 instead of spawning `gh` subprocesses, use adaptive background polling, and keep idle CPU under 0.1% with ~3x less memory on large PR lists.
 - **Faster local checks and dev builds.** Local repo checks run over 32x faster via direct `.git` reads and batched SQLite queries, and `./build.sh` now compiles incremental native release builds in ~1.2s (`--universal` for universal archives).
-
-
-### Perch 2.2.3 (2026-12-06)
-- **No more stuck window.** When Perch opens your pull request links, it hands every other link to your browser. With two copies of Perch on the Mac, a link could go round between Perch and macOS, and Perch kept jumping to the front until you quit it. Perch now always sends those links straight to your browser, and a link that comes back is not passed on again.
-- **Simpler Slack setup.** The Get a token button is gone. The steps in Settings link to api.slack.com/apps and say where to find the token.
 
