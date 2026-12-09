@@ -1084,8 +1084,12 @@ struct DetailHead: View {
     if pr.rounds.count > 1 || (pr.pendingSince != nil && !pr.rounds.isEmpty) {
       HStack(spacing: z(10)) {
         Text("Reviews so far").font(.system(size: Zoom.s * 12, weight: .medium)).foregroundStyle(.secondary)
-        ScrollView(.horizontal, showsIndicators: false) { RoundsStrip(pr: pr, store: store, all: true) }.defaultScrollAnchor(.trailing).fixedSize(horizontal: true, vertical: false)
-        Spacer(minLength: 0)
+        // Up to 16 dots can be wider than the page: then they scroll, the latest in view. Never fixed to their
+        // own width, or the whole head grows past the window and is cut off on both sides.
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 0) { RoundsStrip(pr: pr, store: store, all: true); Spacer(minLength: 0) }
+          ScrollView(.horizontal, showsIndicators: false) { RoundsStrip(pr: pr, store: store, all: true) }.defaultScrollAnchor(.trailing)
+        }
       }
       .padding(.leading, z(4))
     }
