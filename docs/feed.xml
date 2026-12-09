@@ -6,7 +6,14 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Tue, 08 Dec 2026 17:15:03 +0000</lastBuildDate>
+  <lastBuildDate>Wed, 09 Dec 2026 12:04:50 +0000</lastBuildDate>
+  <item>
+    <title>Perch 2.4.0 released</title>
+    <link>https://perchgit.com/changelog/#v2.4.0</link>
+    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.0</guid>
+    <pubDate>Wed, 09 Dec 2026 12:04:41 +0000</pubDate>
+    <description>- **Slack missions.** A Slack message for you pops up as a GTA 6 style quest card at the bottom right, written by your own AI tool: a question, a request, a hi in a direct message, a review or feedback on your work. Replies under your own m</description>
+  </item>
   <item>
     <title>I played GTA 6 all weekend. So I turned my Slack into GTA missions.</title>
     <link>https://perchgit.com/blog/gta-6-missions-at-work/</link>
@@ -48,13 +55,6 @@
     <guid isPermaLink="true">https://perchgit.com/changelog/#v2.2.1</guid>
     <pubDate>Sun, 06 Dec 2026 00:44:16 +0000</pubDate>
     <description>Open any pull request where its work lives, and move around Perch from the keyboard.</description>
-  </item>
-  <item>
-    <title>Perch 2.2.0 released</title>
-    <link>https://perchgit.com/changelog/#v2.2.0</link>
-    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.2.0</guid>
-    <pubDate>Sat, 05 Dec 2026 23:03:58 +0000</pubDate>
-    <description>A big step: Perch is simpler to set up and gives you more control.</description>
   </item>
   <item>
     <title>How to build with AI agents, the short version</title>

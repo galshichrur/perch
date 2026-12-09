@@ -1,6 +1,6 @@
-# Perch — Complete Reference (v2.3.0)
+# Perch — Complete Reference (v2.4.0)
 
-Last updated: 2026-12-08
+Last updated: 2026-12-09
 Website: https://perchgit.com/
 Repository: https://github.com/galshichrur/perch
 License: MIT (free and open source)
@@ -410,6 +410,13 @@ curl -fsSL https://perchgit.com/install.sh | sh
 
 ## Recent Releases
 
+### Perch 2.4.0 (2026-12-09)
+- **Slack missions.** A Slack message for you pops up as a GTA 6 style quest card at the bottom right, written by your own AI tool: a question, a request, a hi in a direct message, a review or feedback on your work. Replies under your own messages count too, so a review that comes back under a pull request you posted becomes a mission. Noise (ok, thanks, emoji, chatter that isn't about you) stays out. Read-only: Perch never posts, reacts or marks anything read.
+- **Connect Slack in four short steps.** Press Connect and a card walks you through it. Slack's create page opens with Perch's app already filled in, so there is nothing to pick. The token and the channel link fill themselves in when you copy them. Perch posts as you, in any channel you're in, including ones someone else made. Disconnect removes the token and the channel.
+- **One card for every way back into a pull request.** The open button shows the chat, the editor and the browser in one card, opened on click and to the right.
+- **A cleaner way into the Files tab.** A visible editor switcher and a compact floating review bar.
+
+
 ### Perch 2.3.0 (2026-12-06)
 - **120 fps PR lists and huge diffs.** The main list and Quick Look now draw directly through AppKit and Core Text, cutting 200-PR scroll latency up to 13x and 10,000-line diff dropped frames from 443 to 2.
 - **Faster launch and PR pages.** Startup defers background work past the first painted frame (up to 4.6x faster cold launch on large repos), Markdown parses over 24x faster, and PR detail tabs open 2x–3.5x faster.
@@ -454,31 +461,4 @@ Open any pull request where its work lives, and move around Perch from the keybo
 ## Fixed
 
 - Maximizing, restoring or moving the window to a smaller screen no longer cuts off the sidebar and the page.
-
-
-### Perch 2.2.0 (2026-12-05)
-A big step: Perch is simpler to set up and gives you more control.
-
-## New
-
-- **One Connections page.** Every row is built the same way: a mark, a name, who or what is connected, and one switch. Green means connected. GitHub, Slack and Summaries open in place for their details, so the Slack and AI tabs are gone from Settings.
-- **Switch GitHub accounts in one step.** Every account on your Mac is listed under GitHub. Press one to use it. No sign-out in between. You can add an account or sign one out from the same place.
-- **A sign-in that shows you the code.** The one-time code stays on screen, with Copy code and Open GitHub as buttons. Perch copies nothing and opens nothing until you press.
-- **Pick a repository on the Finish line.** Choose one repository and everything else is hidden. A bar under the title shows how many are in each pile; press one to see it alone.
-- **More on each Finish line row.** Who opened it, lines added and removed, and how long since it last moved.
-- **Fix conflicts goes to the agent that wrote the pull request**, in whatever app it runs.
-- **Real marks.** Agents and apps are drawn with their own logos.
-
-## Changed
-
-- **No app to connect.** T3 Code is no longer a connection. Perch talks to the agents themselves, so the same loop works in any app that runs them.
-- **Setup is one switch.** The first minute with Perch connects your agents and sends review fixes back to them. If you skipped it, the Finish line shows one line with one Connect button. The Build setup page is gone.
-- **Setup stays on your Mac.** Perch never opens a pull request and never writes to a repository to set itself up.
-- **Moving around is instant.** Pages, tabs, Settings and filters change at once, with no fade.
-
-## Fixed
-
-- The one-time GitHub code is found even when it arrives in two parts.
-- Closing the welcome window stops a sign-in that was still waiting.
-- The build no longer packages an old copy of the app after a failed compile.
 
