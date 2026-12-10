@@ -452,7 +452,7 @@ enum Quota {
   }
 
   /// Every step has its own deadline (a tool 15 to 30 seconds, a request 20), so this always ends.
-  /// No wrapper with a deadline of its own around it: a generic one crashed the optimized build on every launch.
+  /// No wrapper with a deadline of its own around it.
   static func usage(_ p: Provider) async throws -> Usage {
     switch p {
     case .claude: return try await Claude.usage()
@@ -526,27 +526,34 @@ final class UsageStore: ObservableObject {
     let found = await Quota.accounts()
     accounts = found
     for a in found where states[a.id] == nil { states[a.id] = .loading }
-    // One plain task per account, all at once, then each result as it is waited for.
+    // One plain task per account, all at once. Each hands back only plain values (the numbers, or the words to
+    // show and whether to rest), and the account is taken from this side, never carried back through the task.
     let now = Date()
     let ask = found.filter { (restUntil[$0.id] ?? .distantPast) <= now }
-    let runs = ask.map { a in
-      Task.detached { () -> (String, Result<Quota.Usage, Error>) in
-        do { return (a.id, .success(try await Quota.usage(a.provider))) } catch { return (a.id, .failure(error)) }
-      }
-    }
-    for t in runs {
-      let (id, r) = await t.value
-      switch r {
-      case .success(let u): states[id] = .ok(u)
-      case .failure(let e):
-        if (e as? Quota.HTTPError)?.status == 429 { restUntil[id] = Date().addingTimeInterval(300) }
-        states[id] = .failed(Self.say(e), last: states[id]?.usage)
-      }
+    let runs = ask.map { a in Task.detached { await Self.fetch(a.provider) } }
+    for (a, t) in zip(ask, runs) {
+      let r = await t.value
+      if let u = r.usage { states[a.id] = .ok(u); continue }
+      if r.rest { restUntil[a.id] = Date().addingTimeInterval(300) }
+      let last = states[a.id]?.usage
+      states[a.id] = .failed(r.message, last: last)
     }
     var keep: [String: Quota.Usage] = [:]
     for a in found { if let u = states[a.id]?.usage { keep[a.id] = u } }
     if let d = try? JSONEncoder().encode(keep) { try? d.write(to: Self.saved, options: .atomic) }
     updated = Date()
+  }
+
+  struct Fetched: Sendable {
+    var usage: Quota.Usage?
+    var message = ""
+    var rest = false
+  }
+
+  nonisolated private static func fetch(_ p: Quota.Provider) async -> Fetched {
+    do { return Fetched(usage: try await Quota.usage(p)) } catch {
+      return Fetched(usage: nil, message: say(error), rest: (error as? Quota.HTTPError)?.status == 429)
+    }
   }
 
   nonisolated private static func say(_ e: Error) -> String {
