@@ -6,7 +6,14 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Mon, 14 Dec 2026 11:38:29 +0000</lastBuildDate>
+  <lastBuildDate>Mon, 14 Dec 2026 13:02:06 +0000</lastBuildDate>
+  <item>
+    <title>Perch 2.4.5 released</title>
+    <link>https://perchgit.com/changelog/#v2.4.5</link>
+    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.5</guid>
+    <pubDate>Mon, 14 Dec 2026 13:01:46 +0000</pubDate>
+    <description>- **Quieter review alerts.** New commits on a PR already waiting for you no longer repeat the alert. You still get notified when the review comes back to you.</description>
+  </item>
   <item>
     <title>Perch 2.4.4 released</title>
     <link>https://perchgit.com/changelog/#v2.4.4</link>
@@ -34,13 +41,6 @@
     <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.1</guid>
     <pubDate>Wed, 09 Dec 2026 14:04:05 +0000</pubDate>
     <description>- **The open card opens on the press, to the right.** It springs out of the button in a fifth of a second, beside the row instead of over it, and goes to the left only when the screen has no room on the right. The first press is as fast as </description>
-  </item>
-  <item>
-    <title>Perch 2.4.0 released</title>
-    <link>https://perchgit.com/changelog/#v2.4.0</link>
-    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.0</guid>
-    <pubDate>Wed, 09 Dec 2026 12:04:41 +0000</pubDate>
-    <description>- **Slack missions.** A Slack message for you pops up as a GTA 6 style quest card at the bottom right, written by your own AI tool: a question, a request, a hi in a direct message, a review or feedback on your work. Replies under your own m</description>
   </item>
   <item>
     <title>I played GTA 6 all weekend. So I turned my Slack into GTA missions.</title>
