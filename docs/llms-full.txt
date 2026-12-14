@@ -1,4 +1,4 @@
-# Perch — Complete Reference (v2.4.5)
+# Perch — Complete Reference (v2.5.0)
 
 Last updated: 2026-12-14
 Website: https://perchgit.com/
@@ -411,6 +411,12 @@ curl -fsSL https://perchgit.com/install.sh | sh
 
 ## Recent Releases
 
+### Perch 2.5.0 (2026-12-14)
+- **Choose the Slack channel when you ask.** Connect Slack and enable Perch for your agent. Ask it to share a PR in one or more public channels. A saved default is optional.
+- **Fewer duplicate posts.** Perch remembers each PR, commit and channel on your Mac, even across concurrent requests. Older Slack connections may need to reconnect for channel names.
+- **Keep reviews in your conversation.** Perch no longer sends review feedback into agent sessions automatically. Open the original chat when ready, or ask your agent to follow GitHub reviews there.
+
+
 ### Perch 2.4.5 (2026-12-14)
 - **Quieter review alerts.** New commits on a PR already waiting for you no longer repeat the alert. You still get notified when the review comes back to you.
 - **One alert for a batch.** When several review requests arrive together, click the summary to open Reviews. Each PR keeps its own unread marker.
@@ -432,8 +438,4 @@ curl -fsSL https://perchgit.com/install.sh | sh
 ### Perch 2.4.2 (2026-12-09)
 - **Connect Slack just connects.** The card is three short steps and ends at your token. Nothing turns on by itself.
 - **Send to Slack is its own switch.** Off by default, under What Perch does. Turn it on when you want it, and it asks for the channel then.
-
-
-### Perch 2.4.1 (2026-12-09)
-- **The open card opens on the press, to the right.** It springs out of the button in a fifth of a second, beside the row instead of over it, and goes to the left only when the screen has no room on the right. The first press is as fast as every other one. A click anywhere else, Esc or a scroll closes it.
 

@@ -6,7 +6,14 @@
   <atom:link href="https://perchgit.com/feed.xml" rel="self" type="application/rss+xml"/>
   <description>Notes on building Perch, working with coding agents, and Perch macOS releases.</description>
   <language>en</language>
-  <lastBuildDate>Mon, 14 Dec 2026 15:35:12 +0000</lastBuildDate>
+  <lastBuildDate>Mon, 14 Dec 2026 15:55:49 +0000</lastBuildDate>
+  <item>
+    <title>Perch 2.5.0 released</title>
+    <link>https://perchgit.com/changelog/#v2.5.0</link>
+    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.5.0</guid>
+    <pubDate>Mon, 14 Dec 2026 15:55:26 +0000</pubDate>
+    <description>- **Choose the Slack channel when you ask.** Connect Slack and enable Perch for your agent. Ask it to share a PR in one or more public channels. A saved default is optional.</description>
+  </item>
   <item>
     <title>Perch 2.4.5 released</title>
     <link>https://perchgit.com/changelog/#v2.4.5</link>
@@ -34,13 +41,6 @@
     <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.2</guid>
     <pubDate>Wed, 09 Dec 2026 14:36:54 +0000</pubDate>
     <description>- **Connect Slack just connects.** The card is three short steps and ends at your token. Nothing turns on by itself.</description>
-  </item>
-  <item>
-    <title>Perch 2.4.1 released</title>
-    <link>https://perchgit.com/changelog/#v2.4.1</link>
-    <guid isPermaLink="true">https://perchgit.com/changelog/#v2.4.1</guid>
-    <pubDate>Wed, 09 Dec 2026 14:04:05 +0000</pubDate>
-    <description>- **The open card opens on the press, to the right.** It springs out of the button in a fifth of a second, beside the row instead of over it, and goes to the left only when the screen has no room on the right. The first press is as fast as </description>
   </item>
   <item>
     <title>I played GTA 6 all weekend. So I turned my Slack into GTA missions.</title>
