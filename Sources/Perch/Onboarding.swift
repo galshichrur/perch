@@ -15,9 +15,34 @@ final class Onboard: ObservableObject {
   @Published var step = 0
   @Published var hasCLI = Tools.has(Config.gh)
   @Published var login = ""          // the GitHub name, once signed in
-  @Published var code = ""           // the one-time code while signing in
+  enum SignIn {
+    case idle, installing, requesting(Process), waiting(Process, String), finishing(Process)
+
+    var process: Process? {
+      switch self {
+      case .idle, .installing: return nil
+      case .requesting(let process), .waiting(let process, _), .finishing(let process): return process
+      }
+    }
+    var code: String { if case .waiting(_, let code) = self { return code }; return "" }
+    func owns(_ sender: Process) -> Bool { process === sender }
+    mutating func receive(_ code: String, from sender: Process) {
+      guard case .requesting(let current) = self, current === sender else { return }
+      self = .waiting(current, code)
+    }
+  }
+  @Published private(set) var signInState: SignIn = .idle
+  var code: String { signInState.code }
+  var signingIn: Bool { signInState.process != nil }
+  var busy: String {
+    switch signInState {
+    case .idle, .finishing: return ""
+    case .installing: return "Getting the GitHub tool"
+    case .requesting: return "Getting your code"
+    case .waiting: return "Waiting for GitHub"
+    }
+  }
   @Published var installFailed = false
-  @Published var busy = ""           // what is going on right now, in words
   @Published var repos: [(name: String, open: Int)] = []
   @Published var picked: [String] = Repos.all
   @Published var reviewer = Settings.reviewer
@@ -27,13 +52,13 @@ final class Onboard: ObservableObject {
   @Published var assistant = Assistant.current
   @Published var atLogin = true
   @Published var agents = false
-  /// True from the press on Sign in until GitHub answered or you cancelled.
-  @Published var signingIn = false
-  private var watching = false
-  private var proc: Process?
+  private var watcher: Task<Void, Never>?
   let still: Bool  // true for a picture of a step: nothing moves, nothing sounds
 
-  init(step: Int = 0, still: Bool = false) { self.step = step; self.still = still }
+  init(step: Int = 0, still: Bool = false, sampleCode: String? = nil) {
+    self.step = step; self.still = still
+    if still, let sampleCode { signInState = .waiting(Process(), sampleCode) }
+  }
 
   static let titles = ["Welcome", "Connect GitHub", "Pick your repositories", "Pick your AI", "Make it yours", "You're all set"]
   var canGoOn: Bool { step == 1 ? !login.isEmpty : (step == 2 ? !picked.isEmpty : true) }
@@ -45,36 +70,38 @@ final class Onboard: ObservableObject {
 
   /// Looks for the GitHub CLI and who is signed in, again and again until someone is.
   func watch() {
-    guard !watching else { return }
-    watching = true
-    Task {
-      while login.isEmpty {
-        await check()
-        if !login.isEmpty { break }
+    guard watcher == nil else { return }
+    watcher = Task { [weak self] in
+      while self?.login.isEmpty == true {
+        await self?.check()
+        if self?.login.isEmpty != true { break }
         try? await Task.sleep(nanoseconds: 2_500_000_000)
       }
-      watching = false
+      guard let self else { return }
+      watcher = nil
       sound("Glass", 0.4)
       loadRepos()
     }
   }
 
-  func check() async {
+  func check(for owner: Process? = nil) async {
     Config.gh = Tools.find("gh")
     hasCLI = Tools.has(Config.gh)
     guard hasCLI else { return }
     let r = await run(Config.gh, ["api", "user", "-q", ".login"], timeout: 15)
     let name = r.out.trimmingCharacters(in: .whitespacesAndNewlines)
-    if r.ok, !name.isEmpty, !name.contains(" ") { login = name; code = ""; busy = "" }
+    if let owner, !signInState.owns(owner) { return }
+    if r.ok, !name.isEmpty, !name.contains(" ") { login = name }
   }
 
   /// Gets the GitHub CLI straight from GitHub's own releases and keeps it in Perch's folder.
   /// Nothing else has to be on the Mac: no Homebrew, no installer, no password.
   func install() {
-    busy = "Getting the GitHub tool"
+    guard case .idle = signInState else { return }
+    signInState = .installing
     Task {
       let ok = await Self.fetchCLI()
-      busy = ""
+      signInState = .idle
       if !ok { installFailed = true }
       await check()
     }
@@ -106,9 +133,9 @@ final class Onboard: ObservableObject {
   /// Asks GitHub for a one-time code and waits while you enter it on GitHub's page. Perch shows the code and
   /// keeps it on screen. It copies nothing and opens nothing until you press the button for it.
   func signIn() {
-    guard proc == nil else { return }
-    busy = "Getting your code"; code = ""; signingIn = true
+    guard case .idle = signInState else { return }
     let p = Process(), pipe = Pipe()
+    signInState = .requesting(p)
     p.executableURL = URL(fileURLWithPath: Config.gh)
     p.arguments = ["auth", "login", "--web", "-h", "github.com", "-p", "https"]
     // The GitHub tool must not open the browser on its own: you open it, once you have the code.
@@ -119,39 +146,38 @@ final class Onboard: ObservableObject {
     p.standardInput = FileHandle.nullDevice
     // The code can arrive split over two reads, so everything read so far is searched.
     let said = Said()
-    pipe.fileHandleForReading.readabilityHandler = { [weak self] h in
+    pipe.fileHandleForReading.readabilityHandler = { [weak self, weak p] h in
+      guard let p else { return }
       let text = said.add(String(decoding: h.availableData, as: UTF8.self))
       guard let r = text.range(of: #"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b"#, options: .regularExpression) else { return }
       let found = String(text[r])
       Task { @MainActor [weak self] in
-        guard let self, self.code.isEmpty, self.signingIn else { return }
-        self.code = found
-        self.busy = "Waiting for GitHub"
+        self?.signInState.receive(found, from: p)
       }
     }
     p.terminationHandler = { [weak self] done in
       Task { @MainActor [weak self] in
         pipe.fileHandleForReading.readabilityHandler = nil
-        guard let self else { return }
-        self.proc = nil
-        let ok = done.terminationStatus == 0 && self.signingIn
-        self.busy = ""; self.code = ""
-        if ok {
+        guard let self, self.signInState.owns(done) else { return }
+        if done.terminationStatus == 0 {
+          self.signInState = .finishing(done)
           _ = await run(Config.gh, ["auth", "setup-git"], timeout: 15)
-          await self.check()
+          guard self.signInState.owns(done) else { return }
+          await self.check(for: done)
+          guard self.signInState.owns(done) else { return }
           if !self.login.isEmpty { Since.mark("github." + self.login) }
         }
-        self.signingIn = false
+        self.signInState = .idle
       }
     }
-    do { try p.run(); proc = p } catch { busy = ""; signingIn = false }
+    do { try p.run() } catch { pipe.fileHandleForReading.readabilityHandler = nil; signInState = .idle }
   }
 
   /// Stops a sign-in that is under way. Nothing changes on GitHub or on this Mac.
   func cancelSignIn() {
-    guard signingIn else { return }
-    signingIn = false; code = ""; busy = ""
-    proc?.terminate()
+    guard let process = signInState.process else { return }
+    signInState = .idle
+    if process.isRunning { process.terminate() }
   }
 
   func copyCode() {

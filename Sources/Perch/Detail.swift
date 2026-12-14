@@ -220,14 +220,22 @@ struct DetailView: View {
   /// Your own pull request: GitHub lets you comment on it, not approve it.
   private var mine: Bool { (store.details[id]?.author ?? "").lowercased() == store.viewer.lowercased() || (pr != nil && pr?.ask == nil) }
   /// The files on screen: every change, or only the ones since your review.
+  private func sinceResult(_ d: PRDetail?) -> SinceDiff? {
+    guard rv.showsSince(id, pr, d), let result = rv.sinceFiles[id], result.range.base == d?.myLastOid,
+          result.range.head == d?.headOid else { return nil }
+    return result
+  }
   private func shown(_ d: PRDetail?, _ p: Parsed?) -> [DiffFile] {
-    if rv.showsSince(id, pr, d), let s = rv.sinceFiles[id], !s.loading, s.note == nil { return s.files }
+    if let result = sinceResult(d), case .loaded(let files) = result.state { return files }
     return p?.files ?? []
   }
   private var repo: String { Repos.repo(of: id) }
   private var sha: String { store.details[id]?.headOid ?? "" }
   /// What the drawn lines were read from: the head commit, and whether only the changes since your review show.
-  private var drawnFrom: String { sha + (rv.showsSince(id, pr, store.details[id]) ? "|since" : "") }
+  private var drawnFrom: DrawnSource {
+    guard let result = sinceResult(store.details[id]), case .loaded = result.state else { return .full(sha) }
+    return .since(result.range)
+  }
   private var local: String { ui.checkout?.root ?? "" }
   private var treeKey: String { ProjectTree.key(repo, sha) }
   /// Reads the project's list of files, once the copy on this Mac was looked for, so git answers when it can.
@@ -714,7 +722,7 @@ struct DetailView: View {
     if rv.canSince(d) {
       HStack(spacing: z(8)) {
         TwoWay(left: "All changes", right: "Since your review", on: since) { rv.since[id] = $0 }
-        if since, let s = rv.sinceFiles[id] {
+        if let s = sinceResult(d) {
           if s.loading { ProgressView().controlSize(.small).scaleEffect(0.6) }
           else if s.note == nil {
             Text("\(s.files.count == 1 ? "1 file" : "\(s.files.count) files") changed after you reviewed \(d.myLastAt.map(agoWords) ?? "")")
@@ -724,7 +732,7 @@ struct DetailView: View {
         Spacer()
       }
       .padding(.horizontal, z(6))
-      if since, let note = rv.sinceFiles[id]?.note {
+      if let note = sinceResult(d)?.note {
         Text(note).font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary).padding(.horizontal, z(8))
       }
     }
@@ -748,7 +756,7 @@ struct DetailView: View {
         head(f, i, d, state: state, notes: (p.threadCountsByFile[f.path] ?? 0) + fileDrafts.count)
       }
     }
-    if since, let s = rv.sinceFiles[id], !s.loading, s.note == nil, s.files.isEmpty {
+    if let result = sinceResult(d), case .loaded(let files) = result.state, files.isEmpty {
       Card { Text("Nothing changed in the files since your review").font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).padding(.vertical, z(14)) }
     }
   }
@@ -1274,7 +1282,8 @@ struct CommentBox: View {
     let off = sending.v || (needsWords && words.isEmpty)
     return Button {
       sending.v = true
-      Task { if await run(words) { text.v = "" }; sending.v = false }
+      let original = text.v
+      Task { if await run(words), text.v == original { text.v = "" }; sending.v = false }
     } label: {
       HStack(spacing: z(4)) {
         if let icon { Image(systemName: icon).font(.system(size: Zoom.s * 9.5, weight: .bold)) }

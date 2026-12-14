@@ -29,10 +29,22 @@ struct Spot: Equatable {
 
 /// The diff of what changed after your last review.
 struct SinceDiff {
-  var oid: String
-  var files: [DiffFile] = []
-  var note: String?
-  var loading = true
+  struct Range: Equatable { let base, head: String }
+  enum State { case loading, loaded([DiffFile]), failed(String) }
+  let range: Range
+  var state: State = .loading
+  var files: [DiffFile] { if case .loaded(let list) = state { return list }; return [] }
+  var note: String? { if case .failed(let why) = state { return why }; return nil }
+  var loading: Bool { if case .loading = state { return true }; return false }
+}
+
+struct ReviewSubmission {
+  let drafts: [Draft]
+  let summary: String?
+  func remaining(in current: [Draft]) -> [Draft] {
+    let sent = Dictionary(drafts.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+    return current.filter { sent[$0.id] != $0 }
+  }
 }
 
 /// Active file index while navigating or scrolling a diff. Kept out of `Reviewing` so moving between
@@ -55,19 +67,40 @@ final class DraftCounts: ObservableObject {
   }
 }
 
+struct ViewedMark {
+  enum Completion { case sendNext, done, failed }
+  private var confirmed: Bool?
+  private var pending: Bool?
+  private(set) var at = Date.distantPast
+  var value: Bool? { pending ?? confirmed }
+  var writing: Bool { pending != nil }
+
+  mutating func request(_ target: Bool) -> Bool {
+    let start = !writing
+    pending = target
+    return start
+  }
+
+  mutating func complete(_ target: Bool, success: Bool) -> Completion {
+    if success { confirmed = target; at = Date() }
+    guard pending == target else { return .sendNext }
+    pending = nil
+    return success ? .done : .failed
+  }
+}
+
 @MainActor
 final class Reviewing: ObservableObject {
   static let shared = Reviewing()
   private static let file = Config.supportDir.appendingPathComponent("drafts.json")
   private struct Saved: Codable { var drafts: [Int: [Draft]]; var summary: [Int: String] }
-  private struct Mark { var state: String; var at: Date }
 
   /// Comments not sent yet, by pull request. Kept on disk, so a quit or a crash loses none of them.
   @Published var drafts: [Int: [Draft]] = [:] { didSet { DraftCounts.shared.sync(from: drafts); save() } }
   /// The words of a review being written, by pull request.
   var summary: [Int: String] = [:] { didSet { save() } }
   /// A Viewed box ticked here, until GitHub's own copy has caught up with it.
-  @Published private var viewed: [Int: [String: Mark]] = [:]
+  @Published private var viewed: [Int: [String: ViewedMark]] = [:]
   @Published var spot: [Int: Spot] = [:]
   /// The line clicked first. A shift-click on a second line makes the comment about all the lines between.
   var anchor: [Int: (path: String, line: Int, side: String)] = [:]
@@ -95,7 +128,9 @@ final class Reviewing: ObservableObject {
 
   /// VIEWED, UNVIEWED or DISMISSED: viewed once, and changed since.
   func state(_ id: Int, _ path: String, _ d: PRDetail?) -> String {
-    if let m = viewed[id]?[path], m.at > (d?.fetched ?? .distantPast) { return m.state }
+    if let mark = viewed[id]?[path], mark.writing || mark.at > (d?.fetched ?? .distantPast), let value = mark.value {
+      return value ? "VIEWED" : "UNVIEWED"
+    }
     return d?.viewed?[path] ?? "UNVIEWED"
   }
 
@@ -104,17 +139,24 @@ final class Reviewing: ObservableObject {
   /// Ticks the box, or clears it. GitHub hears about it too, so the website shows the same.
   func toggleViewed(_ store: PRStore, _ id: Int, _ path: String) {
     let d = store.details[id]
-    let was = state(id, path, d) == "VIEWED"
-    viewed[id, default: [:]][path] = Mark(state: was ? "UNVIEWED" : "VIEWED", at: Date())
+    let target = state(id, path, d) != "VIEWED"
+    var mark = viewed[id]?[path] ?? ViewedMark()
+    let start = mark.request(target)
+    viewed[id, default: [:]][path] = mark
     Feel.play(.step)
-    guard !demo, let node = d?.nodeId, !node.isEmpty else { return }
-    let q = was ? "mutation($id:ID!,$p:String!){unmarkFileAsViewed(input:{pullRequestId:$id,path:$p}){clientMutationId}}"
-                : "mutation($id:ID!,$p:String!){markFileAsViewed(input:{pullRequestId:$id,path:$p}){clientMutationId}}"
+    guard start else { return }
+    guard !demo, let node = d?.nodeId, !node.isEmpty else {
+      _ = viewed[id]?[path]?.complete(target, success: true)
+      return
+    }
     Task {
-      let r = await GitHub.call(q, ["id": node, "p": path])
-      if r.data == nil || r.error != nil {
-        viewed[id]?[path] = nil
-        store.flash("GitHub did not take the Viewed mark")
+      while let desired = viewed[id]?[path]?.value {
+        let action = desired ? "markFileAsViewed" : "unmarkFileAsViewed"
+        let query = "mutation($id:ID!,$p:String!){\(action)(input:{pullRequestId:$id,path:$p}){clientMutationId}}"
+        let result = await GitHub.call(query, ["id": node, "p": path])
+        let completion = viewed[id]?[path]?.complete(desired, success: result.data != nil && result.error == nil)
+        if completion == .failed { store.flash("GitHub did not take the Viewed mark") }
+        if completion != .sendNext { break }
       }
     }
   }
@@ -134,20 +176,22 @@ final class Reviewing: ObservableObject {
 
   func loadSince(_ store: PRStore, _ id: Int) {
     guard let d = store.details[id], let old = d.myLastOid, let head = d.headOid, old != head else { return }
-    if let s = sinceFiles[id], s.oid == head, s.loading || !s.files.isEmpty || s.note != nil { return }
-    sinceFiles[id] = SinceDiff(oid: head)
+    let range = SinceDiff.Range(base: old, head: head)
+    guard sinceFiles[id]?.range != range else { return }
+    sinceFiles[id] = SinceDiff(range: range)
     if demo {
       // In the pictures: the author changed one file after your review.
-      sinceFiles[id] = SinceDiff(oid: head, files: Array(store.parsed[id]?.files.prefix(1) ?? []), loading: false)
+      sinceFiles[id] = SinceDiff(range: range, state: .loaded(Array(store.parsed[id]?.files.prefix(1) ?? [])))
       return
     }
     let repo = Repos.repo(of: id)
     Task.detached(priority: .userInitiated) {
       let r = await GitHub.compare(repo, old, head)
-      let files = DiffFile.parse(r.text ?? "")
+      let result = r.text.map { SinceDiff.State.loaded(DiffFile.parse($0)) } ?? .failed(r.note ?? "The changes could not be read")
       await MainActor.run {
-        Reviewing.shared.sinceFiles[id] = SinceDiff(oid: head, files: files, note: r.note, loading: false)
-        if r.text == nil { Reviewing.shared.since[id] = false }
+        guard self.sinceFiles[id]?.range == range else { return }
+        self.sinceFiles[id]?.state = result
+        if r.text == nil { self.since[id] = false }
       }
     }
   }
@@ -185,24 +229,32 @@ final class Reviewing: ObservableObject {
   /// One comment, sent now, on its own: GitHub's "Add single comment".
   func commentNow(_ store: PRStore, _ id: Int, _ s: Spot, _ body: String) async -> Bool {
     let ok = await store.review(id, "COMMENT", "", drafts: [Draft(path: s.path, line: s.line, side: s.side, start: s.start, body: body)])
-    if ok { spot[id] = nil }
+    if ok, spot[id] == s { spot[id] = nil }
     return ok
   }
 
   /// Sends the review: its words, the verdict, and every comment that waited for it.
   func submit(_ store: PRStore, _ id: Int, event: String, text: String) async -> Bool {
-    sending.insert(id)
+    guard sending.insert(id).inserted else { return false }
     defer { sending.remove(id) }
-    let ok = await store.review(id, event, text, drafts: drafts[id] ?? [])
-    if ok { drafts[id] = nil; summary[id] = nil; finishing = nil; spot[id] = nil }
-    return ok
+    let submission = ReviewSubmission(drafts: drafts[id] ?? [], summary: summary[id])
+    let originalSpot = spot[id]
+    guard await store.review(id, event, text, drafts: submission.drafts) else { return false }
+    let remaining = submission.remaining(in: drafts[id] ?? [])
+    drafts[id] = remaining.isEmpty ? nil : remaining
+    if summary[id] == submission.summary {
+      summary[id] = nil
+      if finishing == id { finishing = nil }
+    }
+    if spot[id] == originalSpot { spot[id] = nil }
+    return true
   }
 
   // MARK: Threads
 
   func reply(_ store: PRStore, _ id: Int, thread: String, _ body: String) async -> Bool {
     if demo { store.flash("Reply sent"); return true }
-    busy.insert(thread)
+    guard busy.insert(thread).inserted else { return false }
     defer { busy.remove(thread) }
     let r = await GitHub.call("mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}", ["t": thread, "b": body])
     guard r.data?["addPullRequestReviewThreadReply"] is [String: Any] else {
@@ -216,7 +268,7 @@ final class Reviewing: ObservableObject {
 
   func resolve(_ store: PRStore, _ id: Int, thread: String, _ on: Bool) async {
     if demo { store.flash(on ? "Resolved" : "Opened again"); return }
-    busy.insert(thread)
+    guard busy.insert(thread).inserted else { return }
     defer { busy.remove(thread) }
     let q = on ? "mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{id}}}" : "mutation($t:ID!){unresolveReviewThread(input:{threadId:$t}){thread{id}}}"
     let r = await GitHub.call(q, ["t": thread])

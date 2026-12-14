@@ -112,18 +112,27 @@ final class ACPConn: @unchecked Sendable {
   private let input = Pipe(), output = Pipe()
   private let lock = NSLock()
   private var next = 1
-  private var waiting: [Int: CheckedContinuation<[String: Any]?, Never>] = [:]
+  private typealias Reply = CheckedContinuation<[String: Any]?, Never>
+  private var waiting: [Int: Reply]? = [:]
+  private let writeLock = NSLock()
   private var buffer = Data()
   private func locked<T>(_ f: () -> T) -> T { lock.lock(); defer { lock.unlock() }; return f() }
   private(set) var info: [String: Any] = [:]
 
   /// A `session/update` notification's `params`.
-  var onUpdate: (@Sendable ([String: Any]) -> Void)?
+  private var updateHandler: (@Sendable ([String: Any]) -> Void)?
+  var onUpdate: (@Sendable ([String: Any]) -> Void)? {
+    get { locked { updateHandler } }
+    set { locked { updateHandler = newValue } }
+  }
   /// A `session/request_permission` request's `params`. Returns the chosen option's id, or nil to cancel.
-  var onAsk: (@Sendable ([String: Any]) async -> String?)?
-  var onExit: (@Sendable () -> Void)?
+  private var askHandler: (@Sendable ([String: Any]) async -> String?)?
+  var onAsk: (@Sendable ([String: Any]) async -> String?)? {
+    get { locked { askHandler } }
+    set { locked { askHandler = newValue } }
+  }
 
-  private init(kind: AgentKind, path: String, args: [String], cwd: String?) {
+  init(kind: AgentKind, path: String, args: [String], cwd: String?) {
     self.kind = kind
     p.executableURL = URL(fileURLWithPath: path)
     p.arguments = args
@@ -164,13 +173,9 @@ final class ACPConn: @unchecked Sendable {
   }
 
   private func ended() {
-    lock.lock()
-    let all = waiting.values
-    waiting.removeAll()
-    lock.unlock()
-    for c in all { c.resume(returning: nil) }
-    onExit?()
-    onExit = nil
+    let pending = locked { defer { waiting = nil }; return waiting }
+    guard let pending else { return }
+    for reply in pending.values { reply.resume(returning: nil) }
   }
 
   private func take(_ d: Data) {
@@ -209,32 +214,37 @@ final class ACPConn: @unchecked Sendable {
       return
     }
     guard let id = (m["id"] as? NSNumber)?.intValue else { return }
-    lock.lock()
-    let c = waiting.removeValue(forKey: id)
-    lock.unlock()
-    c?.resume(returning: m)
+    locked { waiting?.removeValue(forKey: id) }?.resume(returning: m)
   }
 
-  private func send(_ m: [String: Any]) {
-    guard var d = try? JSONSerialization.data(withJSONObject: m) else { return }
+  @discardableResult private func send(_ m: [String: Any]) -> Bool {
+    guard JSONSerialization.isValidJSONObject(m), var d = try? JSONSerialization.data(withJSONObject: m) else { return false }
     d.append(0x0A)
-    lock.lock()
-    defer { lock.unlock() }
-    guard p.isRunning else { return }
-    try? input.fileHandleForWriting.write(contentsOf: d)
+    writeLock.lock()
+    defer { writeLock.unlock() }
+    guard p.isRunning, locked({ waiting != nil }) else { return false }
+    do { try input.fileHandleForWriting.write(contentsOf: d); return true } catch { return false }
   }
 
   /// Sends a request and waits for its answer: the whole message, with `result` or `error`. Nil when the agent
   /// quit or did not answer in time.
   func call(_ method: String, _ params: [String: Any], timeout: TimeInterval = 120) async -> [String: Any]? {
-    let id: Int = locked { defer { next += 1 }; return next }
     return await withCheckedContinuation { (c: CheckedContinuation<[String: Any]?, Never>) in
-      locked { waiting[id] = c }
-      send(["jsonrpc": "2.0", "id": id, "method": method, "params": params])
+      let request = locked { () -> Int? in
+        guard waiting != nil else { return nil }
+        defer { next += 1 }
+        waiting?[next] = c
+        return next
+      }
+      guard let id = request else { c.resume(returning: nil); return }
+      guard send(["jsonrpc": "2.0", "id": id, "method": method, "params": params]) else {
+        locked { waiting?.removeValue(forKey: id) }?.resume(returning: nil)
+        return
+      }
       if timeout > 0 {
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [weak self] in
           guard let self else { return }
-          let late = self.locked { self.waiting.removeValue(forKey: id) }
+          let late = self.locked { self.waiting?.removeValue(forKey: id) }
           late?.resume(returning: nil)
         }
       }
@@ -244,9 +254,9 @@ final class ACPConn: @unchecked Sendable {
   func notify(_ method: String, _ params: [String: Any]) { send(["jsonrpc": "2.0", "method": method, "params": params]) }
 
   func close() {
+    ended()
     output.fileHandleForReading.readabilityHandler = nil
     if p.isRunning { p.terminate() }
-    ended()
   }
 
   private var caps: [String: Any] { info["agentCapabilities"] as? [String: Any] ?? [:] }

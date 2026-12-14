@@ -95,6 +95,8 @@ extension Relay {
 extension PRStore {
   /// Asks why in a small card, then closes the pull request with that reason as its last comment, and tells its chat.
   func close(_ pr: PR) {
+    guard merging[pr.id] == nil || merging[pr.id]?.wait != nil, !merged.contains(pr.id) else { return }
+    let scope = reads.scope
     // The session that wrote it, found on this Mac whichever app ran it, comes before a T3 Code chat.
     let writer = demo ? nil : Writers.shared.byPR[pr.id]
     let chat = writer.map { Chat(id: $0.id, title: $0.title.isEmpty ? $0.kind.title : "\($0.kind.title): \($0.title)", updated: $0.updated, working: $0.live, archived: false) }
@@ -103,7 +105,11 @@ extension PRStore {
     Task {
       guard await Asking.card(CloseCard(pr: pr, chat: chat, form: form), width: 380) else { return }
       // A merge counting down on it would land after the close, or fail on a closed pull request.
+      guard reads.scope == scope, !merged.contains(pr.id) else { return }
       disarm(pr.id)
+      guard merging[pr.id] == nil else { return }
+      merging[pr.id] = .closing
+      defer { merging[pr.id] = nil }
       let words = form.words
       flash("Closing #\(pr.number)", for: 10)
       let ok = demo ? true : await run(Config.gh, ["pr", "close", "\(pr.number)", "--repo", pr.repo] + (words.isEmpty ? [] : ["--comment", "Closed: \(words)"]), timeout: 30).ok

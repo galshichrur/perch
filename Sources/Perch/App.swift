@@ -511,8 +511,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       if !startHidden, Settings.isSetUp {
         ensureAppContent()
       }
-      watching = [prs.nav.$opened.sink { [weak self] o in DispatchQueue.main.async { self?.picked(o != nil) } },
-                  prs.nav.$clash.sink { [weak self] c in DispatchQueue.main.async { self?.picked(c != nil) } }]
+      watching = [prs.nav.$destination.sink { [weak self] destination in
+        DispatchQueue.main.async { self?.picked(destination != .list) }
+      }]
       NotificationCenter.default.addObserver(forName: .openApp, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated { self?.raise() }
       }
@@ -743,7 +744,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
           if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
           if let s = grab?(.null, 1 << 3, UInt32(window.windowNumber), 1 << 0)?.takeRetainedValue(),
              let png = NSBitmapImageRep(cgImage: s).representation(using: .png, properties: [:]) { try? png.write(to: URL(fileURLWithPath: dir + "/" + name + ".png")) }
-          log.append("\(name): merging \(prs.merging[pr.id] ?? "-"), merged \(prs.merged.contains(pr.id)), in list \(prs.prs.contains { $0.id == pr.id })")
+          log.append("\(name): merging \(prs.merging[pr.id]?.title ?? "-"), merged \(prs.merged.contains(pr.id)), in list \(prs.prs.contains { $0.id == pr.id })")
         }
         print(log.joined(separator: "\n"))
         exit(0)
@@ -1353,7 +1354,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     if let i = CommandLine.arguments.firstIndex(of: "--wrapped") {
       let n = CommandLine.arguments.count > i + 1 ? Int(CommandLine.arguments[i + 1]) ?? 0 : 0
       Story.shared.still = true; Story.shared.index = n
-      Wrapped.shared.stats = Wrapped.demoStats()
+      Wrapped.shared.showDemo()
       window.contentView = host(WrappedView(wrapped: Wrapped.shared, story: Story.shared))
       window.minSize = .zero
       return
@@ -1731,9 +1732,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       // `--slackcard <step>` takes the picture of the card that connects Slack, at step 1 to 3.
       if let i = args.firstIndex(of: "--slackcard") {
         let n = max(0, min(2, (Int(args.count > i + 1 ? args[i + 1] : "1") ?? 1) - 1))
-        let f = SlackFlow(step: n, who: n == 2 ? SlackSetup.Who(name: "mira", team: "Acme", missing: []) : nil)
+        let f = SlackFlow(step: n, token: n == 2 ? "xoxp-0000000000-0000000000" : "", who: n == 2 ? SlackSetup.Who(name: "mira", team: "Acme", missing: []) : nil)
         if n == 0, args.contains("--json") { f.showJSON = true }
-        if n == 2 { f.token = "xoxp-0000000000-0000000000" }
         let h = NSHostingView(rootView: SlackConnectCard(f).padding(30).background(deskColor))
         let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 520, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         w.contentView = h
@@ -1748,7 +1748,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       }
       // `--signin` takes the picture of the card that signs in to GitHub, with a code on it.
       if args.contains("--signin") {
-        let m = Onboard(still: true); m.code = "7F2A-9KD4"; m.busy = "Waiting for GitHub"
+        let m = Onboard(still: true, sampleCode: "7F2A-9KD4")
         let h = NSHostingView(rootView: SignInCard(m: m, adding: args.contains("--adding")).padding(30).background(deskColor))
         let w = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 460, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
         w.contentView = h

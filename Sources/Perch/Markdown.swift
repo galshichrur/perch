@@ -1198,6 +1198,32 @@ final class PictureSlot: ObservableObject {
   @Published var failed = false
 }
 
+struct PictureLoads {
+  private enum Demand { case warming, display, warmed }
+  private var requests: [String: Demand] = [:]
+
+  mutating func begin(_ url: String, show: Bool) -> Bool {
+    switch requests[url] {
+    case .display: return false
+    case .warming:
+      if show { requests[url] = .display }
+      return false
+    case .warmed where !show: return false
+    case .warmed, nil:
+      requests[url] = show ? .display : .warming
+      return true
+    }
+  }
+
+  mutating func needsDecode(_ url: String) -> Bool {
+    if requests[url] == .display { return true }
+    finish(url)
+    return false
+  }
+
+  mutating func finish(_ url: String) { requests[url] = .warmed }
+}
+
 /// A film is kept whole and gets a still picture of itself, so it can stand wherever a picture does.
 /// Decodes all bitmaps off the main thread (`kCGImageSourceShouldCacheImmediately`) and notifies per-URL slots
 /// instead of broadcasting a global dictionary mutation across every view.
@@ -1211,7 +1237,7 @@ final class Pictures: ObservableObject {
   let onLoaded = PassthroughSubject<String, Never>()
 
   private var slots: [String: PictureSlot] = [:]
-  private var asked: Set<String> = []
+  private var loads = PictureLoads()
   private var askedThumb: Set<String> = []
   private let dir: URL = {
     let u = Config.supportDir.appendingPathComponent("pictures")
@@ -1219,7 +1245,6 @@ final class Pictures: ObservableObject {
     return u
   }()
 
-  private var warmed: Set<String> = []
   private var order: [String] = []
   private var thumbOrder: [String] = []
   /// Limits concurrent background image decodes to avoid saturating CPU/RAM on 20-image PRs.
@@ -1305,12 +1330,8 @@ final class Pictures: ObservableObject {
         order.removeAll { $0 == url }; order.append(url)
         return
       }
-      guard !asked.contains(url) else { return }
-      asked.insert(url)
-    } else {
-      guard !asked.contains(url), !warmed.contains(url) else { return }
-      warmed.insert(url)
     }
+    guard !failed.contains(url), loads.begin(url, show: show) else { return }
     let name = Self.diskKey(url)
     let stillPNG = dir.appendingPathComponent(name + ".png")
     let stillJPG = dir.appendingPathComponent(name + ".jpg")
@@ -1351,11 +1372,15 @@ final class Pictures: ObservableObject {
           diskFile = stillJPG
         } else { try? fm.removeItem(at: f); film = nil }
       }
-      guard show else { return }
+      if !show {
+        let requested = await MainActor.run { Pictures.shared.loads.needsDecode(url) }
+        guard requested else { return }
+      }
       let got = diskFile.flatMap { Self.decodeFromDisk($0, maxPixels: 2400) }
       let gotFilm = film
       await MainActor.run {
         let me = Pictures.shared
+        me.loads.finish(url)
         if let gotFilm { me.videos[url] = gotFilm; me.slots[url]?.video = gotFilm }
         guard let got else {
           me.failed.insert(url)
@@ -1370,7 +1395,7 @@ final class Pictures: ObservableObject {
         while me.order.count > 24 {
           let old = me.order.removeFirst()
           me.images[old] = nil
-          me.asked.remove(old)
+          if me.stripThumbs[old] == nil { me.askedThumb.remove(old); me.slots[old]?.thumb = nil }
           me.slots[old]?.image = nil
         }
         if let slot = me.slots[url] {

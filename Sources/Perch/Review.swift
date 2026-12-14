@@ -74,9 +74,8 @@ extension PRStore {
 
   /// Reads every open pull request of the repository that asks for your review or that you already reviewed.
   func refreshAsks() async {
-    if demo || askBusy || !Settings.isSetUp { return }
-    askBusy = true
-    defer { askBusy = false }
+    guard !demo, Settings.isSetUp, let ticket = reads.begin(.asks) else { return }
+    defer { reads.finish(ticket) }
     let query = """
     query($a:String!,$b:String!){viewer{login}
     a:search(query:$a,type:ISSUE,first:60){nodes{...F}}
@@ -91,7 +90,7 @@ extension PRStore {
     let base = "\(Repos.query) is:pr is:open -author:@me"
     // For trying this side on a repository where nobody asked you: PERCH_REVIEW_ALL=1 takes every open pull request of others.
     let wanted = ProcessInfo.processInfo.environment["PERCH_REVIEW_ALL"] == "1" ? "" : " review-requested:@me"
-    guard let data = await GitHub.graphql(query, ["a": base + wanted, "b": base + " reviewed-by:@me"]) else { return }
+    guard let data = await GitHub.graphql(query, ["a": base + wanted, "b": base + " reviewed-by:@me"]), reads.owns(ticket) else { return }
     func nodes(_ o: [String: Any], _ k: String) -> [[String: Any]] { (o[k] as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
     func login(_ o: [String: Any], _ k: String = "author") -> String { (o[k] as? [String: Any])?["login"] as? String ?? "" }
     let me = ((data["viewer"] as? [String: Any])?["login"] as? String ?? viewer).lowercased()
@@ -273,18 +272,20 @@ extension PRStore {
   /// Every open pull request of the picked repositories by someone else, that does not already wait for you.
   /// One light query for all of them, on the normal refresh, once the Team side was opened.
   func refreshTeam() async {
-    if demo || teamBusy || !Settings.isSetUp { return }
+    if demo || !Settings.isSetUp { return }
     let repos = Repos.all.filter { $0.split(separator: "/").count == 2 }
     guard !repos.isEmpty else { return }
-    teamBusy = true
-    defer { teamBusy = false }
+    guard let ticket = reads.begin(.team) else { return }
+    defer { reads.finish(ticket) }
     let fields = "number state title url updatedAt headRefName baseRefName headRefOid isDraft mergeable mergeStateStatus additions deletions reviewDecision repository{nameWithOwner} "
       + "last:commits(last:1){nodes{commit{statusCheckRollup{\(checkFields)}}}} \(factFields)"
     let parts = repos.enumerated().map { i, r -> String in
       let n = r.split(separator: "/")
       return "r\(i):repository(owner:\"\(n[0])\",name:\"\(n[1])\"){pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{...T}}}"
     }
-    guard let data = await GitHub.graphql("query{viewer{login} \(parts.joined(separator: " "))} fragment T on PullRequest{\(fields)}", [:]) else {
+    let response = await GitHub.graphql("query{viewer{login} \(parts.joined(separator: " "))} fragment T on PullRequest{\(fields)}", [:])
+    guard reads.owns(ticket) else { return }
+    guard let data = response else {
       if teamUpdated == nil { teamError = "The team's PRs could not be read. Perch tries again soon" }
       return
     }

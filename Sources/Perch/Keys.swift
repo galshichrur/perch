@@ -169,12 +169,12 @@ extension PRStore {
     if nav.side != side { Feel.play(.step) }
     if side == .team { openTeam() }
     // Moving between pages is done many times a day, so it is instant: no fade, no slide.
-    nav.settings = false; nav.opened = nil; nav.clash = nil; nav.side = side
+    nav.settings = false; nav.destination = .list; nav.side = side
   }
 
   /// One step back: out of Settings, the conflicts page or a pull request. False when there is nowhere to go.
   func back() -> Bool {
-    if nav.settings { nav.settings = false } else if nav.clash != nil { nav.clash = nil } else if nav.opened != nil { nav.opened = nil } else { return false }
+    if nav.settings { nav.settings = false } else if nav.destination != .list { nav.destination = .list } else { return false }
     return true
   }
 }

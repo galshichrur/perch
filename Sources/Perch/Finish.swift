@@ -183,7 +183,8 @@ final class LocalWorks: ObservableObject {
       let found = out, more = learned
       await MainActor.run {
         self.known.merge(more) { a, _ in a }
-        if self.items != found { self.items = found }
+        let visible = self.hidden == hidden ? found : found.filter { !self.hidden.contains($0.id) }
+        if self.items != visible { self.items = visible }
         self.running = false
       }
     }

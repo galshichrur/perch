@@ -121,9 +121,21 @@ struct YearStats {
 @MainActor
 final class Wrapped: ObservableObject {
   static let shared = Wrapped()
-  @Published var stats: YearStats?
-  @Published var loading = false
-  @Published var failed: String?
+  enum State {
+    case idle, loading(YearStats?), ready(YearStats), failed
+    var stats: YearStats? {
+      switch self { case .loading(let cached): return cached; case .ready(let value): return value; default: return nil }
+    }
+    var loading: Bool { if case .loading = self { return true }; return false }
+    var failed: String? { if case .failed = self { return "Could not read your year from GitHub" }; return nil }
+  }
+  @Published private(set) var state = State.idle
+  private var owner: String?
+  private var read = LatestRead()
+  var stats: YearStats? { state.stats }
+  var loading: Bool { state.loading }
+  var failed: String? { state.failed }
+  func showDemo() { read.invalidate(); state = .ready(Self.demoStats()) }
 
   /// The year the cards are about. In the first half of January, still the year that just ended.
   static var year: Int {
@@ -138,27 +150,37 @@ final class Wrapped: ObservableObject {
 
   /// Shows what is on disk at once, then reads GitHub again if that copy is more than a few hours old.
   func load() async {
-    if demo { stats = Self.demoStats(); return }
-    let y = Self.year
-    if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d), s.author == Config.author {
-      stats = YearStats(year: y, soFar: Self.soFar, prs: s.prs, reviewed: s.reviewed, reviewedMost: s.who.map { ($0, s.whoCount ?? 0) })
+    if demo { showDemo(); return }
+    let y = Self.year, author = Config.author, key = "\(y):\(author)"
+    if owner != key { read.invalidate(); owner = key; state = .idle }
+    guard !loading else { return }
+    if let d = try? Data(contentsOf: file), let s = try? JSONDecoder().decode(Saved.self, from: d), s.author == author {
+      state = .ready(YearStats(year: y, soFar: Self.soFar, prs: s.prs, reviewed: s.reviewed, reviewedMost: s.who.map { ($0, s.whoCount ?? 0) }))
       if Date().timeIntervalSince(s.at) < 6 * 3600 { return }
     }
-    guard !loading, Settings.isSetUp, !Config.author.isEmpty else { return }
-    loading = true; defer { loading = false }
-    guard let prs = await Self.readMerged(y) else {
-      if stats == nil { failed = "Could not read your year from GitHub" }
+    guard Settings.isSetUp, !author.isEmpty else { return }
+    let ticket = read.begin()
+    state = .loading(stats)
+    func current() -> Bool {
+      guard read.owns(ticket) else { return false }
+      guard Config.author == author, Self.year == y else { state = .idle; return false }
+      return true
+    }
+    let merged = await Self.readMerged(y, author: author)
+    guard current() else { return }
+    guard let prs = merged else {
+      state = stats.map(State.ready) ?? .failed
       return
     }
-    let (reviewed, who) = await Self.readReviewed(y)
-    let saved = Saved(author: Config.author, at: Date(), prs: prs, reviewed: reviewed, who: who?.0, whoCount: who?.1)
+    let (reviewed, who) = await Self.readReviewed(y, author: author)
+    guard current() else { return }
+    let saved = Saved(author: author, at: Date(), prs: prs, reviewed: reviewed, who: who?.0, whoCount: who?.1)
     if let d = try? JSONEncoder().encode(saved) { try? d.write(to: file, options: .atomic) }
-    failed = nil
-    stats = YearStats(year: y, soFar: Self.soFar, prs: prs, reviewed: reviewed, reviewedMost: who)
+    state = .ready(YearStats(year: y, soFar: Self.soFar, prs: prs, reviewed: reviewed, reviewedMost: who))
   }
 
   /// Every pull request you merged this year, a hundred at a time. GitHub's search stops at a thousand.
-  private static func readMerged(_ y: Int) async -> [YearPR]? {
+  private static func readMerged(_ y: Int, author: String) async -> [YearPR]? {
     let query = """
     query($q:String!,$after:String){search(query:$q,type:ISSUE,first:100,after:$after){pageInfo{hasNextPage endCursor}
     nodes{... on PullRequest{number title createdAt mergedAt additions deletions repository{nameWithOwner}}}}}
@@ -166,7 +188,7 @@ final class Wrapped: ObservableObject {
     let iso = ISO8601DateFormatter()
     var out: [YearPR] = [], after: String?
     for _ in 0..<10 {
-      var args = ["api", "graphql", "-f", "query=\(query)", "-f", "q=is:pr is:merged author:\(Config.author) merged:\(y)-01-01..\(y)-12-31"]
+      var args = ["api", "graphql", "-f", "query=\(query)", "-f", "q=is:pr is:merged author:\(author) merged:\(y)-01-01..\(y)-12-31"]
       if let after { args += ["-f", "after=\(after)"] }
       let r = await run(Config.gh, args, timeout: 60)
       guard r.ok, let root = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any],
@@ -186,11 +208,11 @@ final class Wrapped: ObservableObject {
   }
 
   /// How many pull requests of other people you reviewed this year, and whose you reviewed most.
-  private static func readReviewed(_ y: Int) async -> (Int, (String, Int)?) {
+  private static func readReviewed(_ y: Int, author: String) async -> (Int, (String, Int)?) {
     let query = """
     query($q:String!){search(query:$q,type:ISSUE,first:100){issueCount nodes{... on PullRequest{author{login}}}}}
     """
-    let r = await run(Config.gh, ["api", "graphql", "-f", "query=\(query)", "-f", "q=is:pr reviewed-by:\(Config.author) -author:\(Config.author) updated:\(y)-01-01..\(y)-12-31"], timeout: 60)
+    let r = await run(Config.gh, ["api", "graphql", "-f", "query=\(query)", "-f", "q=is:pr reviewed-by:\(author) -author:\(author) updated:\(y)-01-01..\(y)-12-31"], timeout: 60)
     guard r.ok, let root = try? JSONSerialization.jsonObject(with: Data(r.out.utf8)) as? [String: Any],
           let search = (root["data"] as? [String: Any])?["search"] as? [String: Any] else { return (0, nil) }
     var by: [String: Int] = [:]

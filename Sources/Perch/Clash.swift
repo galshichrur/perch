@@ -106,9 +106,9 @@ final class Clashes: ObservableObject {
   /// `clean`: GitHub reports a conflict, but git on this Mac merges with none. A merge driver in the repository's
   /// git settings settles the file by itself, and GitHub does not run it. The merge is ready to push as it is.
   enum Step: Equatable { case reading, ready, clean, pushing, failed(String) }
-  @Published var files: [ClashFile] = []
-  @Published var picks: [String: Pick] = [:]
-  @Published var step: Step = .reading
+  @Published private(set) var files: [ClashFile] = []
+  @Published private(set) var picks: [String: Pick] = [:]
+  @Published private(set) var step: Step = .reading
   private(set) var pr: PR?
   /// How many commits each side has that the other does not.
   @Published var ahead = 0
@@ -121,23 +121,34 @@ final class Clashes: ObservableObject {
   var stuck: [ClashFile] { files.filter { $0.why != nil } }
   var canPush: Bool { step == .clean || (step == .ready && total > 0 && picked == total && stuck.isEmpty) }
 
-  func pick(_ f: ClashFile, _ h: Hunk, _ p: Pick) { picks["\(f.path)#\(h.id)"] = p; Feel.play(.picked) }
-  func pickAll(_ p: Pick) { Feel.play(.picked); for f in files { for h in f.hunks { picks["\(f.path)#\(h.id)"] = p } } }
+  func pick(_ f: ClashFile, _ h: Hunk, _ p: Pick) {
+    guard step == .ready else { return }
+    picks["\(f.path)#\(h.id)"] = p; Feel.play(.picked)
+  }
+  func pickAll(_ p: Pick) {
+    guard step == .ready else { return }
+    Feel.play(.picked)
+    for file in files { for hunk in file.hunks { picks["\(file.path)#\(hunk.id)"] = p } }
+  }
 
   private func g(_ args: [String], env: [String: String] = [:], timeout: TimeInterval = 60) async -> (out: String, ok: Bool) {
     await run(Self.git, ["-C", folder, "-c", "core.hooksPath=/dev/null"] + args, timeout: timeout, mergeErr: true, env: env)
   }
 
   func load(_ pr: PR) {
+    guard self.pr == nil else { return }
     self.pr = pr
-    files = []; picks = [:]; step = .reading
-    ahead = 0; behind = 0
     if demo { files = Self.demoFiles; ahead = 6; behind = 14; preselect(); step = .ready; return }
-    Task { await read(pr, in: Config.localRepo(pr.repo)) }
+    Task { await compare(pr, in: Config.localRepo(pr.repo)) }
   }
 
   func read(_ pr: PR, in where_: String) async {
+    guard self.pr == nil else { return }
     self.pr = pr
+    await compare(pr, in: where_)
+  }
+
+  private func compare(_ pr: PR, in where_: String) async {
     folder = where_
     do {
       guard !folder.isEmpty else { step = .failed("Add this repository's folder as a project in Settings to settle conflicts here."); return }
@@ -158,11 +169,9 @@ final class Clashes: ObservableObject {
         if modes[path] == nil { order.append(path) }
         if modes[path] == nil || head[2] == "2" { modes[path] = String(head[0]) }
       }
-      guard self.pr?.id == pr.id else { return }
       if order.isEmpty {
         let n = await g(["rev-list", "--left-right", "--count", "\(headOid)...\(baseOid)"]).out.split(whereSeparator: { $0 == "\t" || $0 == "\n" }).compactMap { Int($0) }
         if n.count == 2 { (ahead, behind) = (n[0], n[1]) }
-        guard self.pr?.id == pr.id else { return }
         // Nothing of the base is missing from the branch: there is nothing to merge, and GitHub is only behind.
         step = behind == 0 ? .failed("No conflicts are left. GitHub may need a moment to see it.") : .clean
         return
@@ -184,7 +193,6 @@ final class Clashes: ObservableObject {
           read[i].theirsLog = await log(fork, baseOid, read[i].path)
         }
       }
-      guard self.pr?.id == pr.id else { return }
       files = read
       preselect()
       step = .ready
@@ -241,17 +249,19 @@ final class Clashes: ObservableObject {
 
 extension PRStore {
   func openClash(_ pr: PR) {
+    clashPage = Clashes()
     clashPage.load(pr)
-    nav.opened = nil
     nav.clash = pr.id
   }
 
   func pushClash() {
-    guard let pr = clashPage.pr else { return }
+    let page = clashPage
+    guard let pr = page.pr, nav.clash == pr.id, page.canPush else { return }
     Task {
-      guard await clashPage.push() else { Feel.play(.failed); return }
+      guard clashPage === page, nav.clash == pr.id, page.canPush else { return }
+      guard await page.push() else { Feel.play(.failed); return }
       Feel.play(.settled)
-      nav.clash = nil
+      if clashPage === page { nav.clash = nil }
       flash("Conflicts settled in #\(pr.number)", for: 4)
       settledClash(pr.id)
     }

@@ -25,15 +25,15 @@ extension PRStore {
     }
     guard Settings.isSetUp else { return }
     if more && closedCursor == nil { return }
-    closedLoading = true
-    defer { closedLoading = false }
+    guard let ticket = reads.begin(.closed) else { return }
+    defer { reads.finish(ticket) }
     let query = """
     query($q:String!,$after:String){search(query:$q,type:ISSUE,first:30,after:$after){issueCount pageInfo{hasNextPage endCursor}
     nodes{... on PullRequest{number title url merged mergedAt closedAt repository{nameWithOwner}}}}}
     """
     var vars: [String: Any] = ["q": "\(Repos.query) is:pr is:closed author:\(Config.author) sort:updated-desc"]
     if more, let c = closedCursor { vars["after"] = c }
-    guard let data = await GitHub.graphql(query, vars),
+    guard let data = await GitHub.graphql(query, vars), reads.owns(ticket),
           let search = data["search"] as? [String: Any],
           let nodes = search["nodes"] as? [[String: Any]] else { return }
     let page = nodes.compactMap { o -> ClosedPR? in

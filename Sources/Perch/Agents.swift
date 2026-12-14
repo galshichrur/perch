@@ -202,7 +202,7 @@ final class Crews: ObservableObject {
     Task.detached(priority: .userInitiated) {
       let t = T3.agentText(id)
       let blocks = (Markdown.parse(t.brief), Markdown.parse(t.report))
-      await MainActor.run { self.texts[id] = blocks }
+      await MainActor.run { if self.textState[id] == a.state { self.texts[id] = blocks } }
     }
   }
 }

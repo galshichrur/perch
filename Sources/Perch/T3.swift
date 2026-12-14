@@ -255,11 +255,12 @@ extension PRStore {
   /// Reads the chats again, off the main thread. Cheap: one local read.
   func loadChats() {
     guard T3.installed, !demo else { return }
+    let ticket = chatRead.begin()
     // Each repository on its own: T3 Code records a pull request by its repository and number.
     let lists = Repos.all.map { repo in (repo, Dictionary(lastList.filter { $0.repo == repo }.map { ($0.number, $0.head) }, uniquingKeysWith: { a, _ in a })) }
     Task.detached(priority: .utility) {
       let all = T3.chatsBatch(lists)
-      await MainActor.run { if self.chats != all { self.chats = all } }
+      await MainActor.run { if self.chatRead.owns(ticket), self.chats != all { self.chats = all } }
     }
   }
 

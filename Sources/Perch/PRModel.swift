@@ -184,6 +184,9 @@ struct PR: Identifiable, Equatable, Codable {
   var conflictFiles: [String]?  // the files that clash with the base, once known
   var baseOid = ""
   var rounds: [Round] = []     // one per review, oldest first
+  func canAutoRelay(_ key: String, enabled: Bool) -> Bool {
+    enabled && ask == nil && status == .blocked && rounds.last?.status == .blocked && rounds.last?.key == key
+  }
   var pendingSince: Date?      // set when the branch changed after the last review, or was never reviewed
   var sentAt: Date?            // set when this exact commit was sent on Slack
   /// One click can land it: approved, aimed at main, and no blocking check failed.
@@ -496,9 +499,22 @@ final class ListNav: ObservableObject {
 }
 
 final class Nav: ObservableObject {
-  @Published var opened: Opened?
-  /// The pull request whose conflicts page is open.
-  @Published var clash: Int?
+  enum Destination: Equatable { case list, detail(Opened), conflict(Int) }
+  @Published var destination = Destination.list
+  var opened: Opened? {
+    get { if case .detail(let page) = destination { return page }; return nil }
+    set {
+      if let newValue { destination = .detail(newValue) }
+      else if opened != nil { destination = .list }
+    }
+  }
+  var clash: Int? {
+    get { if case .conflict(let id) = destination { return id }; return nil }
+    set {
+      if let newValue { destination = .conflict(newValue) }
+      else if clash != nil { destination = .list }
+    }
+  }
   /// Settings fill the app's window.
   @Published var settings = false
   let list = ListNav()
@@ -507,9 +523,137 @@ final class Nav: ObservableObject {
   var folded: [String: Bool] { get { list.folded } set { list.folded = newValue } }
   var side: Side { get { list.side } set { list.side = newValue } }
 }
-final class Pages: ObservableObject {
+@MainActor final class Pages: ObservableObject {
+  struct Request {
+    let ticket = UUID()
+    let id: Int
+    let stamp: String
+    let first: Bool
+    let force: Bool
+  }
   @Published var details: [Int: PRDetail] = [:]
-  @Published var busy: Set<Int> = []
+  @Published private var latest: [Int: Request] = [:]
+  private var waiting: [Int] = []
+  private var running: [Int: UUID] = [:]
+  var busy: Dictionary<Int, Request>.Keys { latest.keys }
+
+  func reset() {
+    waiting.removeAll(); running.removeAll(); latest.removeAll(); details.removeAll()
+  }
+
+  @discardableResult func enqueue(_ id: Int, stamp: String, first: Bool = false, force: Bool = false) -> Bool {
+    let prior = latest[id]
+    if let prior, prior.stamp == stamp, !force, !first || prior.first || running[id] == prior.ticket { return false }
+    let request = Request(id: id, stamp: stamp, first: first || prior?.first == true, force: force || prior?.force == true)
+    latest[id] = request
+    guard running[id] == nil else { return false }
+    if prior != nil { waiting.removeAll { $0 == id } }
+    if request.first { waiting.insert(id, at: 0) } else { waiting.append(id) }
+    return true
+  }
+
+  func next() -> Request? {
+    guard let id = waiting.first, let request = latest[id], running.count < 3 || request.first else { return nil }
+    waiting.removeFirst()
+    running[id] = request.ticket
+    return request
+  }
+
+  func owns(_ request: Request) -> Bool { running[request.id] == request.ticket }
+  func isLatest(_ request: Request) -> Bool { owns(request) && latest[request.id]?.ticket == request.ticket }
+
+  func finish(_ request: Request) {
+    let id = request.id
+    guard owns(request), let pending = latest[id] else { return }
+    running[id] = nil
+    if pending.ticket == request.ticket { latest[id] = nil }
+    else if pending.first { waiting.insert(id, at: 0) }
+    else { waiting.append(id) }
+  }
+}
+
+struct LatestRead {
+  private var current: UUID?
+  mutating func begin() -> UUID {
+    let ticket = UUID()
+    current = ticket
+    return ticket
+  }
+  mutating func invalidate() { current = nil }
+  func owns(_ ticket: UUID) -> Bool { current == ticket }
+}
+
+struct ReviewChecks {
+  struct Check { let id: Int; let key: String; let ticket = UUID() }
+  private var wanted: [Int: String] = [:]
+  private var running: [Int: UUID] = [:]
+
+  mutating func update(_ keys: [Int: String]) { wanted = keys }
+
+  mutating func next() -> Check? {
+    guard running.count < 3, let entry = wanted.first(where: { running[$0.key] == nil }) else { return nil }
+    let check = Check(id: entry.key, key: entry.value)
+    running[check.id] = check.ticket
+    return check
+  }
+
+  func accepts(_ check: Check, message: String) -> Bool {
+    running[check.id] == check.ticket && wanted[check.id] == check.key && message == check.key
+  }
+
+  mutating func finish(_ check: Check) {
+    guard running[check.id] == check.ticket else { return }
+    running[check.id] = nil
+    if wanted[check.id] == check.key { wanted[check.id] = nil }
+  }
+}
+
+struct FeedReads {
+  enum Feed: CaseIterable { case mine, asks, team, closed, clashes }
+  struct Ticket { let feed: Feed; let id = UUID() }
+  let scope = UUID()
+  private var active: [Feed: UUID] = [:]
+  func busy(_ feed: Feed) -> Bool { active[feed] != nil }
+  func owns(_ ticket: Ticket) -> Bool { active[ticket.feed] == ticket.id }
+  mutating func begin(_ feed: Feed) -> Ticket? {
+    guard !busy(feed) else { return nil }
+    let ticket = Ticket(feed: feed)
+    active[feed] = ticket.id
+    return ticket
+  }
+  mutating func finish(_ ticket: Ticket) {
+    if owns(ticket) { active[ticket.feed] = nil }
+  }
+}
+
+enum MergeStep: Equatable {
+  case checking(Task<Void, Never>), countdown(Task<Void, Never>, Int), merging, closing
+
+  var wait: Task<Void, Never>? {
+    switch self {
+    case .checking(let task), .countdown(let task, _): return task
+    case .merging, .closing: return nil
+    }
+  }
+  var undo: Bool { if case .countdown = self { return true }; return false }
+  var title: String {
+    switch self {
+    case .checking: return "Checking"
+    case .countdown(_, let seconds): return "Undo \(seconds)"
+    case .merging: return "Merging"
+    case .closing: return "Closing"
+    }
+  }
+  static func matches(head: String, proof: String?) -> Bool { !head.isEmpty && head == proof }
+}
+
+extension Dictionary where Key == Int, Value == MergeStep {
+  mutating func cancelMerge(_ id: Int) -> Bool {
+    guard let wait = self[id]?.wait else { return false }
+    wait.cancel()
+    for (member, step) in self where step.wait == wait { self[member] = nil }
+    return true
+  }
 }
 
 struct Blocked: Equatable { var text: String; var link: String }
@@ -524,24 +668,25 @@ final class PRStore: ObservableObject {
   @Published var team: [PR] = []
   var teamList: [PR] = []
   var teamWanted = CommandLine.arguments.contains("--team") || UserDefaults.standard.bool(forKey: "teamOpened")
-  var teamBusy = false
+  @Published var reads = FeedReads()
   @Published var teamUpdated: Date?
   @Published var teamError: String?
   /// The names the AI gave, one set per repository and side: "owner/name" for your own, "r:owner/name" for the ones you review.
   var namings: [String: Naming] = [:]
   var namingBusy: Set<String> = []
-  var askBusy = false
   var askUpdated: Date?
   var askLoaded = false
   var knownAsk: [Int: String] = [:]
   var viewer: String { get { UserDefaults.standard.string(forKey: "viewer") ?? Config.author } set { UserDefaults.standard.set(newValue, forKey: "viewer") } }
-  @Published var loading = false
+  var loading: Bool { reads.busy(.mine) }
   @Published var error: String?
   /// GitHub refuses a repository (two-step login, single sign-on, no access). A search does not say so: it answers with an empty list.
   @Published var blocked: Blocked?
   var accessAsked = Date.distantPast
   @Published var updated: Date?
   @Published var sent: Set<Int> = []
+  private var slackPosts: Set<Int> = []
+  var chatRead = LatestRead()
   var pulse: Task<Void, Never>?
   var pulseAsked = 0, pulseHits = 0, pulseQuiet = 0
   @Published var chats: [Int: [Chat]] = [:]  // the T3 Code chats behind each pull request
@@ -552,6 +697,7 @@ final class PRStore: ObservableObject {
   private var noSession: Set<String> = []                // "<PR>|<review key>" whose writer session could not be reached
   private var queued = Set(UserDefaults.standard.stringArray(forKey: "relayQueued") ?? [])  // reviews that came while sending back was on
   @Published var toast: String?
+  private var toastExpiry: Task<Void, Never>?
   @Published var thumbs: [Int: NSImage] = [:]
   /// The color of each stack and group: picked by the app the first time it shows up, or by the user.
   private var groupColors: [String: Int] = demo ? [:] : (UserDefaults.standard.dictionary(forKey: "groupColors") as? [String: Int] ?? [:])
@@ -605,7 +751,7 @@ final class PRStore: ObservableObject {
   @Published var closedOpen = UserDefaults.standard.bool(forKey: "closedOpen") {
     didSet { UserDefaults.standard.set(closedOpen, forKey: "closedOpen") }
   }
-  @Published var closedLoading = false
+  var closedLoading: Bool { reads.busy(.closed) }
   @Published var closedTotal = 0
   @Published var closedCursor: String?
 
@@ -615,14 +761,12 @@ final class PRStore: ObservableObject {
   let pages = Pages()
   let crews = Crews()
   var details: [Int: PRDetail] { get { pages.details } set { pages.details = newValue } }
-  var detailBusy: Set<Int> { get { pages.busy } set { pages.busy = newValue } }
+  var detailBusy: Dictionary<Int, Pages.Request>.Keys { pages.busy }
   /// Which pull request is open lives in its own small object. Only the window's frame and the open page
   /// watch it, so opening or closing a page does not make every row of the list work again.
   let nav = Nav()
   var opened: Opened? { get { nav.opened } set { nav.opened = newValue } }
   var parsed: [Int: Parsed] = [:]
-  var detailWaiting: [(Int, String, Bool)] = []
-  var detailRunning = 0
 
   // News: what each pull request looked like last time, and which ones changed with nobody looking yet.
   @Published var fresh: Set<Int> = [] { didSet { (NSApp?.delegate as? AppDelegate)?.showNewsCount(fresh.count) } }
@@ -646,9 +790,7 @@ final class PRStore: ObservableObject {
 
   private var thumbURL: [Int: String] = [:]
   private var ghToken: String?
-  /// Merges waiting out their few seconds of undo.
-  var arming: [Int: Task<Void, Never>] = [:]
-  @Published var merging: [Int: String] = [:]  // PR number to the step it is on
+  @Published var merging: [Int: MergeStep] = [:]
   /// Merged a moment ago: the button says so before the row goes.
   @Published var merged: Set<Int> = []
   @Published var stackMerging: Set<Int> = []  // stack numbers being merged
@@ -658,13 +800,11 @@ final class PRStore: ObservableObject {
   private(set) var cheered: Set<Int> = []  // merges already celebrated, so none is celebrated twice
 
   private var verdicts: [String: Verdict] = [:]  // keyed by "<PR number>|<review timestamp>"
-  private var inFlight: Set<Int> = []
-  private var queue: [Int: String] = [:]
+  private var reviewChecks = ReviewChecks()
   private var clashes: [Int: (key: String, files: [String])] = [:]
-  private var clashBusy = false
   /// When the conflicts of a pull request were settled here. GitHub needs a moment to see the push.
   private var settledAt: [Int: Date] = [:]
-  let clashPage = Clashes()
+  var clashPage = Clashes()
 
   /// The push is on GitHub: the list says so now, and is read again once GitHub has caught up.
   func settledClash(_ id: Int) {
@@ -734,7 +874,11 @@ final class PRStore: ObservableObject {
 
   /// Settings changed: forget the old list and read again.
   func settingsChanged() {
-    closed = []; closedTotal = 0; closedCursor = nil; details = [:]; parsed = [:]; opened = nil
+    for (id, step) in merging where step.wait != nil { step.wait?.cancel(); merging[id] = nil }
+    reads = FeedReads(); pages.reset(); parsed = [:]; nav.destination = .list
+    reviewChecks = ReviewChecks()
+    chatRead.invalidate(); chats = [:]; thumbURL = [:]; thumbs = [:]
+    closed = []; closedTotal = 0; closedCursor = nil
     nav.focus = nil; nav.list.objectWillChange.send(); nav.objectWillChange.send()
     lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; teamError = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
     Task { await refresh() }
@@ -761,14 +905,15 @@ final class PRStore: ObservableObject {
 
   /// Asks GitHub for each repository by name, which is the one call that says why it is refused.
   func checkAccess() async {
-    accessAsked = Date()
+    let started = Date()
+    accessAsked = started
     let repos = Repos.all.filter { $0.split(separator: "/").count == 2 }
     guard !repos.isEmpty else { blocked = nil; return }
     let q = "query{" + repos.enumerated().map { i, r in
       let p = r.split(separator: "/")
       return "r\(i):repository(owner:\"\(p[0])\",name:\"\(p[1])\"){id}"
     }.joined() + "}"
-    guard let root = await GitHub.graphqlRaw(q), root["data"] != nil else { return }
+    guard let root = await GitHub.graphqlRaw(q), accessAsked == started, root["data"] != nil else { return }
     guard let e = (root["errors"] as? [[String: Any]])?.first, let key = (e["path"] as? [Any])?.first as? String,
           let i = Int(key.dropFirst()), repos.indices.contains(i) else { blocked = nil; return }
     let repo = repos[i], org = String(repo.split(separator: "/")[0]), why = e["message"] as? String ?? ""
@@ -810,8 +955,8 @@ final class PRStore: ObservableObject {
     if !demo, teamWanted, teamUpdated.map({ Date().timeIntervalSince($0) > 45 }) ?? true { Task { await refreshTeam() } }
     if demo { loadDemo(); return }
     guard Settings.isSetUp else { prs = []; lastList = []; error = "Choose a repository in Settings"; return }
-    loading = true
-    defer { loading = false }
+    guard let ticket = reads.begin(.mine) else { return }
+    defer { reads.finish(ticket) }
     // What the app shows of one pull request: no review text, no comment text.
     let fields = """
     number state title url updatedAt headRefName baseRefName headRefOid baseRefOid reviewDecision isDraft mergeable mergeStateStatus body additions deletions repository{nameWithOwner squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed}
@@ -825,14 +970,18 @@ final class PRStore: ObservableObject {
     // Which pull requests are open is read from each repository itself. GitHub's search, which this used before,
     // can be hours behind: it went on listing merged pull requests as open and did not list new ones.
     var arr: [[String: Any]] = []
-    if let mine = await openMine() {
+    let result = await openMine()
+    guard reads.owns(ticket) else { return }
+    if let mine = result {
       let wanted = mine.filter { !$0.numbers.isEmpty }
       if !wanted.isEmpty {
         let parts = wanted.enumerated().map { i, m -> String in
           let name = m.repo.split(separator: "/").map(String.init)
           return "r\(i):repository(owner:\"\(name[0])\",name:\"\(name[1])\"){" + m.numbers.map { "p\($0):pullRequest(number:\($0)){...F}" }.joined(separator: " ") + "}"
         }
-        guard let data = await GitHub.graphql("fragment F on PullRequest{\(fields)} query{\(parts.joined(separator: " "))}") else {
+        let response = await GitHub.graphql("fragment F on PullRequest{\(fields)} query{\(parts.joined(separator: " "))}")
+        guard reads.owns(ticket) else { return }
+        guard let data = response else {
           error = "GitHub did not answer"
           return
         }
@@ -842,7 +991,9 @@ final class PRStore: ObservableObject {
     } else {
       // The repositories could not be read directly: fall back on the search.
       let q = "query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{\(fields)}}}}"
-      guard let data = await GitHub.graphql(q, ["q": "\(Repos.query) is:pr is:open author:\(Config.author)"]),
+      let response = await GitHub.graphql(q, ["q": "\(Repos.query) is:pr is:open author:\(Config.author)"])
+      guard reads.owns(ticket) else { return }
+      guard let data = response,
             let found = (data["search"] as? [String: Any])?["nodes"] as? [[String: Any]] else {
         error = Tools.has(Config.gh) ? "GitHub did not answer" : "Install the GitHub CLI, then run: gh auth login"
         return
@@ -859,6 +1010,8 @@ final class PRStore: ObservableObject {
     var sizesChanged = false
     let sentHeads = UserDefaults.standard.dictionary(forKey: "sentHeads") as? [String: [String: Any]] ?? [:]
     var list: [PR] = []
+    var checks: [Int: String] = [:]
+    lazy var assistant = Assistant.current
     for o in arr {
       guard let num = o["number"] as? Int, let repo = Repos.named((o["repository"] as? [String: Any])?["nameWithOwner"] as? String) else { continue }
       // GitHub's search can be hours behind: it goes on listing a merged pull request as open. What the pull
@@ -960,10 +1113,15 @@ final class PRStore: ObservableObject {
           pr.status = .waiting
         } else if let v = verdicts["\(n)|\(l.key)"] {
           pr.status = v.status; pr.note = v.note
+        } else if assistant == nil {
+          let asked = decision == "CHANGES_REQUESTED"
+          pr.status = asked ? .blocked : .waiting
+          pr.note = asked ? "Changes requested" : "Reviewed, not approved yet"
+          pr.rounds[rounds.count - 1].status = pr.status
         } else {
           // Show the quick guess, a little faded, while Claude reads the review.
           pr.status = .checking
-          classify(n, key: l.key)
+          checks[n] = l.key
         }
       }
       list.append(pr)
@@ -981,6 +1139,7 @@ final class PRStore: ObservableObject {
     // Not on the first read after the app starts: what merged while it was closed is old news.
     if !left.isEmpty, !demo, updated != nil { Task { await cheerIfMerged(left) } }
     lastList = list
+    reviewChecks.update(checks)
     if let d = try? JSONEncoder().encode(Saved(repo: Repos.all.joined(separator: ","), author: Settings.author, prs: list)) { try? d.write(to: listURL, options: .atomic) }
     // Nothing new, nothing redrawn: a refresh that changes nothing must not make every row work again.
     let laid = layout(list)
@@ -997,6 +1156,7 @@ final class PRStore: ObservableObject {
     loadChats()
     Checkouts.shared.update(list + askList)
     if !demo { Writers.shared.scan(list); retryRelays(list) }
+    drainReviews()
     warmAll()
     nameGroups(list)
     loadStacks(list)
@@ -1050,11 +1210,11 @@ final class PRStore: ObservableObject {
         guard let (data, _) = try? await GitHub.session.data(for: req),
               let src = CGImageSourceCreateWithData(data as CFData, nil),
               let small = CGImageSourceCreateThumbnailAtIndex(src, 0, decodeOpts) else {
-          await MainActor.run { self?.thumbURL[id] = nil }
+          await self?.acceptThumb(nil, id: id, url: url)
           return
         }
         let img = NSImage(cgImage: small, size: NSSize(width: small.width, height: small.height))
-        await MainActor.run { self?.thumbs[id] = img }
+        await self?.acceptThumb(img, id: id, url: url)
         if let jpg = NSBitmapImageRep(cgImage: small).representation(using: .jpeg, properties: [.compressionFactor: 0.85]) {
           try? jpg.write(to: file)
         }
@@ -1064,9 +1224,17 @@ final class PRStore: ObservableObject {
       if let src = CGImageSourceCreateWithURL(file as CFURL, nil),
          let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, decodeOpts) {
         let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        await MainActor.run { self?.thumbs[id] = img }
+        await self?.acceptThumb(img, id: id, url: url)
+      } else {
+        try? fm.removeItem(at: file)
+        await self?.acceptThumb(nil, id: id, url: url)
       }
     }
+  }
+
+  private func acceptThumb(_ image: NSImage?, id: Int, url: String) {
+    guard thumbURL[id] == url else { return }
+    if let image { thumbs[id] = image } else { thumbURL[id] = nil }
   }
 
   func clean(_ t: String) -> String {
@@ -1136,10 +1304,9 @@ final class PRStore: ObservableObject {
   /// nothing is checked out. Runs once per pair of branch tips.
   private func findClashes() {
     let todo = lastList.filter { $0.conflicting && clashes[$0.id]?.key != $0.headOid + $0.baseOid }
-    if clashBusy || todo.isEmpty { return }
-    clashBusy = true
+    guard !todo.isEmpty, let ticket = reads.begin(.clashes) else { return }
     Task {
-      defer { clashBusy = false }
+      defer { reads.finish(ticket) }
       let git = "/usr/bin/git"
       var folders: [String: String] = [:]
       for repo in Set(todo.map(\.repo)) {
@@ -1148,15 +1315,17 @@ final class PRStore: ObservableObject {
         folders[repo] = folder
         let refs = Array(Set(todo.filter { $0.repo == repo }.flatMap { [$0.head, $0.base] }))
         _ = await run(git, ["-C", folder, "fetch", "-q", "origin"] + refs, timeout: 120)
+        guard reads.owns(ticket) else { return }
       }
       for p in todo {
         guard let folder = folders[p.repo] else { continue }
         let r = await run(git, ["-C", folder, "merge-tree", "--write-tree", "--name-only", "--no-messages",
                                 "origin/\(p.base)", "origin/\(p.head)"])
         let files = r.out.split(separator: "\n").dropFirst().map(String.init).filter { !$0.isEmpty }
-        guard !files.isEmpty else { continue }
+        guard reads.owns(ticket) else { return }
+        guard !files.isEmpty, let index = lastList.firstIndex(where: { $0.id == p.id && $0.headOid == p.headOid && $0.baseOid == p.baseOid }) else { continue }
         clashes[p.id] = (p.headOid + p.baseOid, files)
-        if let i = lastList.firstIndex(where: { $0.id == p.id }) { lastList[i].conflictFiles = files }
+        lastList[index].conflictFiles = files
       }
       prs = layout(lastList)
     }
@@ -1167,10 +1336,12 @@ final class PRStore: ObservableObject {
     let sig = (lastList + askList + teamList).map { String($0.id) }.sorted().joined(separator: ",")
     if sig == stacksSig { return }
     stacksSig = sig
+    let scope = reads.scope
     Task {
       var map: [Int: Int] = [:]
       for repo in Repos.all {
         let res = await GitHub.rest("repos/\(repo)/stacks?per_page=100")
+        guard reads.scope == scope, stacksSig == sig else { return }
         guard res.status == 200, let d = res.data, let arr = try? JSONSerialization.jsonObject(with: d) as? [[String: Any]] else { continue }
         for st in arr where st["open"] as? Bool == true {
           guard let num = st["number"] as? Int else { continue }
@@ -1262,34 +1433,28 @@ final class PRStore: ObservableObject {
     }
   }
 
-  private func classify(_ n: Int, key: String) {
-    if inFlight.contains(n) { return }
-    if inFlight.count >= 3 { queue[n] = key; return }
-    queue[n] = nil
-    // No AI tool on this Mac: take GitHub's own word for it.
-    guard let ai = Assistant.current else {
-      guard let i = lastList.firstIndex(where: { $0.id == n }), lastList[i].status == .checking else { return }
-      let asked = lastList[i].reviewDecision == "CHANGES_REQUESTED"
-      lastList[i].status = asked ? .blocked : .waiting
-      lastList[i].note = asked ? "Changes requested" : "Reviewed, not approved yet"
-      if let r = lastList[i].rounds.lastIndex(where: { $0.key == key }) { lastList[i].rounds[r].status = lastList[i].status }
-      prs = layout(lastList)
-      return
-    }
-    inFlight.insert(n)
+  private func drainReviews() {
+    while let check = reviewChecks.next() { classify(check) }
+  }
+
+  private func classify(_ check: ReviewChecks.Check) {
+    let n = check.id, key = check.key
+    guard let ai = Assistant.current else { reviewChecks.finish(check); return }
     Task {
       defer {
-        inFlight.remove(n)
-        if let next = queue.first { classify(next.key, key: next.value) }
+        reviewChecks.finish(check)
+        drainReviews()
       }
       let items = await reviewerItems(n)
       // The newest words decide. The one before is there only to say what "the blockers" or "item 2" mean.
       // No commits: the app asks only when the review is newer than the last push, so they never change the answer.
       let tail = items.suffix(2)
-      guard let newest = tail.last else { return }
+      guard let newest = tail.last, reviewChecks.accepts(check, message: newest.ts) else { return }
       let older = tail.count > 1 ? String(tail.first!.framed.prefix(3500)) : "(none)"
       let data = "<<<OLDER MESSAGE\n\(older)\n>>>\n<<<NEWEST MESSAGE\n\(String(newest.framed.prefix(3500)))\n>>>"
-      guard let j = await ai.ask(verdictInstructions, data) else { return }
+      guard let j = await ai.ask(verdictInstructions, data), reviewChecks.accepts(check, message: newest.ts),
+            let index = lastList.firstIndex(where: { $0.id == n }), lastList[index].status == .checking,
+            let round = lastList[index].rounds.indices.last, lastList[index].rounds[round].key == key else { return }
       func words(_ k: String) -> String {
         let t = (j[k] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return t.prefix(1).uppercased() + t.dropFirst()
@@ -1299,12 +1464,11 @@ final class PRStore: ObservableObject {
       verdicts["\(n)|\(key)"] = v
       if let d = try? JSONEncoder().encode(verdicts) { try? d.write(to: cacheURL) }
       // Paint the answer into what is on screen, without asking GitHub again.
-      if let i = lastList.firstIndex(where: { $0.id == n }), let r = lastList[i].rounds.lastIndex(where: { $0.key == key }) {
-        lastList[i].rounds[r].status = v.status
-        lastList[i].rounds[r].note = v.note
-        if lastList[i].status == .checking { lastList[i].status = v.status; lastList[i].note = v.note; settle(n, v.status, round: key) }
-        prs = layout(lastList)
-      }
+      lastList[index].rounds[round].status = v.status
+      lastList[index].rounds[round].note = v.note
+      lastList[index].status = v.status; lastList[index].note = v.note
+      settle(n, v.status, round: key)
+      prs = layout(lastList)
       // A fresh review that still needs a change from the author: hand it to the chat, once, if the user asked.
       if Settings.relayReviews, v.status == .blocked, relayed["\(n)|\(key)"] == nil {
         queue("\(n)|\(key)")
@@ -1377,8 +1541,12 @@ final class PRStore: ObservableObject {
     openClash(pr)
   }
 
+  private func canRelay(_ id: Int, key: String, auto: Bool) -> Bool {
+    !auto || (relayed["\(id)|\(key)"] == nil && lastList.first { $0.id == id }?.canAutoRelay(key, enabled: Settings.relayReviews) == true)
+  }
+
   private func relaySend(_ id: Int, key: String, note: String, bodyKnown: String?, auto: Bool) {
-    guard !relaying.contains(id) else { return }
+    guard !relaying.contains(id), canRelay(id, key: key, auto: auto) else { return }
     let number = Repos.number(of: id), repo = Repos.repo(of: id), tag = "\(id)|\(key)"
     // After a few trips the loop stops, for a tap too. The review's own pill already said it is back with you.
     if sentBack(id) >= Proof.rounds {
@@ -1410,12 +1578,12 @@ final class PRStore: ObservableObject {
     if demo { done(true); return }
     let pr = find(id)
     Task {
-      var body = bodyKnown ?? ""
-      if body.isEmpty { body = await reviewerItems(id).last?.body ?? note }
+      guard let body = await reviewBody(id, bodyKnown, note, automaticKey: auto ? key : nil) else { done(false); return }
       // A message to a busy chat waits until all its other work is done. So a busy chat is not asked: the pull request
       // gets a chat of its own, started now, and later reviews of it go there too.
       let own = fixers[String(id)]
       let (mine, origin) = await Task.detached(priority: .userInitiated) { (own.flatMap { T3.state(of: $0) }, T3.state(of: chat.id)) }.value
+      guard canRelay(id, key: key, auto: auto) else { done(false); return }
       if let own, mine != nil {
         done(await T3.send(own, Relay.prompt(number: number, repo: repo, note: note, body: body)), "its own chat")
       } else if let origin, origin.busy, let pr {
@@ -1428,6 +1596,7 @@ final class PRStore: ObservableObject {
           done(true, "a new chat, the first one is busy")
         } else {
           // T3 Code would not start one: the old way still gets the review there, only later.
+          guard canRelay(id, key: key, auto: auto) else { done(false); return }
           done(await T3.send(chat.id, Relay.prompt(number: number, repo: repo, note: note, body: body)), nil)
         }
       } else {
@@ -1478,7 +1647,8 @@ final class PRStore: ObservableObject {
     }
     relaying.insert(id)
     Task {
-      let body = await reviewBody(id, bodyKnown, note)
+      guard let body = await reviewBody(id, bodyKnown, note, automaticKey: auto ? key : nil),
+            canRelay(id, key: key, auto: auto), s.kind.enabled else { relaying.remove(id); return }
       let ok = await AgentRuns.shared.reach(kind: s.kind, title: "Review of #\(number)", prID: id, cwd: s.cwd, session: s.id,
                                             prompt: Relay.prompt(number: number, repo: repo, note: note, body: body))
       relaying.remove(id)
@@ -1494,9 +1664,11 @@ final class PRStore: ObservableObject {
   }
 
   /// The reviewer's words to send, read from GitHub when the caller does not have them.
-  private func reviewBody(_ id: Int, _ known: String?, _ note: String) async -> String {
+  private func reviewBody(_ id: Int, _ known: String?, _ note: String, automaticKey: String? = nil) async -> String? {
     if let known, !known.isEmpty { return known }
-    return await reviewerItems(id).last?.body ?? note
+    let newest = await reviewerItems(id).last
+    if let automaticKey, let newest, newest.ts != automaticKey { return nil }
+    return newest?.body ?? note
   }
 
   /// No session and no chat on this Mac: a cloud agent gets it as a comment that names it, anything else gets the
@@ -1504,7 +1676,7 @@ final class PRStore: ObservableObject {
   private func sendElsewhere(_ id: Int, key: String, note: String, bodyKnown: String?) {
     let number = Repos.number(of: id), repo = Repos.repo(of: id)
     Task {
-      let body = await reviewBody(id, bodyKnown, note)
+      let body = await reviewBody(id, bodyKnown, note) ?? note
       if let who = details[id]?.author, let handle = Writers.cloudHandle(who), handle != "@copilot" || AgentKind.copilot.enabled {
         let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
         let ok = await comment(id, "\(handle) please address the review above" + (said.isEmpty ? "." : ":\n\n" + said))
@@ -1522,15 +1694,15 @@ final class PRStore: ObservableObject {
   /// `anyway` is for the merge test on a throwaway repository, where nobody can approve.
   func merge(_ pr: PR, anyway: Bool = false) {
     if disarm(pr.id) { flash("#\(pr.number) stays open"); return }
-    guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
+    guard pr.canMerge || anyway, merging[pr.id] == nil, !merged.contains(pr.id) else { return }
     // A test on a throwaway repository merges at once.
     if anyway { mergeNow(pr, head: nil, anyway: true); return }
     arm([pr]) { [weak self] in
-      guard let self, let now = self.find(pr.id), now.canMerge else {
+      guard let self, let now = self.find(pr.id), now.canMerge, now.headOid == pr.headOid else {
         Feel.play(.failed); self?.flash("#\(pr.number) changed, so it was not merged"); return
       }
       // Only the commit the proof was read from: a push in those seconds makes GitHub say no.
-      self.mergeNow(now, head: self.details[pr.id]?.headOid)
+      self.mergeNow(now, head: pr.headOid)
     }
   }
 
@@ -1550,9 +1722,7 @@ final class PRStore: ObservableObject {
 
   /// Stops a merge that waits on its proof or its countdown, for every pull request it covers. True when one did.
   @discardableResult func disarm(_ id: Int) -> Bool {
-    guard let wait = arming[id] else { return false }
-    wait.cancel()
-    for (k, t) in arming where t == wait { arming[k] = nil; merging[k] = nil }
+    guard merging[id]?.wait != nil, merging.cancelMerge(id) else { return false }
     Feel.play(.step)
     return true
   }
@@ -1563,11 +1733,11 @@ final class PRStore: ObservableObject {
   /// all still here.
   private func arm(_ group: [PR], then go: @escaping () -> Void) {
     let ids = group.map(\.id)
-    for id in ids { merging[id] = "Checking" }
     let wait = Task { @MainActor [weak self] in
-      guard let self else { return }
+      guard let self, !Task.isCancelled, let first = ids.first, let owner = self.merging[first]?.wait else { return }
       var door: String?
       for p in group {
+        guard !Task.isCancelled else { return }
         guard let proof = await self.freshProof(p) else {
           if Task.isCancelled { return }
           self.unarm(ids); Feel.play(.failed); self.flash("Could not read #\(p.number) to check it, so nothing was merged", for: 6)
@@ -1577,42 +1747,44 @@ final class PRStore: ObservableObject {
       }
       if Task.isCancelled { return }
       if let door {
-        self.unarm(ids)
         let n = group.count == 1 ? "#\(group[0].number)" : "these \(group.count) pull requests"
-        guard await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge \(n)?",
-                                   body: "\(door). A revert may not undo that, so a look at the files first is worth it.", action: "Merge") else { return }
+        let confirmed = await Asking.confirm(AccessTile(icon: "lock.fill", tint: Status.waiting.color, size: 40), title: "Merge \(n)?",
+                                            body: "\(door). A revert may not undo that, so a look at the files first is worth it.", action: "Merge")
+        guard !Task.isCancelled else { return }
+        if !confirmed { self.unarm(ids); return }
       } else {
         for left in stride(from: Self.undoSeconds, to: 0, by: -1) {
-          for id in ids { self.merging[id] = "Undo \(left)" }
+          for id in ids { self.merging[id] = .countdown(owner, left) }
           try? await Task.sleep(nanoseconds: 1_000_000_000)
           if Task.isCancelled { return }
         }
-        self.unarm(ids)
       }
+      self.unarm(ids)
       // Closed or merged somewhere else in the meantime: nothing to do.
       guard ids.allSatisfy({ self.find($0) != nil }) else { return }
       go()
     }
-    for id in ids { arming[id] = wait }
+    for id in ids { merging[id] = .checking(wait) }
   }
 
-  private func unarm(_ ids: [Int]) { for id in ids where arming[id] != nil { arming[id] = nil; merging[id] = nil } }
+  private func unarm(_ ids: [Int]) { for id in ids { merging[id] = nil } }
 
   /// The proof of what is on GitHub now: the copy here when it is about the newest push, read again when it is not.
   private func freshProof(_ pr: PR) async -> Proof? {
-    if let d = details[pr.id], d.stamp == pr.stamp, parsed[pr.id] != nil { return proof(pr.id) }
     if demo { return proof(pr.id) ?? Proof() }
-    guard let d = await GitHub.detail(pr.repo, pr.number, stamp: pr.stamp) else { return nil }
+    if let d = details[pr.id], d.stamp == pr.stamp, parsed[pr.id] != nil,
+       MergeStep.matches(head: pr.headOid, proof: d.headOid) { return proof(pr.id) }
+    guard let d = await GitHub.detail(pr.repo, pr.number, stamp: pr.stamp), !Task.isCancelled,
+          MergeStep.matches(head: pr.headOid, proof: d.headOid) else { return nil }
     take(pr.id, d, Parsed.make(d))
     return proof(pr.id)
   }
 
   private func mergeNow(_ pr: PR, head: String?, anyway: Bool = false) {
     guard pr.canMerge || anyway, merging[pr.id] == nil else { return }
-    merging[pr.id] = "Merging"
+    merging[pr.id] = .merging
     Feel.play(.tap)
     Task {
-      defer { merging[pr.id] = nil }
       // GitHub needs a moment to see a fresh push as mergeable, so try a few times.
       var last = ""
       for attempt in 0..<12 {
@@ -1655,6 +1827,7 @@ final class PRStore: ObservableObject {
         if !fresh || attempt == 11 || last.lowercased().contains("base branch policy") { break }
         try? await Task.sleep(nanoseconds: 5_000_000_000)
       }
+      merging[pr.id] = nil
       Feel.play(.failed)
       flash("#\(pr.number) not merged: \(Self.mergeProblem(last))", for: 8)
       // GitHub knows something the list does not yet: read again so the button matches.
@@ -1721,18 +1894,18 @@ final class PRStore: ObservableObject {
   private func mergeStackNow(_ group: [PR], part: [PR], key: Int) {
     guard let top = part.last, !stackMerging.contains(key) else { return }
     stackMerging.insert(key)
-    for p in part { merging[p.id] = "Merging" }
+    for p in part { merging[p.id] = .merging }
     Task {
-      defer { stackMerging.remove(key); for p in part { merging[p.id] = nil } }
+      defer { stackMerging.remove(key) }
       let m: (out: String, ok: Bool) = demo ? await { try? await Task.sleep(nanoseconds: 1_100_000_000); return ("", true) }()
         : await run(Config.gh, ["stack", "merge", "\(top.number)", "--yes", "--squash"], timeout: 300, mergeErr: true,
                     cwd: Config.localRepo(top.repo).isEmpty ? nil : Config.localRepo(top.repo), env: ["GH_REPO": top.repo])
+      for p in part { merging[p.id] = nil }
       guard m.ok else {
         flash("Stack not merged: \(Self.mergeProblem(m.out))", for: 8)
         if !demo { await refresh() }
         return
       }
-      for p in part { merging[p.id] = nil }
       withAnimation(.spring(response: 0.32, dampingFraction: 0.6)) { for p in part { merged.insert(p.id) } }
       Journal.note(.merged, part.count)
       cheer(part)
@@ -1773,7 +1946,9 @@ final class PRStore: ObservableObject {
       NotificationCenter.default.post(name: .openSettings, object: nil)
       return
     }
+    guard slackPosts.insert(pr.id).inserted else { return }
     Task {
+      defer { slackPosts.remove(pr.id) }
       var token = Secret.get("slack-token") ?? ""
       if token.isEmpty, Secret.hasOld("slack-token") {
         // Say why before macOS asks: a password prompt with no reason looks like something is wrong.
@@ -1838,10 +2013,11 @@ final class PRStore: ObservableObject {
   }
 
   func flash(_ s: String, for seconds: Double = 2.5) {
+    toastExpiry?.cancel()
     toast = s
-    Task {
+    toastExpiry = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-      if toast == s { toast = nil }
+      if !Task.isCancelled, self?.toast == s { self?.toast = nil }
     }
   }
 }

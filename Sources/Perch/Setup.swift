@@ -610,7 +610,6 @@ struct SetupView: View {
     assistant.v = Assistant.current
     token.v = Secret.get("slack-token") ?? ""
     channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
-    channel.v = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
   }
 
   private func save() {

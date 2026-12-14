@@ -537,6 +537,8 @@ final class Missions: ObservableObject {
 
   func stop() {
     loop?.cancel(); loop = nil
+    me = nil; convos = []; convosAt = .distantPast
+    whoAmI = ""; missing = []
     state = .off
   }
 
@@ -547,8 +549,7 @@ final class Missions: ObservableObject {
 
   /// After a new token or new scopes: read who we are again and start over.
   func recheck() {
-    me = nil; convosAt = .distantPast
-    loop?.cancel(); loop = nil
+    stop()
     start()
   }
 
@@ -557,9 +558,14 @@ final class Missions: ObservableObject {
   /// One look at Slack. Returns how long to wait before the next one.
   private func round() async -> TimeInterval {
     guard let token = Secret.get("slack-token") else { state = .noToken; return 30 }
+    return await poll(token: token, identify: SlackRead.me)
+  }
+
+  func poll(token: String, identify: (String) async throws -> SlackRead.Me) async -> TimeInterval {
     do {
       if me == nil {
-        let m = try await SlackRead.me(token: token)
+        let m = try await identify(token)
+        try Task.checkCancellation()
         me = m
         whoAmI = "\(m.name) in \(m.teamName)"
         missing = SlackRead.scopes.filter { !m.scopes.contains($0) }
@@ -568,7 +574,9 @@ final class Missions: ObservableObject {
       let kinds = SlackRead.kinds(me.scopes)
       if kinds.isEmpty { state = .needsScopes(missing); self.me = nil; return 45 }
       if Date().timeIntervalSince(convosAt) > 20 * 60 {
-        convos = try await SlackRead.convos(token: token, kinds: kinds)
+        let channels = try await SlackRead.convos(token: token, kinds: kinds)
+        try Task.checkCancellation()
+        convos = channels
         convosAt = Date()
       }
       state = .watching(convos.count)
@@ -587,16 +595,19 @@ final class Missions: ObservableObject {
         let floor = Date().timeIntervalSince1970 - 2 * 3600
         let from = String(format: "%.6f", max(Double(after) ?? floor, floor))
         let msgs = try await SlackRead.history(token: token, channel: c.id, after: from)
+        try Task.checkCancellation()
         if let last = msgs.last { seen[c.id] = last.ts; lively[c.id] = Double(last.ts) ?? 0 }
         for m in msgs where m.user != me.id && Self.forMe(m, in: c, me: me.id) { found.append((m, c)) }
       }
       UserDefaults.standard.set(seen, forKey: "missions.seen")
       found += try await threadReplies(token: token, me: me, started: started)
+      try Task.checkCancellation()
       if !found.isEmpty { await write(found.suffix(10).map { $0 }, token: token, me: me) }
       return 60
     } catch SlackRead.Failure.limited(let s) {
       return max(s, 30)
     } catch SlackRead.Failure.slack(let code) {
+      guard !Task.isCancelled else { return 0 }
       me = nil
       state = .broken(Slack.plain(code))
       return code == "invalid_auth" || code == "token_revoked" ? 300 : 120
@@ -615,13 +626,16 @@ final class Missions: ObservableObject {
     let floor = max(Double(started) ?? 0, Date().timeIntervalSince1970 - 2 * 3600)
     var out: [(SlackRead.Message, SlackRead.Convo)] = []
     for i in 0..<min(4, channels.count) {
-      guard !Task.isCancelled else { break }
+      try Task.checkCancellation()
       let c = channels[(threadTurn + i) % channels.count]
-      for t in try await SlackRead.threads(token: token, channel: c.id, me: me.id, after: back) {
+      let threads = try await SlackRead.threads(token: token, channel: c.id, me: me.id, after: back)
+      try Task.checkCancellation()
+      for t in threads {
         let key = c.id + "/" + t.ts
         let after = replied[key] ?? String(format: "%.6f", floor)
         guard (Double(t.latest) ?? 0) > (Double(after) ?? 0) else { continue }
         let msgs = try await SlackRead.replies(token: token, channel: c.id, thread: t.ts, after: after)
+        try Task.checkCancellation()
         replied[key] = t.latest
         for m in msgs where m.user != me.id { out.append((m, SlackRead.Convo(id: c.id, kind: "thread", name: c.name))) }
       }
@@ -662,7 +676,7 @@ final class Missions: ObservableObject {
 
   private func name(_ user: String, token: String) async -> String {
     if let n = names[user] { return n }
-    guard let n = try? await SlackRead.firstName(token: token, user: user) else { return "Someone" }
+    guard !Task.isCancelled, let n = try? await SlackRead.firstName(token: token, user: user), !Task.isCancelled else { return "Someone" }
     names[user] = n
     UserDefaults.standard.set(names, forKey: "missions.names")
     return n
@@ -701,9 +715,12 @@ final class Missions: ObservableObject {
                       link: link, at: Date(timeIntervalSince1970: Double(m.ts) ?? Date().timeIntervalSince1970)))
     }
     let myName = await name(me.id, token: token)
+    guard !Task.isCancelled, let owner = loop else { return }
     let made = await Self.cards(for: asks, me: myName)
     for (k, mission) in made.enumerated() {
-      DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.7) { MissionBoard.shared.post(mission) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Double(k) * 0.7) {
+        if !owner.isCancelled { MissionBoard.shared.post(mission) }
+      }
     }
   }
 

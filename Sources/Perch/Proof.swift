@@ -447,9 +447,9 @@ struct MergeLook {
   /// For the buttons with no icon: the lock becomes "Merge…", the way a menu says a question comes next.
   var short: String { icon == "lock.fill" ? "Merge…" : title }
 
-  static func of(_ step: String?, oneWay: Bool) -> MergeLook {
-    if let step, step.hasPrefix("Undo") { return MergeLook(title: step, icon: "arrow.uturn.backward", color: nil, busy: false, help: "Keep it open") }
-    if let step { return MergeLook(title: step, icon: nil, color: Status.approved.color, busy: true, help: step) }
+  static func of(_ step: MergeStep?, oneWay: Bool) -> MergeLook {
+    if let step, step.undo { return MergeLook(title: step.title, icon: "arrow.uturn.backward", color: nil, busy: false, help: "Keep it open") }
+    if let step { return MergeLook(title: step.title, icon: nil, color: Status.approved.color, busy: true, help: step.title) }
     if oneWay { return MergeLook(title: "Merge", icon: "lock.fill", color: Status.approved.color, busy: false, help: "Asks first: a revert may not undo this one") }
     return MergeLook(title: "Merge", icon: "arrow.triangle.merge", color: Status.approved.color, busy: false, help: "Squash and merge into main")
   }

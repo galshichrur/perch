@@ -323,16 +323,28 @@ final class Connections: ObservableObject {
   var changed: () -> Void = {}
   var active: String { accounts.first(where: \.active)?.name ?? "" }
   /// True while a sign-in, a switch or a sign-out is under way. A second one waits its turn by not starting.
-  private var changing = false
+  private var githubRead = LatestRead()
+  private var changing = false { didSet { if changing { githubRead.invalidate() } } }
+  private var checks: [Access: Task<Void, Never>] = [:]
+
+  private func check(_ access: Access, read: @escaping () async -> Row) {
+    checks[access]?.cancel()
+    checks[access] = Task {
+      let row = await read()
+      guard !Task.isCancelled else { return }
+      rows[access] = row
+      checks[access] = nil
+    }
+  }
 
   func load() {
     if demo { loadDemo(); return }
     for a in Access.allCases where rows[a] == nil { rows[a] = Row(who: "Checking", state: .checking) }
     rows[.ai] = ai(); rows[.folders] = folders()
     rows[.updates] = Row(who: "Version \(Updater.current)", how: "new versions install on their own", state: .on, on: true)
-    Task { await loadGitHub() }
-    Task { rows[.slack] = await slack() }
-    Task { rows[.login] = await login() }
+    Task { if !changing { await loadGitHub() } }
+    check(.slack, read: slack)
+    check(.login, read: login)
     Task { await BuildWay.shared.refresh() }
   }
 
@@ -348,12 +360,15 @@ final class Connections: ObservableObject {
   }
 
   private func loadGitHub() async {
+    let ticket = githubRead.begin()
     guard Tools.has(Config.gh) else {
       accounts = []
       rows[.github] = Row(who: "Off", how: "reads your pull requests", state: .off)
       return
     }
-    accounts = await GitHubAccount.all()
+    let result = await GitHubAccount.all()
+    guard githubRead.owns(ticket) else { return }
+    accounts = result
     guard let a = accounts.first(where: \.active) else {
       rows[.github] = Row(who: "Off", how: "reads your pull requests", state: .off)
       return
@@ -422,13 +437,14 @@ final class Connections: ObservableObject {
         Config.gh = Tools.find("gh")
       }
       onboard.signIn()
+      guard onboard.signingIn else { await loadGitHub(); return }
       _ = await Asking.card(SignInCard(m: onboard, adding: !before.isEmpty), width: 400)
       onboard.cancelSignIn()
       await loadGitHub()
       let now = active
       if !now.isEmpty, now != was || !before.contains(now) {
         if !before.contains(now) { Since.mark("github." + now); await loadGitHub() }
-        Feel.play(.approved); announce()
+        Feel.play(.approved); await announce()
       }
     }
   }
@@ -442,7 +458,7 @@ final class Connections: ObservableObject {
     Feel.play(.step)
     Task {
       _ = await run(Config.gh, ["auth", "switch", "--hostname", "github.com", "--user", name], timeout: 20)
-      await loadGitHub(); changing = false; announce()
+      await loadGitHub(); await announce(); changing = false
     }
   }
 
@@ -462,12 +478,13 @@ final class Connections: ObservableObject {
       Feel.play(.step)
       let out = await run(Config.gh, ["auth", "logout", "--hostname", "github.com", "--user", name], timeout: 20)
       if out.ok { Since.clear("github." + name) }
-      await loadGitHub(); announce()
+      await loadGitHub(); await announce()
     }
   }
 
   /// The account in use is whose pull requests Perch shows. What was read as the one before is dropped.
-  private func announce() {
+  private func announce() async {
+    _ = await GitHub.auth(fresh: true)
     if !active.isEmpty { UserDefaults.standard.set(active, forKey: "author") }
     changed(); NotificationCenter.default.post(name: .accountChanged, object: nil)
   }
@@ -484,7 +501,7 @@ final class Connections: ObservableObject {
       changed()
       NotificationCenter.default.post(name: .slackChanged, object: nil)
       Missions.shared.recheck()
-      rows[.slack] = await slack()
+      check(.slack, read: slack)
     }
   }
 
@@ -973,7 +990,7 @@ struct SignInCode: View {
         Text(m.busy.isEmpty ? "Waiting for GitHub" : m.busy).font(.system(size: 12)).foregroundStyle(.secondary)
       }
     }
-    .onReceive(m.$code) { _ in copied.v = false }
+    .onReceive(m.$signInState.map(\.code).removeDuplicates()) { _ in copied.v = false }
   }
 
   private func step(_ n: Int) -> some View {
@@ -1007,7 +1024,7 @@ struct SignInCard: View {
     .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
     .ignoresSafeArea()
-    .onReceive(m.$signingIn.dropFirst()) { on in if !on { Asking.finish(true) } }
+    .onReceive(m.$signInState) { phase in if case .idle = phase { Asking.finish(true) } }
   }
 }
 

@@ -38,7 +38,7 @@ enum PRTableEntry: Equatable {
     let first: Bool
     let last: Bool
     let thumb: NSImage?
-    let merging: String?
+    let merging: MergeStep?
     let merged: Bool
     let sent: Bool
     let fresh: Bool
@@ -1083,7 +1083,7 @@ private final class PRTableCell: NSTableCellView {
       parts.append(pr.author)
       if d.waiting > 0 { parts.append(d.waiting == 1 ? "1 comment not sent" : "\(d.waiting) comments not sent") }
       else if pr.ask == .back { parts.append("changed since your review") }
-    } else if let step = d.merging { parts.append(step) }
+    } else if let step = d.merging { parts.append(step.title) }
     else if pr.ciFailed { parts.append("Checks failed") }
     else if let flag = d.flag { parts.append(flag) }
     else if pr.conflicting { parts.append("Conflicts") }

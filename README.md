@@ -85,16 +85,34 @@ Perch is one dependency-free Swift package built with AppKit and SwiftUI:
 |---|---|
 | `Sources/Perch/PRModel.swift`, `GitHub.swift` | Direct HTTP/2 GitHub fetching, adaptive polling, grouping, stacks, merging |
 | `Sources/Perch/PRTableView.swift`, `PRViews.swift` | Native AppKit `NSTableView` + Core Text 120 fps PR list and menu bar sheet |
-| `Sources/Perch/Detail.swift`, `DiffView.swift` | In-app PR viewer, Proof Card, Core Text diff renderer, floating ReviewBar, IDE switcher |
+| `Sources/Perch/Detail.swift`, `CodeReview.swift`, `CodeView.swift` | In-app PR viewer, Proof Card, Core Text diff renderer, floating ReviewBar, IDE switcher |
 | `Sources/Perch/Markdown.swift` | Single-pass UTF-8 Markdown parser and native renderer (no WebView) |
 | `Sources/Perch/RunModel.swift`, `RunViews.swift`, `Scan.swift` | Local dev server scanner and project runner |
 | `Sources/Perch/Viewer.swift`, `Herald.swift` | Pure `CALayer`/`AVPlayerLayer` media viewer and notification pills |
 | `Sources/Perch/Updater.swift` | Signature-verified background self-updater |
 | `docs/`, `tools/site.py` | Static website at [perchgit.com](https://perchgit.com) |
 
+### State ownership
+
+Start with the owner below when changing a transition. Keep independent choices independent: a cached result can be visible while its replacement is loading, and different pull requests can be busy at the same time.
+
+| Area | Owner and invariant | Regression suite |
+|---|---|---|
+| Navigation and conflict resolution | `Nav.Destination` selects one page. `Clashes` accepts picks only on a ready page; a push belongs to the page that started it. | `TransitionTests` |
+| Accounts and background reads | `Onboard.SignIn` owns the process. `SlackFlow` saves only a verified token. `GitHubAuth` shares credential loads. `LatestRead` discards superseded probes. `Wrapped.State` keeps cached cards visible during refresh. | `ConnectionTests` |
+| Agents and local servers | `ACPConn` removes replies before resuming them. `AgentRun` drains permissions on termination. `Job` matches exits by launch ID and evaluates listener discovery before the exit grace period. | `RunTests` |
+| Lists, details and reviews | `FeedReads` scopes list requests to settings. `Pages` distinguishes the running request from the latest requested version. `ReviewChecks` binds results to a review timestamp. `ViewedMark` serializes writes per file. `SinceDiff` identifies both commits. | `PullRequestTests` |
+| Merge, close, media and updates | `MergeStep` owns cancellable work, not the button label. `PictureLoads` promotes a warmup to display demand. `Updater.Checks` shares one result with concurrent callers. | `OperationTests` |
+
+Keep viewer transforms, input geometry, animation timing, parsing and rendering on their existing paths. Viewer tests use exact inputs and offsets, not frame timing. Preferences, quota providers, repository identity, CLI adapters and build/site tools have separate lifetimes; they don't share a global workflow state.
+
 ## Contributing
 
-Issues and pull requests are welcome. Keep PRs small and note how you tested them (`./scripts/verify.sh` runs the automated build, test, and visual verification suite).
+Issues and pull requests are welcome. Keep PRs small and note how you tested them.
+
+- Run `swift test --filter RunTests` (substitute any suite above) or `swift test` for all transition tests. XCTest requires full Xcode. If Command Line Tools are selected, use `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`. Use fixture data and explicit event order rather than sleeps or live credentials.
+- Run `./scripts/verify.sh` for a release build, isolated CLI checks and seven snapshot sanity checks. It checks PNG sizes and dimensions, not pixel equality.
+- Run `./scripts/bench.sh --iters 3` separately on an idle Mac for performance comparisons. The benchmark and verification scripts share a temporary fixture directory.
 
 ## License
 

@@ -23,6 +23,8 @@ final class BuildWay: ObservableObject {
   /// True once you closed the strip on the Finish line. It never comes back on its own: the sidebar keeps the count.
   @Published private(set) var stripClosed = UserDefaults.standard.bool(forKey: "buildStripClosed")
   private var last = Date.distantPast
+  private var refreshRead = LatestRead()
+  private var probes: [AgentKind: LatestRead] = [:]
 
   /// One connected agent is enough: you connect the ones you use. With only agents Perch cannot add its check to,
   /// the sessions Perch starts carry it, so that counts too.
@@ -59,6 +61,7 @@ final class BuildWay: ObservableObject {
     back = Settings.relayReviews
     guard force || Date().timeIntervalSince(last) > 60 else { return }
     last = Date()
+    let refresh = refreshRead.begin()
     if demo {
       // The pictures of the app show it set up, the way it looks after the first day.
       // `--undone` shows a Mac where no agent is connected yet.
@@ -72,12 +75,18 @@ final class BuildWay: ObservableObject {
     kinds = AgentKind.allCases.filter(\.installed)
     supported = PerchToolsInstall.supported
     for k in supported where agents[k] != .busy {
-      switch await PerchToolsInstall.has(k) { case true?: agents[k] = .on; case false?: agents[k] = .off; case nil: agents[k] = .failed }
+      let probe = probes[k, default: LatestRead()].begin()
+      let installed = await PerchToolsInstall.has(k)
+      guard refreshRead.owns(refresh) else { return }
+      guard probes[k]?.owns(probe) == true else { continue }
+      switch installed { case true?: agents[k] = .on; case false?: agents[k] = .off; case nil: agents[k] = .failed }
     }
     known = true
   }
 
   func connect(_ k: AgentKind) async {
+    guard agents[k] != .busy else { return }
+    probes[k]?.invalidate()
     agents[k] = .busy
     guard let me = Bundle.main.executablePath, let (path, args) = PerchToolsInstall.command(k, me: me) else { agents[k] = .failed; return }
     _ = await run(path, args, timeout: 60, mergeErr: true)
@@ -86,6 +95,8 @@ final class BuildWay: ObservableObject {
   }
 
   func disconnect(_ k: AgentKind) async {
+    guard agents[k] != .busy else { return }
+    probes[k]?.invalidate()
     agents[k] = .busy
     guard let (path, args) = PerchToolsInstall.removal(k) else { agents[k] = .failed; return }
     _ = await run(path, args, timeout: 60, mergeErr: true)

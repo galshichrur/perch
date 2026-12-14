@@ -13,7 +13,7 @@ enum Updater {
   static var dev: Bool { Bundle.main.object(forInfoDictionaryKey: "PerchDev") as? Bool == true }
 
   private static var staged: URL?     // a checked newer app, waiting for a good moment
-  private static var busy = false
+  private static let checks = Checks()
   private static var timer: Timer?
   private static var windowVisible: () -> Bool = { true }
 
@@ -37,13 +37,30 @@ enum Updater {
 
   enum Result { case current, ready(String), failed(String) }
 
+  @MainActor final class Checks {
+    private var running: Task<Result, Never>?
+
+    func start(_ read: @escaping @MainActor () async -> Result) -> Task<Result, Never> {
+      if let running { return running }
+      let task = Task {
+        defer { running = nil }
+        return await read()
+      }
+      running = task
+      return task
+    }
+  }
+
   /// Looks for a newer build and gets it ready. `now` installs it right away (the user asked).
   @discardableResult
   static func check(now: Bool = false) async -> Result {
     if staged != nil { if now || !windowVisible() { install() }; return .ready("") }
-    guard !busy else { return .current }
-    busy = true
-    defer { busy = false }
+    let result = await checks.start(prepare).value
+    if case .ready = result, now || !windowVisible() { install() }
+    return result
+  }
+
+  private static func prepare() async -> Result {
     guard let latest = await latestVersion() else { return .failed("Could not reach the download page") }
     guard newer(latest, than: current) else { return .current }
     guard let app = await fetch() else { return .failed("The download did not finish") }
@@ -51,7 +68,6 @@ enum Updater {
     let v = Bundle(url: app)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
     guard newer(v, than: current) else { return .current }
     staged = app
-    if now || !windowVisible() { install() }
     return .ready(v)
   }
 

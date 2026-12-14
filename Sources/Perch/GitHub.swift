@@ -179,8 +179,34 @@ struct Opened: Equatable {
   var tab: DetailTab = .talk
 }
 
+actor GitHubAuth {
+  private enum State {
+    case empty, loading(Task<String, Never>), ready(String)
+  }
+  private var state = State.empty
+
+  func token(fresh: Bool, rejected: String? = nil, load: @escaping @Sendable () async -> String) async -> String {
+    if !fresh {
+      switch state {
+      case .ready(let value): if value != rejected { return value }
+      case .loading(let task):
+        let value = await task.value
+        return task.isCancelled ? "" : value
+      case .empty: break
+      }
+    }
+    if case .loading(let previous) = state { previous.cancel() }
+    let task = Task { await load() }
+    state = .loading(task)
+    let value = await task.value
+    guard !task.isCancelled else { return "" }
+    state = value.isEmpty ? .empty : .ready(value)
+    return value
+  }
+}
+
 enum GitHub {
-  nonisolated(unsafe) private static var token: String?
+  private static let credentials = GitHubAuth()
   /// Base API URL. Honors `GITHUB_API_URL` when set (e.g. GitHub Enterprise or local test server).
   static let apiBase: String = {
     let raw = ProcessInfo.processInfo.environment["GITHUB_API_URL"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -216,69 +242,47 @@ enum GitHub {
   }
 
   /// The token the GitHub CLI already holds. Checks env & hosts.yml first to avoid a subprocess fork.
-  static func auth(fresh: Bool = false) async -> String {
-    if !fresh, let token { return token }
-    let env = ProcessInfo.processInfo.environment
-    if let t = (env["GH_TOKEN"] ?? env["GITHUB_TOKEN"])?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty {
-      token = t; return t
+  static func auth(fresh: Bool = false, rejected: String? = nil) async -> String {
+    await credentials.token(fresh: fresh, rejected: rejected) {
+      let env = ProcessInfo.processInfo.environment
+      if let value = (env["GH_TOKEN"] ?? env["GITHUB_TOKEN"])?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty { return value }
+      if !fresh, rejected == nil, let value = tokenFromHostsFile() { return value }
+      let result = await run(Config.gh, ["auth", "token"])
+      return result.ok ? result.out.trimmingCharacters(in: .whitespacesAndNewlines) : ""
     }
-    if !fresh, let t = tokenFromHostsFile() {
-      token = t; return t
-    }
-    let t = (await run(Config.gh, ["auth", "token"])).out.trimmingCharacters(in: .whitespacesAndNewlines)
-    token = t.isEmpty ? nil : t
-    return t
   }
 
   /// Direct HTTP/2 REST helper returning decoded JSON + HTTP status code, with 401 token refresh retry.
   static func rest(_ path: String, method: String = "GET", body: [String: Any]? = nil, accept: String? = nil) async -> (data: Data?, status: Int) {
     let urlStr = path.hasPrefix("http") ? path : "\(apiBase)/\(path.hasPrefix("/") ? String(path.dropFirst()) : path)"
     guard let url = URL(string: urlStr) else { return (nil, 0) }
-    for attempt in 0..<2 {
+    var rejected: String?
+    for _ in 0..<2 {
       var req = URLRequest(url: url)
       req.httpMethod = method
-      req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
+      let token = await auth(rejected: rejected)
+      req.setValue("bearer \(token)", forHTTPHeaderField: "Authorization")
       if let accept { req.setValue(accept, forHTTPHeaderField: "Accept") }
       if let body {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
       }
       guard let (d, resp) = try? await session.data(for: req), let http = resp as? HTTPURLResponse else { return (nil, 0) }
-      if http.statusCode == 401 { continue }
+      if http.statusCode == 401 { rejected = token; continue }
       return (d, http.statusCode)
     }
     return (nil, 401)
   }
 
   static func graphql(_ query: String, _ vars: [String: Any] = [:]) async -> [String: Any]? {
-    for attempt in 0..<2 {
-      var req = URLRequest(url: URL(string: "\(apiBase)/graphql")!)
-      req.httpMethod = "POST"
-      req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      let payload: [String: Any] = vars.isEmpty ? ["query": query] : ["query": query, "variables": vars]
-      req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-      guard let (d, resp) = try? await session.data(for: req) else { return nil }
-      if (resp as? HTTPURLResponse)?.statusCode == 401 { continue }
-      return (try? JSONSerialization.jsonObject(with: d) as? [String: Any])?["data"] as? [String: Any]
-    }
-    return nil
+    await graphqlRaw(query, vars)?["data"] as? [String: Any]
   }
 
   /// Raw GraphQL response including both `data` and `errors` (for access / SAML checks).
   static func graphqlRaw(_ query: String, _ vars: [String: Any] = [:]) async -> [String: Any]? {
-    for attempt in 0..<2 {
-      var req = URLRequest(url: URL(string: "\(apiBase)/graphql")!)
-      req.httpMethod = "POST"
-      req.setValue("bearer \(await auth(fresh: attempt == 1))", forHTTPHeaderField: "Authorization")
-      req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      let payload: [String: Any] = vars.isEmpty ? ["query": query] : ["query": query, "variables": vars]
-      req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
-      guard let (d, resp) = try? await session.data(for: req) else { return nil }
-      if (resp as? HTTPURLResponse)?.statusCode == 401 { continue }
-      return try? JSONSerialization.jsonObject(with: d) as? [String: Any]
-    }
-    return nil
+    let payload: [String: Any] = vars.isEmpty ? ["query": query] : ["query": query, "variables": vars]
+    guard let data = await rest("graphql", method: "POST", body: payload).data else { return nil }
+    return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
   }
 
   /// The whole change as one diff. GitHub refuses very large ones.
@@ -448,7 +452,6 @@ extension PRStore {
   /// Shows a pull request in the window. Whatever is in hand is shown at once; a fresh copy follows if the one shown is old.
   func open(_ id: Int, focus: String? = nil, tab: DetailTab = .talk) {
     if selfTestLog != nil { selfTestLog!.append("opened #\(Repos.number(of: id))") }
-    nav.clash = nil
     opened = Opened(id: id, focus: focus, tab: tab)
     if !prs.contains(where: { $0.id == id }), asks.contains(where: { $0.id == id }) { nav.side = .review }
     seen(id)
@@ -459,37 +462,35 @@ extension PRStore {
 
   /// Makes sure this pull request is ready to open: from disk if the saved copy is current, from GitHub if not.
   func warm(_ id: Int, stamp: String, first: Bool = false, force: Bool = false) {
-    if demo || detailBusy.contains(id) { return }
+    if demo { return }
     if !force, let d = details[id], d.stamp == stamp || stamp.isEmpty { return }
-    detailBusy.insert(id)
-    if first { detailWaiting.insert((id, stamp, force), at: 0) } else { detailWaiting.append((id, stamp, force)) }
-    pump(urgent: first)
+    guard pages.enqueue(id, stamp: stamp, first: first, force: force) else { return }
+    pump()
   }
 
-  private func pump(urgent: Bool = false) {
+  private func pump() {
     // Three at a time in the background. A pull request the user just opened never waits in line.
-    while !detailWaiting.isEmpty, detailRunning < 3 || urgent {
-      let (id, stamp, force) = detailWaiting.removeFirst()
-      detailRunning += 1
+    while let request = pages.next() {
+      let id = request.id, stamp = request.stamp, force = request.force
       let file = detailFile(id), repo = Repos.repo(of: id), number = Repos.number(of: id), has = details[id] != nil
-      Task.detached(priority: urgent ? .userInitiated : .utility) { [weak self] in
+      Task.detached(priority: request.first ? .userInitiated : .utility) { [weak self] in
         // The saved copy first: it is on screen in a few milliseconds, even when GitHub is slow.
         var saved: PRDetail?
         if !has, let data = try? Data(contentsOf: file), let d = try? JSONDecoder().decode(PRDetail.self, from: data) {
           saved = d
           let p = Parsed.make(d)
-          await self?.take(id, d, p)
+          await self?.receive(request, d, p)
         }
         if force || has || saved == nil || saved?.stamp != stamp {
           if let d = await GitHub.detail(repo, number, stamp: stamp) {
             let p = Parsed.make(d)
-            if let data = try? JSONEncoder().encode(d) { try? data.write(to: file, options: .atomic) }
-            await self?.take(id, d, p)
+            if await self?.receive(request, d, p) == true, let data = try? JSONEncoder().encode(d) {
+              try? data.write(to: file, options: .atomic)
+            }
           }
         }
-        await self?.done(id)
+        await self?.done(request)
       }
-      if urgent { break }
     }
   }
 
@@ -500,9 +501,15 @@ extension PRStore {
     for b in p.body.prefix(60) { if case .image(let u, _) = b.kind { Pictures.shared.want(u, show: false) } }
   }
 
-  private func done(_ id: Int) {
-    detailRunning -= 1
-    detailBusy.remove(id)
+  @discardableResult private func receive(_ request: Pages.Request, _ detail: PRDetail, _ parsed: Parsed) -> Bool {
+    guard pages.isLatest(request) else { return false }
+    take(request.id, detail, parsed)
+    return true
+  }
+
+  private func done(_ request: Pages.Request) {
+    guard pages.owns(request) else { return }
+    pages.finish(request)
     pump()
   }
 
@@ -559,10 +566,12 @@ extension PRStore {
         for repo in repos {
           guard let url = URL(string: "\(GitHub.apiBase)/repos/\(repo)/issues?creator=\(Config.author)&state=open&sort=updated&direction=desc&per_page=100") else { continue }
           var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-          req.setValue("bearer \(await GitHub.auth())", forHTTPHeaderField: "Authorization")
+          let token = await GitHub.auth()
+          req.setValue("bearer \(token)", forHTTPHeaderField: "Authorization")
           if let s = others["mine:" + repo] { req.setValue(s, forHTTPHeaderField: "If-None-Match") }
           guard let (_, resp) = try? await GitHub.session.data(for: req), let h = resp as? HTTPURLResponse else { http = nil; break }
           http = h
+          if h.statusCode == 401 { _ = await GitHub.auth(rejected: token) }
           if h.statusCode == 200 {
             let new = h.value(forHTTPHeaderField: "ETag") ?? ""
             if let was = others["mine:" + repo], was != new { changed = true }
@@ -598,7 +607,6 @@ extension PRStore {
           wait = base
           if changed { self.pulseHits += 1; await self.refresh() } else { self.pulseQuiet += 1 }
         case 401:
-          _ = await GitHub.auth(fresh: true)
           wait = 30
         case 403, 429:
           // GitHub asks for a pause. Take the one it names, or two minutes.

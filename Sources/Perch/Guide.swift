@@ -368,10 +368,11 @@ final class GuideStore: ObservableObject {
       // A small change needs no reading for you, and neither does one with no code to judge.
       guard !base.small, !base.read.isEmpty, let ai = Assistant.current, !CommandLine.arguments.contains("--demo") else { return }
       thinking.insert(key)
+      defer { thinking.remove(key) }
       let data = await Task.detached { Guide.digest(title: title, body: body, files: files, base: base) }.value
+      guard Self.isOn, Assistant.current == ai else { asked.remove(key); return }
       let j = await ai.ask(Guide.voice, data, timeout: 150)
-      thinking.remove(key)
-      guard let j else { asked.remove(key); return }   // asked again the next time the page opens
+      guard Self.isOn, Assistant.current == ai, let j else { asked.remove(key); return }
       let g = await Task.detached { Guide.merged(base, j, files) }.value
       set(key, g)
       if g.byAI, let d = try? JSONEncoder().encode(g) { try? d.write(to: file, options: .atomic) }

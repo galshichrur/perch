@@ -8,7 +8,7 @@ struct PRRow: View, Equatable {
   let first: Bool
   let last: Bool
   let thumb: NSImage?
-  let merging: String?
+  let merging: MergeStep?
   let merged: Bool
   let sent: Bool
   let fresh: Bool
@@ -35,7 +35,7 @@ struct PRRow: View, Equatable {
 
   /// One quiet line under the title: what is going on, in words.
   private var line: String {
-    if let step = merging { return step }
+    if let step = merging { return step.title }
     var parts: [String] = []
     if let sent = pr.sentAt { parts.append("Sent \(agoWords(sent)), waiting for review") }
     else if let since = pr.pendingSince { parts.append(pr.rounds.isEmpty ? "Updated \(agoWords(since)), no review yet" : "Updated \(agoWords(since)), needs a new review") }
@@ -193,7 +193,7 @@ struct PRRow: View, Equatable {
       parts.append(pr.author)
       if waiting > 0 { parts.append(waiting == 1 ? "1 comment not sent" : "\(waiting) comments not sent") }
       else if pr.ask == .back { parts.append("changed since your review") }
-    } else if let step = merging { parts.append(step) }
+    } else if let step = merging { parts.append(step.title) }
     else if pr.ciFailed { parts.append("Checks failed") }
     else if let flag { parts.append(flag) }
     else if pr.conflicting { parts.append("Conflicts") }
@@ -597,12 +597,12 @@ struct PRList: View {
       let part = store.readyPart(of: g)
       let step = part.first.flatMap { store.merging[$0.id] }
       let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
-      let undo = step?.hasPrefix("Undo") == true
+      let undo = step?.undo == true
       if (store.wholeStackReady(g) || busy || undo), !part.contains(where: { store.merged.contains($0.id) }) {
         Button { store.mergeStack(g) } label: {
           HStack(spacing: z(5)) {
             if busy { ProgressView().controlSize(.mini) } else { Image(systemName: undo ? "arrow.uturn.backward" : "arrow.triangle.merge").font(.system(size: Zoom.s * 10, weight: .bold)) }
-            Text(step ?? (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
+            Text(step?.title ?? (g.count == 1 ? "Merge" : "Merge all \(g.count)")).font(.system(size: Zoom.s * 11.5, weight: .semibold))
           }
           // The small views keep it quiet: green text on a faint plate, not a filled pill.
           .padding(.horizontal, z(plain ? 10 : 12)).frame(height: z(plain ? 24 : 26)).foregroundStyle(plain ? Status.approved.color : .white)
@@ -659,13 +659,13 @@ struct PRList: View {
         let part = store.readyPart(of: g)
         let step = part.first.flatMap { store.merging[$0.id] }
         let busy = (g[0].stackNumber.map { store.stackMerging.contains($0) } ?? false) || MergeLook.of(step, oneWay: false).busy
-        let undo = step?.hasPrefix("Undo") == true
+        let undo = step?.undo == true
         let anyMerged = part.contains(where: { store.merged.contains($0.id) })
         out.append(.groupHead(.init(
           id: g[0].cardID, group: g, padTop: !firstGroup, sharedChats: shared,
           openTarget: sharedTarget, openApp: sharedApp,
           wholeReady: store.wholeStackReady(g), partCount: part.count,
-          mergeStep: step, mergeBusy: busy, mergeUndo: undo, anyMerged: anyMerged
+          mergeStep: step?.title, mergeBusy: busy, mergeUndo: undo, anyMerged: anyMerged
         )))
         firstGroup = false
         let lastIdx = g.count - 1

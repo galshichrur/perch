@@ -84,8 +84,9 @@ final class Writers: ObservableObject {
         for p in open { if let s = hits[p.id] { found[p.id] = s; learned["\(p.repo.lowercased())|\(p.head)"] = s } }
       }
       for p in places where found[p.id] == nil { found[p.id] = before["\(p.repo.lowercased())|\(p.head)"] }
-      let all = found.filter { $0.value.kind.enabled }, more = learned
+      let matches = found, more = learned
       await MainActor.run {
+        let all = matches.filter { $0.value.kind.enabled }
         if self.byPR != all { self.byPR = all }
         if !more.isEmpty {
           self.seen.merge(more) { $1 }
@@ -160,7 +161,7 @@ final class Writers: ObservableObject {
 final class AgentRun: ObservableObject, Identifiable {
   enum State: Equatable { case starting, working, done, failed(String), stopped }
   struct Ask: Identifiable {
-    let id = UUID()
+    let id: UUID
     let title: String
     let options: [(id: String, name: String, allow: Bool)]
     let answer: (String?) -> Void
@@ -175,7 +176,8 @@ final class AgentRun: ObservableObject, Identifiable {
   @Published private(set) var state: State = .starting
   @Published private(set) var said = ""
   @Published private(set) var steps: [String] = []
-  @Published var ask: Ask?
+  @Published private var requests: [Ask] = []
+  var ask: Ask? { requests.first }
   let started = Date()
   private var conn: ACPConn?
 
@@ -188,13 +190,13 @@ final class AgentRun: ObservableObject, Identifiable {
   /// Picks the session up (or starts one when there is none) and sends the prompt. `onStart` hears once: the
   /// session's id when the agent took the prompt, or nil when it could not start or was stopped first.
   func begin(_ prompt: String, onStart: ((String?) -> Void)? = nil) {
-    var told = false
-    func report(_ sid: String?) { if !told { told = true; onStart?(sid) } }
     Task {
+      guard state == .starting else { onStart?(nil); return }
       let opened = await ACPConn.open(kind, cwd: cwd)
-      guard state != .stopped else { opened?.close(); report(nil); return }
-      guard let c = opened else { state = .failed("\(kind.title) did not start"); report(nil); return }
+      guard state == .starting else { opened?.close(); onStart?(nil); return }
+      guard let c = opened else { finish(.failed("\(kind.title) did not start")); onStart?(nil); return }
       conn = c
+      defer { c.close(); conn = nil }
       // The connection holds these, and the run holds the connection, so they keep only a weak hold on the run.
       weak let me = self
       c.onUpdate = { u in Task { @MainActor in me?.update(u) } }
@@ -206,44 +208,46 @@ final class AgentRun: ObservableObject, Identifiable {
           }
         }
       }
-      c.onExit = { Task { @MainActor in if let me, me.busy { me.state = .failed("\(me.kind.title) quit") } } }
       let sid: String
       if let have = sessionId {
         guard await c.reopen(AgentSession(kind: kind, id: have, cwd: cwd, title: title, updated: Date()), mcp: PerchTools.servers) else {
-          if state != .stopped { state = .failed("Could not pick up the session") }
-          c.close(); report(nil); return
+          finish(.failed("Could not pick up the session")); onStart?(nil); return
         }
         sid = have
       } else {
         guard let new = await c.newSession(cwd: cwd, mcp: PerchTools.servers) else {
-          if state != .stopped { state = .failed("Could not start a session") }
-          c.close(); report(nil); return
+          finish(.failed("Could not start a session")); onStart?(nil); return
         }
         sid = new
-        sessionId = new
       }
       // Stop pressed, or the agent turned off in Perch, while it was starting: the prompt never goes.
-      guard state != .stopped, kind.enabled else { c.close(); report(nil); return }
-      report(sid)
+      guard state == .starting, kind.enabled else { finish(.stopped); onStart?(nil); return }
+      sessionId = sid
       state = .working
+      onStart?(sid)
+      guard state == .working else { return }
       let stop = await c.prompt(sid, prompt)
-      if state == .stopped { c.close(); return }
-      state = stop == nil || stop == "error" ? .failed("The turn ended with an error") : .done
-      c.close()
-      conn = nil
-      AgentRuns.shared.finished(self)
+      guard let stop else { finish(.failed("\(kind.title) quit")); return }
+      finish(stop == "error" ? .failed("The turn ended with an error") : .done)
     }
   }
 
   func stop() {
+    guard busy else { return }
     if let sid = sessionId { conn?.cancel(sid) }
-    ask?.answer(nil)
-    ask = nil
-    state = .stopped
+    finish(.stopped)
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [conn] in conn?.close() }
   }
 
+  private func finish(_ terminal: State) {
+    guard busy else { return }
+    state = terminal
+    while let pending = ask { pending.answer(nil) }
+    AgentRuns.shared.finished(self)
+  }
+
   private func update(_ params: [String: Any]) {
+    guard busy else { return }
     guard let u = params["update"] as? [String: Any], let kind = u["sessionUpdate"] as? String else { return }
     switch kind {
     case "agent_message_chunk":
@@ -254,18 +258,22 @@ final class AgentRun: ObservableObject, Identifiable {
     }
   }
 
-  private func asked(_ params: [String: Any], answer: @escaping (String?) -> Void) {
+  func asked(_ params: [String: Any], answer: @escaping (String?) -> Void) {
+    guard busy else { answer(nil); return }
     let call = params["toolCall"] as? [String: Any]
     let title = call?["title"] as? String ?? "The agent asks to go on"
     let options = (params["options"] as? [[String: Any]] ?? []).compactMap { o -> (String, String, Bool)? in
       guard let id = o["optionId"] as? String else { return nil }
       return (id, o["name"] as? String ?? id, (o["kind"] as? String ?? "").hasPrefix("allow"))
     }
-    ask = Ask(title: title, options: options.map { (id: $0.0, name: $0.1, allow: $0.2) }) { [weak self] pick in
-      self?.ask = nil
+    let id = UUID()
+    requests.append(Ask(id: id, title: title, options: options.map { (id: $0.0, name: $0.1, allow: $0.2) }) { [weak self] pick in
+      guard let self, self.ask?.id == id else { return }
+      self.requests.removeFirst()
       answer(pick)
-    }
-    AgentRuns.shared.needsYou(self)
+      if self.busy, self.ask != nil { AgentRuns.shared.needsYou(self) }
+    })
+    if requests.count == 1 { AgentRuns.shared.needsYou(self) }
   }
 }
 

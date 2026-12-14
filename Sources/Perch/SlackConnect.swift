@@ -61,16 +61,47 @@ struct SlackSetupError: Error { let words: String; init(_ w: String) { words = w
 
 /// Three steps, one on screen at a time. Each says the one thing to press next. The token fills itself in when you
 /// copy it in Slack.
-final class SlackFlow: ObservableObject {
+@MainActor final class SlackFlow: ObservableObject {
+  struct Check {
+    let id = UUID()
+    let token: String
+  }
+  private enum Verification {
+    case idle, checking(Check), verified(SlackSetup.Who), failed(String)
+  }
   @Published var step: Int
-  @Published var token = ""
-  @Published var who: SlackSetup.Who?
-  @Published var problem = ""
-  @Published var checking = false
+  @Published var token: String {
+    didSet { if oldValue != token { verification = .idle } }
+  }
+  @Published private var verification: Verification
+  var who: SlackSetup.Who? { if case .verified(let user) = verification { return user }; return nil }
+  var problem: String { if case .failed(let message) = verification { return message }; return "" }
+  var checking: Bool { if case .checking = verification { return true }; return false }
+  private var trimmed: String { token.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var verifiedToken: String? { who != nil && !trimmed.isEmpty ? trimmed : nil }
   @Published var copied = false
   @Published var showJSON = false
   var board = NSPasteboard.general.changeCount
-  init(step: Int = 0, who: SlackSetup.Who? = nil) { self.step = step; self.who = who }
+  init(step: Int = 0, token: String = "", who: SlackSetup.Who? = nil) {
+    self.step = step; self.token = token
+    verification = who.map(Verification.verified) ?? .idle
+  }
+
+  func beginCheck() -> Check? {
+    guard !checking, !trimmed.isEmpty else { return nil }
+    let check = Check(token: trimmed)
+    verification = .checking(check)
+    return check
+  }
+
+  func complete(_ check: Check, _ result: Result<SlackSetup.Who, SlackSetupError>) -> Bool {
+    guard case .checking(let active) = verification, active.id == check.id else { return false }
+    switch result {
+    case .success(let user): verification = .verified(user)
+    case .failure(let error): verification = .failed(error.words)
+    }
+    return true
+  }
 }
 
 @MainActor
@@ -212,21 +243,19 @@ struct SlackConnectCard: View {
   }
 
   private func verify() {
-    let t = f.token.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !t.isEmpty, !f.checking else { return }
-    f.checking = true; f.problem = ""; f.who = nil; Asking.refit()
+    guard let check = f.beginCheck() else { return }
+    Asking.refit()
     Task { @MainActor in
-      switch await SlackSetup.check(t) {
-      case .success(let w): f.who = w; Feel.play(.sent)
-      case .failure(let e): f.problem = e.words
-      }
-      f.checking = false; Asking.refit()
+      let result = await SlackSetup.check(check.token)
+      guard f.complete(check, result) else { return }
+      if f.who != nil { Feel.play(.sent) }
+      Asking.refit()
     }
   }
 
   private func finish() {
-    let t = f.token.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !t.isEmpty { Secret.save("slack-token", t); Since.mark("slack") }
+    guard let token = f.verifiedToken else { return }
+    Secret.save("slack-token", token); Since.mark("slack")
     Feel.play(.sent)
     Asking.finish(true)
   }

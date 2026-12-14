@@ -86,14 +86,29 @@ struct Server: Identifiable, Equatable {
 
 /// A run that was started and is not up yet.
 struct Job: Equatable {
+  enum Outcome { case waiting, up, failed }
+  enum Phase: Equatable { case running, exited(Int32, Date) }
+  let id = UUID()
   let option: String
   let name: String
   let since: Date
   var stage = ""
   var expect: Double?        // how long this took last time
   var before: Set<Int32>     // what was already listening when it started
-  var exit: Int32?
-  var exitAt: Date?
+  private(set) var phase = Phase.running
+
+  mutating func exited(_ run: UUID, code: Int32, at time: Date) -> Bool {
+    guard run == id, phase == .running else { return false }
+    phase = .exited(code, time)
+    return true
+  }
+
+  func outcome(listeners: Set<Int32>, at time: Date) -> Outcome {
+    if !listeners.isSubset(of: before) { return .up }
+    guard case .exited(let code, let exitTime) = phase else { return .waiting }
+    if code != 0 { return .failed }
+    return time.timeIntervalSince(exitTime) > 6 ? .up : .waiting
+  }
 }
 
 /// What a login shell sees (a PATH with node, pnpm, docker and the rest). Loaded lazily off the main thread
@@ -207,7 +222,13 @@ final class RunStore: ObservableObject {
     timer = t
   }
 
-  func settingsChanged() { projects = Projects.load(); refresh() }
+  func settingsChanged() {
+    projects = Projects.load()
+    let active = Set(projects.map(\.id))
+    for id in jobs.keys where !active.contains(id) { forgetJob(id) }
+    failed.formIntersection(active)
+    refresh()
+  }
   func refresh() { Task { await read() } }
 
   func read() async {
@@ -216,6 +237,7 @@ final class RunStore: ObservableObject {
     defer { reading = false }
     let list = projects
     let found = await Task.detached(priority: .utility) { RunStore.find(list) }.value
+    guard projects == list else { refresh(); return }
     if found.mine != servers { servers = found.mine }
     if found.others != others { others = found.others }
     let live = Set(found.mine.values.flatMap { $0.map(\.root) }).union(found.others.map(\.root))
@@ -229,20 +251,24 @@ final class RunStore: ObservableObject {
     job.stage = stage(in: log(p)) ?? job.stage
     let now = Set((servers[p.id] ?? []).flatMap(\.pids))
     let elapsed = Date().timeIntervalSince(job.since)
-    let up = !now.subtracting(job.before).isEmpty
     // Up: something new listens. A command that ended well with nothing new (a window, or "already running") is up too.
-    if up || (job.exit == 0 && Date().timeIntervalSince(job.exitAt ?? Date()) > 6) {
+    switch job.outcome(listeners: now, at: Date()) {
+    case .up:
       var times = UserDefaults.standard.dictionary(forKey: "runTimes") as? [String: Double] ?? [:]
       times[job.option] = elapsed
       UserDefaults.standard.set(times, forKey: "runTimes")
-      jobs[p.id] = nil; procs[p.id] = nil; failed.remove(p.id)
+      forgetJob(p.id)
       Feel.play(.serverUp)
-    } else if let code = job.exit, code != 0 {
-      jobs[p.id] = nil; procs[p.id] = nil; failed.insert(p.id)
+    case .failed:
+      forgetJob(p.id); failed.insert(p.id)
       Feel.play(.serverFailed)
-    } else if jobs[p.id] != job {
-      jobs[p.id] = job
+    case .waiting:
+      if jobs[p.id] != job { jobs[p.id] = job }
     }
+  }
+
+  private func forgetJob(_ id: String) {
+    procs[id] = nil; jobs[id] = nil
     if jobs.isEmpty { jobTimer?.invalidate(); jobTimer = nil }
   }
 
@@ -330,18 +356,18 @@ final class RunStore: ObservableObject {
     failed.remove(p.id)
     let command = o.command.replacingOccurrences(of: "{branch}", with: branch(of: p))
     let id = p.id
-    guard let proc = Shell.start(command, in: p.folder, log: log(p), done: { code in
-      Task { @MainActor [weak self] in
-        guard var j = self?.jobs[id] else { return }
-        j.exit = code; j.exitAt = Date()
-        self?.jobs[id] = j
-        self?.refresh()
+    let last = (UserDefaults.standard.dictionary(forKey: "runTimes") as? [String: Double])?[o.id]
+    let job = Job(option: o.id, name: o.name, since: Date(), expect: last, before: Set((servers[id] ?? []).flatMap(\.pids)))
+    guard let proc = Shell.start(command, in: p.folder, log: log(p), done: { [weak self, runID = job.id] code in
+      Task { @MainActor in
+        guard let self, var current = self.jobs[id], current.exited(runID, code: code, at: Date()) else { return }
+        self.jobs[id] = current
+        self.refresh()
       }
     }) else { failed.insert(p.id); Feel.play(.serverFailed); return }
     Feel.play(.tap)
     procs[p.id] = proc
-    let last = (UserDefaults.standard.dictionary(forKey: "runTimes") as? [String: Double])?[o.id]
-    jobs[p.id] = Job(option: o.id, name: o.name, since: Date(), expect: last, before: Set((servers[p.id] ?? []).flatMap(\.pids)))
+    jobs[id] = job
     // While something is coming up, look every second, seen or not, so the row turns green as soon as it is up.
     if jobTimer == nil {
       let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in Task { @MainActor in self?.refresh() } }
@@ -352,8 +378,8 @@ final class RunStore: ObservableObject {
 
   /// Gives up on a run that is still coming up.
   func cancel(_ p: Project) {
-    procs[p.id]?.terminate()
-    procs[p.id] = nil; jobs[p.id] = nil
+    if let process = procs[p.id], process.isRunning { process.terminate() }
+    forgetJob(p.id)
   }
 
   func open(_ s: Server) { if let port = s.port { openLink("http://localhost:\(port)") } }

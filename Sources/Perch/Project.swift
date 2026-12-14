@@ -626,17 +626,22 @@ final class Drawn: @unchecked Sendable {
   }
 }
 
+enum DrawnSource: Equatable {
+  case full(String), since(SinceDiff.Range)
+  var allowsPrebuilt: Bool { if case .full = self { return true }; return false }
+}
+
 @MainActor final class DrawnCache {
   static let shared = DrawnCache()
-  private var items: [String: (key: String, drawn: Drawn)] = [:]
+  private var items: [String: (source: DrawnSource, key: String, drawn: Drawn)] = [:]
   private var order: [String] = []
 
-  func get(_ id: Int, _ from: String, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown], prebuilt: Drawn? = nil) -> Drawn {
+  func get(_ id: Int, _ from: DrawnSource, _ f: DiffFile, _ text: [String]?, _ shown: [Int: Shown], prebuilt: Drawn? = nil) -> Drawn {
     let slot = "\(id)|\(f.path)"
-    let key = "\(from)|\(f.lines.count)|\(f.lines.last?.id ?? 0)|\(text?.count ?? -1)|\(shown.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.top):\($0.value.bottom)" }.joined(separator: ","))"
-    if let hit = items[slot], hit.key == key { return hit.drawn }
-    let d = (text == nil && shown.isEmpty ? prebuilt : nil) ?? Drawn.make(file: f, text: text, shown: shown)
-    items[slot] = (key, d)
+    let key = "\(f.lines.count)|\(f.lines.last?.id ?? 0)|\(text?.count ?? -1)|\(shown.sorted { $0.key < $1.key }.map { "\($0.key):\($0.value.top):\($0.value.bottom)" }.joined(separator: ","))"
+    if let hit = items[slot], hit.source == from, hit.key == key { return hit.drawn }
+    let d = (text == nil && shown.isEmpty && from.allowsPrebuilt ? prebuilt : nil) ?? Drawn.make(file: f, text: text, shown: shown)
+    items[slot] = (from, key, d)
     order.removeAll { $0 == slot }
     order.append(slot)
     while order.count > 64 {
