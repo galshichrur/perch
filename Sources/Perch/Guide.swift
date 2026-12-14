@@ -327,7 +327,7 @@ final class GuideStore: ObservableObject {
   private var asked: Set<String> = []
   private var skips: [String: Set<String>] = [:]
 
-  static var isOn: Bool { UserDefaults.standard.object(forKey: "guide") == nil || UserDefaults.standard.bool(forKey: "guide") }
+  static var isOn: Bool { UserDefaults.standard.bool(forKey: "guide") }
   static func setOn(_ on: Bool) { UserDefaults.standard.set(on, forKey: "guide") }
 
   private static let dir: URL = {

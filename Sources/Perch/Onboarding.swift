@@ -26,8 +26,7 @@ final class Onboard: ObservableObject {
   @Published var token = Secret.get("slack-token") ?? ""
   @Published var assistant = Assistant.current
   @Published var atLogin = true
-  /// The agents on this Mac get Perch's check and their review fixes back, unless you switch it off.
-  @Published var agents = true
+  @Published var agents = false
   /// True from the press on Sign in until GitHub answered or you cancelled.
   @Published var signingIn = false
   private var watching = false
