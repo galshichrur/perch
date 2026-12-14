@@ -47,7 +47,6 @@ final class Onboard: ObservableObject {
   @Published var picked: [String] = Repos.all
   @Published var reviewer = Settings.reviewer
   @Published var projects = Projects.load()
-  @Published var channel = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
   @Published var token = Secret.get("slack-token") ?? ""
   @Published var assistant = Assistant.current
   @Published var atLogin = true
@@ -231,8 +230,6 @@ final class Onboard: ObservableObject {
     d.set(login, forKey: "author")
     d.set(clean(reviewer), forKey: "reviewer")
     Projects.save(projects.map { p in var p = p; p.runs = p.runs.filter { !clean($0.command).isEmpty }; return p })
-    d.set(clean(channel), forKey: "slackChannel")
-    Secret.save("slack-token", clean(token))
     Assistant.choose(assistant)
     LoginItem.set(atLogin)
     if agents { Task { await BuildWay.shared.refresh(force: true); await BuildWay.shared.setUp() } }
@@ -391,7 +388,7 @@ struct OnboardView: View {
   private var extras: some View {
     page("Make it yours", "All optional. Skip them and add them later in Settings.") {
       if !PerchToolsInstall.supported.isEmpty {
-        extra("checkmark.shield.fill", "Your agents", "Adds Perch's check to the tools of " + ListFormatter.localizedString(byJoining: PerchToolsInstall.supported.map(\.title)) + ", and sends review fixes back to the agent that wrote the change. Only on this Mac.") {
+        extra("checkmark.shield.fill", "Your agents", "Adds PR checks and Slack sharing to " + ListFormatter.localizedString(byJoining: PerchToolsInstall.supported.map(\.title)) + ". Only on this Mac.") {
           Toggle("", isOn: $m.agents).labelsHidden().toggleStyle(.switch)
         }
       }
@@ -411,7 +408,6 @@ struct OnboardView: View {
           Task {
             guard await SlackSetup.start() else { return }
             m.token = Secret.get("slack-token") ?? ""
-            m.channel = UserDefaults.standard.string(forKey: "slackChannel") ?? ""
           }
         }
       }

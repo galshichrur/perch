@@ -57,20 +57,6 @@ enum T3 {
     return r.ok && !said.contains("not found") && !said.contains("error") && !said.contains("no running")
   }
 
-  /// Starts a new chat in a project and hands it its first message. Returns the chat's id, or nil when T3 Code did not take it.
-  static func start(project: String, provider: String, model: String, options: [String], title: String, _ message: String) async -> String? {
-    guard !project.isEmpty, !provider.isEmpty, !model.isEmpty, let cli else { return nil }
-    if selfTestLog != nil { selfTestLog!.append("t3 start \(title)"); return "test" }
-    // An option the model does not know makes the whole start fail, so a second try goes without them.
-    for opts in options.isEmpty ? [[]] : [options, []] {
-      let args = ["thread", "start", project, "-", "--title", title, "--provider", provider, "--model", model, "--json"] + opts.flatMap { ["--option", $0] }
-      let r = await run(cli, args, stdin: message, timeout: 45, mergeErr: true, env: ["T3CODE_HOME": home.path])
-      if r.ok, let from = r.out.firstIndex(of: "{"), let o = try? JSONSerialization.jsonObject(with: Data(r.out[from...].utf8)) as? [String: Any],
-         let id = o["threadId"] as? String, !id.isEmpty { return id }
-    }
-    return nil
-  }
-
   /// What a chat runs on and whether an agent works in it right now, read fresh. Nil when the chat is gone.
   static func state(of threadId: String) -> (project: String, provider: String, model: String, options: [String], busy: Bool)? {
     let file = dir.appendingPathComponent("statev2.sqlite").path
@@ -188,28 +174,7 @@ enum T3 {
   }
 }
 
-/// The words Perch puts around a review before it hands it to the chat. Short: the agent in the chat knows
-/// its own job and what its human asked for. Perch only says which pull request it is and what the reviewer
-/// wrote, then lets the agent decide whether to change the code or to say why it should stay.
 enum Relay {
-  static func prompt(number: Int, repo: String, note: String, body: String) -> String {
-    let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
-    var out = "The reviewer just replied on pull request #\(number) in \(repo), the one you opened in this conversation.\n\n"
-    out += "Their message:\n\n" + (said.isEmpty ? "(no words, a plain request for changes)" : said) + "\n\n"
-    if !note.isEmpty { out += "Perch reads this as still needing: \(note)\n\n" }
-    out += """
-    Decide what to do. If it asks for a change you agree with, make it on this branch and push; the reviewer \
-    looks again on its own. If you think the reviewer is wrong and what your human asked for backs you, say so \
-    on the pull request instead of changing the code, and leave it for them. Do not touch anything the reviewer \
-    marked non-blocking, optional or a nit unless you are already in that code.
-
-    Then end your turn. Do not wait for the next review and do not check the pull request again: Perch watches \
-    it and sends the reviewer's next message here. Perch's perch_check tool, when you have it, checks your \
-    change before you push.
-    """
-    return out
-  }
-
   /// A pull request that conflicts with its base, for the chat or session that wrote it.
   static func conflicts(number: Int, repo: String, head: String, base: String) -> String {
     """
@@ -219,35 +184,7 @@ enum Relay {
     sides keep working. Run the tests, and Perch's perch_check tool when you have it, then push with \
     `--force-with-lease`. Do not merge the pull request. If a conflict needs a decision only your human can make, \
     stop and say what it is.
-
-    Then end your turn. Perch watches the pull request and tells you if anything else comes up.
     """
-  }
-
-  /// The same review for a chat that starts from nothing: it is told where the branch is and where to read what was asked.
-  static func fresh(number: Int, repo: String, title: String, head: String, folder: String, origin: Chat, note: String, body: String) -> String {
-    let said = body.trimmingCharacters(in: .whitespacesAndNewlines)
-    var out = "A reviewer replied on pull request #\(number) in \(repo): \(title)\n\n"
-    out += "The chat that opened it, \"\(origin.title)\", is busy with other work. You handle this review now, on your own, so it does not wait.\n\n"
-    out += "Where: branch `\(head)`. " + (folder.isEmpty
-      ? "No folder on this Mac has it checked out. Make a git worktree for it outside the project folder and work there. Do not switch the branch of any folder that exists.\n"
-      : "It is checked out at \(folder). Work there, and nowhere else.\n")
-    out += "What it is for: read the pull request's description and the issue it closes. For more on what the human asked for, read that chat (thread id \(origin.id)) with your thread reading tool. Only read it, never send to it.\n\n"
-    out += "Their message:\n\n" + (said.isEmpty ? "(no words, a plain request for changes)" : said) + "\n\n"
-    if !note.isEmpty { out += "Perch reads this as still needing: \(note)\n\n" }
-    out += """
-    Decide what to do. If it asks for a change you agree with, make it on this branch and push; the reviewer \
-    looks again on its own. If you think the reviewer is wrong and what the human asked for backs you, say so \
-    on the pull request instead of changing the code, and leave it for them. Do not touch anything the reviewer \
-    marked non-blocking, optional or a nit unless you are already in that code.
-
-    Other agents work in this repository at the same time. Touch only this branch. If its folder holds changes \
-    that are not committed and not yours, leave them and say so instead of going on. Do not merge.
-
-    Then end your turn. Do not wait for the next review and do not check the pull request again: Perch watches \
-    it and sends the reviewer's next message to this chat.
-    """
-    return out
   }
 }
 

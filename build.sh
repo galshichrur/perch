@@ -17,7 +17,7 @@ if [[ -z "${PERCH_BUILD_LOCKED:-}" ]]; then
   exec /usr/bin/lockf -k "$(dirname "$0")/.build/perch-build.lock" "$0" "$@"
 fi
 cd "$(dirname "$0")"
-VERSION="${VERSION:-2.4.5}"
+VERSION="${VERSION:-2.5.0}"
 APP="dist/Perch.app"
 
 UNIVERSAL=0

@@ -263,7 +263,7 @@ struct Sidebar: View {
     .padding(.horizontal, z(10))
   }
 
-  /// Changes that need a decision from you now: land, look, send back or close.
+  /// Changes that need a decision from you now: land, look, fix or close.
   private var finishCount: Int {
     (store.prs + store.asks).filter { !store.merged.contains($0.id) && store.pile($0).0 != .waiting }.count + LocalWorks.shared.items.filter { $0.kind == .ready }.count
   }

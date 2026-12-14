@@ -148,7 +148,7 @@ struct DetailBar: View {
       Text((Repos.many ? Repos.short(Repos.repo(of: opened.id)) + " " : "") + "#\(String(Repos.number(of: opened.id)))").font(.system(size: Zoom.s * 13, weight: .bold, design: .rounded).monospacedDigit()).foregroundStyle(.secondary).allowsHitTesting(false)
       if store.detailBusy.contains(opened.id) { ProgressView().controlSize(.small).scaleEffect(0.7) }
       Spacer()
-      if let w = writers.byPR[opened.id] { WriterPill(store: store, id: opened.id, session: w) }
+      if let w = writers.byPR[opened.id] { WriterPill(session: w) }
       let target = store.target(opened.id)
       if !target.isEmpty, let app = target.best(OpenPrefs.shared) {
         RowOpenButton(target: target, app: app, size: 26, glass: true).equatable().keyHint("⌘O")
@@ -987,9 +987,6 @@ struct DetailHead: View {
     guard let pr, d?.state != "MERGED", d?.state != "CLOSED" else { return state.label }
     if pr.conflicting { return "Conflicts with \(pr.base)" }
     if pr.ciFailed { return "Checks failed" }
-    if pr.status == .blocked, store.sentBack(pr.id) >= Proof.rounds, store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] == nil {
-      return "Went back to its agent \(Proof.rounds) times. Your call"
-    }
     if !pr.note.isEmpty, pr.status == .waiting || pr.status == .blocked { return pr.note }
     if pr.canMerge { return "Approved. Ready to merge" }
     if pr.status == .approved, pr.held, pr.ask == nil { return pr.heldWhy }
@@ -1072,17 +1069,7 @@ struct DetailHead: View {
       BigButton(title: "Review the files", icon: "eye.fill", color: a.color) { store.open(pr.id, tab: .files) }
     } else if pr.ciFailed {
       BigButton(title: "See the checks", icon: "xmark.octagon.fill", color: Status.blocked.color) { store.open(pr.id, tab: .checks) }
-    } else if pr.ask == nil, pr.status == .blocked {
-      if let at = store.relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] {
-        Label("Sent back \(agoWords(at))", systemImage: "checkmark.bubble.fill").font(.system(size: Zoom.s * 13, weight: .medium)).foregroundStyle(.secondary)
-          .help("Perch handed this review to the agent that wrote the pull request. It takes it from there.")
-      } else if store.sentBack(pr.id) >= Proof.rounds, !store.relaying.contains(pr.id) {
-        // The loop stopped by itself: it is yours now, to take over or close.
-        BigButton(title: "Close", icon: "xmark", color: nil) { store.close(pr) }
-      } else {
-        BigButton(title: store.relaying.contains(pr.id) ? "Sending" : "Send back to the agent", icon: "bubble.left.and.text.bubble.right.fill", busy: store.relaying.contains(pr.id)) { store.relay(pr) }
-      }
-    } else if pr.ask == nil, pr.pendingSince != nil, pr.sentAt == nil {
+    } else if pr.ask == nil, pr.status != .blocked, pr.pendingSince != nil, pr.sentAt == nil {
       BigButton(title: "Send for review", icon: "paperplane.fill", color: nil) { store.sendToSlack(pr) }
     }
   }

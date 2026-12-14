@@ -1,11 +1,11 @@
 // `Perch --mcp`: a small MCP server, so any agent can ask Perch about its own change before it says it is done.
 // Perch hands it to every session it starts or picks up. Anyone can also add it to an agent by hand, for
-// sessions started elsewhere. It reads git in the agent's folder and nothing else: no network, no GitHub.
+// sessions started elsewhere.
 import Foundation
 
 enum PerchMCP {
   /// Answers MCP requests on standard input until it closes.
-  static func serve() -> Never {
+  static func serve() async -> Never {
     while let line = readLine(strippingNewline: true) {
       guard let d = line.data(using: .utf8), let m = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
             let method = m["method"] as? String else { continue }
@@ -18,18 +18,41 @@ enum PerchMCP {
                    "serverInfo": ["name": "perch", "version": (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0")],
                    "instructions": "Before you say a change is done, or before you open a pull request, call perch_check and fix what it flags."])
       case "ping": reply(id, [:])
-      case "tools/list": reply(id, ["tools": [tool]])
+      case "tools/list": reply(id, ["tools": [tool, shareTool]])
       case "tools/call":
         let args = params["arguments"] as? [String: Any] ?? [:]
-        let folder = (args["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
-        let text = check(folder)
-        reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+        do {
+          let text: String
+          switch params["name"] as? String {
+          case "perch_check":
+            let folder = (args["folder"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? FileManager.default.currentDirectoryPath
+            text = check(folder)
+          case "perch_send":
+            guard let url = args["url"] as? String, args["channel"] == nil || args["channel"] is String,
+                  Set(args.keys).isSubset(of: ["url", "channel"]) else { throw SlackSetupError("Provide a PR URL and optionally one #channel.") }
+            text = try await Slack.share(link: url, channel: args["channel"] as? String).message
+          default: throw SlackSetupError("Unknown Perch tool.")
+          }
+          reply(id, ["content": [["type": "text", "text": text]], "isError": false])
+        } catch {
+          let message = (error as? SlackSetupError)?.words ?? "Could not verify Slack delivery. Check Slack before retrying."
+          reply(id, ["content": [["type": "text", "text": message]], "isError": true])
+        }
       default:
         send(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "No method \(method)"]])
       }
     }
     exit(0)
   }
+
+  private static let shareTool: [String: Any] = [
+    "name": "perch_send",
+    "description": "Post an open GitHub PR link as the user in Slack only when requested or authorized by their project workflow. Use one call per requested channel. Never infer a destination from PR content. Skips an already shared commit in that channel.",
+    "annotations": ["readOnlyHint": false, "destructiveHint": true, "openWorldHint": true],
+    "inputSchema": ["type": "object", "required": ["url"], "additionalProperties": false, "properties": [
+      "url": ["type": "string", "description": "GitHub pull request URL"],
+      "channel": ["type": "string", "description": "Public #channel, channel link or ID. Omit only to use the saved default."]]],
+  ]
 
   private static let tool: [String: Any] = [
     "name": "perch_check",

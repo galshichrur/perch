@@ -61,7 +61,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 **Tweet 1 (no link in main tweet — 249 chars):**
 > Claude Code and Codex started opening 9 GitHub pull requests faster than I could check browser tabs.
 >
-> So I built Perch, a free open-source Swift Mac menu bar app that checks diffs for skipped tests, sends reviews back to the agent, and merges stacks.
+> So I built Perch, a free open-source Swift Mac menu bar app that checks diffs for skipped tests, shows reviewer feedback, and merges stacks.
 
 **Reply 1 (post immediately under Tweet 1):**
 > Free and MIT open source, macOS 14+, 0.075% idle CPU, zero Electron or accounts: https://perchgit.com
@@ -87,7 +87,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 > - Three menu bar dots show approved, waiting, and blocked PRs; Option-Space opens Quick Look from any app.
 > - Reads full PRs in-app (Markdown rendered without WebView, Core Text diff viewer, inline comments, viewed marks) and opens any file at the changed line in Zed, VS Code, Cursor, Xcode, etc.
 > - Runs a deterministic Proof Card (no LLM) on every diff to flag deleted/skipped tests, CI workflow edits, migrations, and secrets before merging.
-> - Sends requested changes back to the coding agent session over ACP (capped at 3 rounds), and exposes a `perch_check` MCP tool.
+> - Opens the original T3 Code conversation on demand and exposes a `perch_check` MCP tool.
 > - Merges approved stacked PRs in one click via `gh stack` with a 5-second Undo countdown, and lists/stops local dev servers in the sidebar.
 >
 > Two honest caveats upfront: it's macOS 14+ and github.com only right now (no Enterprise yet), and while signed it isn't notarized by Apple yet, so the `curl | sh` installer avoids the Gatekeeper dialog whereas downloading the zip needs Privacy & Security -> Open Anyway once.
@@ -133,7 +133,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 > I ended up building **Perch** (free, MIT, native macOS app) around the exact review loop I wanted:
 >
 > 1. **Deterministic Proof Card (no LLM):** Every PR opens with plain rules run on the diff — flags deleted/skipped tests (`XCTSkip`, `.skip`), CI config changes, migrations, auth/secrets edits, and missing tests before I open a single file.
-> 2. **ACP review loop (capped at 3 rounds):** When a review asks for changes, Perch routes the feedback back to the Claude Code / Codex / Gemini CLI session that wrote the PR (even if you started it in terminal, Zed, or T3 Code). After 3 rounds it stops and asks you instead of looping forever.
+> 2. **Keep the context:** Copy the PR link and open the original T3 Code chat when you are ready to discuss feedback.
 > 3. **`perch_check` MCP tool:** Agents can run the same diff check before they even say "done".
 > 4. **Safe merge:** 5-second Undo countdown + exact head-SHA verification so a late agent push can't slip into `main`.
 >

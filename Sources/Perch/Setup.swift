@@ -110,7 +110,7 @@ struct SetupView: View {
       switch self {
       case .general: return "theme appearance dark light zoom size window review history dots"
       case .mac: return "login startup update version uninstall shortcut quick look"
-      case .connections: return "github slack token channel summaries ai guide missions send back"
+      case .connections: return "github slack token channel summaries ai guide missions"
       case .agents: return "agents claude codex open in ide editor default app folders"
       case .repos: return "repository repositories"
       case .pulls: return "github name reviewer pull requests login"
@@ -239,7 +239,7 @@ struct SetupView: View {
 
   @ViewBuilder private var s5: some View {
     group("Slack", "paperplane.fill", Color(red: 0.98, green: 0.47, blue: 0.68),
-          note: "Perch posts a pull request to your review channel as you: right-click it and choose Send to Slack.\n" + Slack.steps + "\nThe token can only send messages as you. It stays on this Mac, in a file only you can read.") {
+          note: "Perch posts a pull request to your review channel as you: right-click it and choose Send to Slack.\n" + Slack.steps + "\nThe token stays on this Mac, in a file only you can read.") {
       HStack {
         if page {
           Text("User token")
@@ -250,7 +250,7 @@ struct SetupView: View {
           SecureField("User token", text: $token.v, prompt: Text(oldToken.v ? "Saved. Paste a new one to replace it" : "xoxp-"))
         }
       }
-      field("Channel link", "right-click a channel, Copy link", $channel.v)
+      field("Default channel", "Optional #channel or link", $channel.v)
     }
   }
 
@@ -263,9 +263,8 @@ struct SetupView: View {
 
   @ViewBuilder private var s7: some View {
     group("Agents", "terminal.fill", Color(red: 0.48, green: 0.52, blue: 0.98),
-          note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. For Claude Code and Codex it installs a small adapter in its own folder, never on the Mac at large. It finds the session that wrote each pull request, and with the switch on, a review that still needs a change goes back to that session, which fixes it or says why it should stay. Perch never runs an agent you did not ask for.") {
+          note: "Perch talks to the coding agents on this Mac directly, over the Agent Client Protocol, whichever app you run them in: T3 Code, Orca, a terminal. For Claude Code and Codex it installs a small adapter in its own folder, never on the Mac at large. It finds the session that wrote each pull request. Perch never runs an agent you did not ask for.") {
       AgentsRows()
-      Toggle("Send a review back to the agent that wrote the pull request", isOn: Binding(get: { BuildWay.shared.back }, set: { BuildWay.shared.setBack($0) }))
     }
   }
 

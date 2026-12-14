@@ -1,5 +1,5 @@
 // Perch Wrapped: your year of merging, as a short run of cards. The merged pull requests come from GitHub once
-// and are kept on disk; what only Perch saw (merges from the app, reviews sent to a chat, Slack sends,
+// and are kept on disk; what only Perch saw (merges from the app, Slack sends,
 // conflicts solved) comes from a small log kept on this Mac. Nothing leaves the Mac.
 import AppKit
 import SwiftUI
@@ -65,14 +65,14 @@ struct YearStats {
   var busiest: (Date, Int)?
   var reviewed = 0
   var reviewedMost: (String, Int)?
-  var inPerch = 0, relayed = 0, slack = 0, solved = 0, sentBack = 0
+  var inPerch = 0, slack = 0, solved = 0, sentBack = 0
 
   var topMonth: Int { months.indices.max { months[$0] < months[$1] } ?? 0 }
   var topDay: Int { weekdays.indices.max { weekdays[$0] < weekdays[$1] } ?? 0 }
   var topHour: Int { hours.indices.max { hours[$0] < hours[$1] } ?? 12 }
   var late: Double { count == 0 ? 0 : Double(hours[20...].reduce(0, +) + hours[..<5].reduce(0, +)) / Double(count) }
   var early: Double { count == 0 ? 0 : Double(hours[5..<9].reduce(0, +)) / Double(count) }
-  var perchCount: Int { inPerch + relayed + slack + solved }
+  var perchCount: Int { inPerch + slack + solved }
 
   @MainActor init(year: Int, soFar: Bool, prs: [YearPR], reviewed: Int, reviewedMost: (String, Int)?) {
     self.year = year; self.soFar = soFar; self.reviewed = reviewed; self.reviewedMost = reviewedMost
@@ -100,9 +100,9 @@ struct YearStats {
       streak = max(streak, run); last = d
     }
     if demo {
-      inPerch = 41; relayed = 26; slack = 33; solved = 7; sentBack = 58
+      inPerch = 41; slack = 33; solved = 7; sentBack = 58
     } else {
-      inPerch = Journal.count(.merged, in: year); relayed = Journal.count(.relayed, in: year); slack = Journal.count(.slack, in: year)
+      inPerch = Journal.count(.merged, in: year); slack = Journal.count(.slack, in: year)
       solved = Journal.count(.solved, in: year); sentBack = Journal.count(.sentBack, in: year)
     }
   }
@@ -581,7 +581,7 @@ private struct CardView: View {
       rise(small("With Perch"), 0)
       rise(line("A few things you did without leaving the menu bar."), 1).padding(.bottom, 26)
       VStack(alignment: .leading, spacing: 18) {
-        let rows: [(Int, String)] = [(s.inPerch, "merged in Perch"), (s.relayed, "reviews sent to a chat"), (s.slack, "sent to Slack for review"), (s.solved, "conflicts solved"), (s.sentBack, "reviews that asked for changes")]
+        let rows: [(Int, String)] = [(s.inPerch, "merged in Perch"), (s.slack, "sent to Slack for review"), (s.solved, "conflicts solved"), (s.sentBack, "reviews that asked for changes")]
         ForEach(Array(rows.filter { $0.0 > 0 }.enumerated()), id: \.offset) { i, r in
           rise(HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(r.0.formatted()).font(.system(size: 40, weight: .black, design: .rounded)).monospacedDigit().frame(minWidth: 90, alignment: .leading)

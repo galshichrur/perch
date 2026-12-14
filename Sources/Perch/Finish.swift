@@ -6,13 +6,13 @@ import SwiftUI
 
 /// The decision a change needs.
 enum Pile: Int, CaseIterable, Identifiable {
-  case land, look, back, close, waiting
+  case land, look, fix, close, waiting
   var id: Int { rawValue }
   var title: String {
     switch self {
     case .land: return "Land"
     case .look: return "Look"
-    case .back: return "Send back"
+    case .fix: return "Fix"
     case .close: return "Close"
     case .waiting: return "Waiting"
     }
@@ -21,8 +21,8 @@ enum Pile: Int, CaseIterable, Identifiable {
     switch self {
     case .land: return "Green, checked, and easy to undo"
     case .look: return "Needs your eyes before it lands"
-    case .back: return "Goes back to the agent that wrote it"
-    case .close: return "Went back enough times, or went quiet"
+    case .fix: return "Conflicts or failed checks"
+    case .close: return "Quiet for two weeks"
     case .waiting: return "On checks, an agent or a person. Nothing to do"
     }
   }
@@ -30,7 +30,7 @@ enum Pile: Int, CaseIterable, Identifiable {
     switch self {
     case .land: return Status.approved.color
     case .look: return Ask.new.color
-    case .back: return Status.blocked.color
+    case .fix: return Status.blocked.color
     case .close: return Color.gray
     case .waiting: return Color.secondary
     }
@@ -49,15 +49,10 @@ extension PRStore {
       if let flag = proof?.flag { return (.look, "Approved. \(flag)") }
       return (.land, pr.heldWhy.isEmpty ? "Approved and green" : pr.heldWhy)
     }
-    if pr.conflicting || pr.ciFailed || pr.status == .blocked {
-      if sentBack(pr.id) >= Proof.rounds { return (.close, "Went back \(Proof.rounds) times. Rethink, take over, or close") }
-      if stale { return (.close, "Quiet for two weeks") }
-      if pr.conflicting { return (.back, "Conflicts with \(pr.base)") }
-      if pr.ciFailed { return (.back, "Checks failed: \(pr.failedChecks)") }
-      if relayed["\(pr.id)|\(pr.rounds.last?.key ?? "")"] != nil { return (.waiting, "Sent back. Its agent has it") }
-      return (.back, pr.note.isEmpty ? "Changes asked" : pr.note)
-    }
     if stale { return (.close, "Quiet for two weeks") }
+    if pr.conflicting { return (.fix, "Conflicts with \(pr.base)") }
+    if pr.ciFailed { return (.fix, "Checks failed: \(pr.failedChecks)") }
+    if pr.status == .blocked { return (.look, pr.note.isEmpty ? "Changes requested" : pr.note) }
     if pr.isDraft { return (.waiting, "Draft") }
     return (.waiting, pr.note.isEmpty ? (pr.status == .approved ? pr.heldWhy : "Waiting for review") : pr.note)
   }
@@ -430,8 +425,6 @@ private struct FinishRow: View {
     if let w = p.oneWay { out.append("no easy undo: \(w)") }
     if let f = p.flag { out.append(f) }
     if let c = p.facts.first(where: { $0.id == "checks" }), c.kind == .good { out.append(c.text) }
-    let n = store.sentBack(pr.id)
-    if n > 0 { out.append("round \(n) of \(Proof.rounds)") }
     return Array(out.prefix(2))
   }
 
@@ -441,16 +434,17 @@ private struct FinishRow: View {
       let look = MergeLook.of(store.merging[pr.id], oneWay: false)
       pill(look.short, look.color ?? Status.approved.color, filled: true) { store.merge(pr) }.disabled(look.busy)
     case .look:
-      pill(pr.ask != nil ? "Review" : "Open", Ask.new.color, filled: false) { store.open(pr.id, tab: .files) }
-    case .back:
+      pill(pr.ask != nil ? "Review" : "Open", Ask.new.color, filled: false) {
+        store.open(pr.id, tab: pr.ask == nil && pr.status == .blocked ? .talk : .files)
+      }
+    case .fix:
       if pr.conflicting {
         pill("Fix conflicts", Status.blocked.color, filled: false) { store.fixConflicts(pr) }
-          .disabled(store.relaying.contains(pr.id))
+          .disabled(store.sendingConflicts.contains(pr.id))
           .help(store.chats[pr.id] != nil || Writers.shared.byPR[pr.id] != nil ? "Sends the conflicts to the agent that wrote it" : "Settle the conflicts here")
+      } else {
+        pill("See checks", Status.blocked.color, filled: false) { store.open(pr.id, tab: .checks) }
       }
-      // A review sends back the reviewer's words, which a failed check does not have: its output is on the page.
-      else if pr.ciFailed && pr.status != .blocked { pill("See checks", Status.blocked.color, filled: false) { store.open(pr.id, tab: .checks) } }
-      else { pill("Send back", Status.blocked.color, filled: false) { store.relay(pr) }.disabled(store.relaying.contains(pr.id)) }
     case .close:
       pill("Close", .gray, filled: false) { store.close(pr) }
     case .waiting:

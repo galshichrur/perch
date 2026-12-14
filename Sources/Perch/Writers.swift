@@ -42,7 +42,7 @@ final class Writers: ObservableObject {
   }
 
   /// Looks again, at most every five minutes unless forced. Only your own open pull requests with a branch
-  /// checked out on this Mac are looked at: a review goes back to whoever wrote your change.
+  /// checked out on this Mac are looked at.
   func scan(_ prs: [PR], force: Bool = false) {
     guard !scanning, force || Date().timeIntervalSince(last) > 300 else { return }
     let mine = prs.filter { $0.ask == nil && !$0.head.isEmpty && !$0.repo.isEmpty }
@@ -142,20 +142,9 @@ final class Writers: ObservableObject {
     let last = String(data: d, encoding: .utf8)?.split(separator: "\n").last
     return last.flatMap { TimeInterval($0) }.map { Date(timeIntervalSince1970: $0) }
   }
-
-  /// The handle a cloud agent answers to in a pull request comment, read from who opened the pull request.
-  static func cloudHandle(_ login: String) -> String? {
-    let l = login.lowercased()
-    if l.hasPrefix("copilot") { return "@copilot" }
-    if l.contains("devin") { return "@devin-ai-integration" }
-    if l.contains("codex") || l.contains("chatgpt") { return "@codex" }
-    if l.hasPrefix("claude") { return "@claude" }
-    if l.hasPrefix("cursor") { return "@cursor" }
-    return nil
-  }
 }
 
-/// One turn Perch drives in an agent's session: a review sent back, or a task started. It shows what the agent
+/// One turn Perch drives in an agent's session: a task started. It shows what the agent
 /// says and does, and asks you when the agent asks for permission.
 @MainActor
 final class AgentRun: ObservableObject, Identifiable {

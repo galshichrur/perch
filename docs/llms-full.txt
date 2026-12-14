@@ -10,7 +10,7 @@ Install command: `curl -fsSL https://perchgit.com/install.sh | sh`
 Direct download: https://github.com/galshichrur/perch/releases/latest/download/Perch.zip
 
 ## Summary
-Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, sends requested changes back to the coding agent session over ACP (Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode), opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
+Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, opens linked T3 Code conversations, opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
 
 ## Verified Performance (v2.3.0)
 - Incremental release rebuilds: 1.17 s (347x faster than 406 s SwiftPM whole-module builds)
@@ -218,7 +218,7 @@ Perch still works. The colors then follow GitHub's own review state: approved is
 
 #### Your coding agent
 
-Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. When a review asks for changes, it goes back to the session that wrote the pull request, with its whole context. If T3 Code is on your Mac, each pull request can also open the chat that made it.
+Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. If T3 Code is on your Mac, each pull request can also open the chat that made it.
 
 
 
@@ -335,7 +335,7 @@ Both Perch and Gitify are free, open source menu bar apps. The difference is wha
 
 | Approve / Request changes / Merge in-app | Yes — plus one-click stacked PR merge and 5-second Undo | No — mark read/done, then act in the browser |
 
-| AI coding agent loop (ACP) | Yes — sends changes back to Claude Code, Codex, Gemini CLI, Copilot, OpenCode | No |
+| Coding agent support (ACP) | Yes — Claude Code, Codex, Gemini CLI, Copilot, OpenCode | No |
 
 | Deterministic Proof Card | Yes — flags skipped/deleted tests, CI edits, risky migrations | No |
 
@@ -352,7 +352,7 @@ Both Perch and Gitify are free, open source menu bar apps. The difference is wha
 #### When Perch is the better choice
 
 - You want to finish pull requests without browser tabs: read descriptions, check inline comments, inspect diffs, and approve or merge inside one native Mac window.
-- You work with AI coding agents: Perch checks agent diffs for skipped tests and risky changes, then routes review comments back to Claude Code, Codex, Gemini CLI, Copilot, or OpenCode.
+- You work with AI coding agents: Perch checks agent diffs for skipped tests and risky changes, and lets you open the original T3 Code chat.
 - You ship stacked PRs: stacks stay grouped in landing order and merge together via gh stack without losing approvals.
 - You want native Mac speed: 120 fps scrolling, Option-Space Quick Look, and 0% idle CPU with no Electron memory overhead.
 
@@ -384,13 +384,14 @@ Every pull request in Perch opens with a deterministic Proof Card computed direc
 - One-way doors: database migrations, secrets, auth, payment paths, or bulk file deletions.
 - Scope & evidence: lines, files, folders touched, plus a direct link to the agent session that opened the PR.
 
-#### 2. Send reviews straight back to the coding agent
+#### 2. Continue in the original chat
 
 Perch connects to Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through the open Agent Client Protocol (ACP) — whether you ran them in a terminal, Zed, VS Code, Cursor, T3 Code, Orca, or Conductor.
 
-- When you or a teammate request changes, Perch sends the review back to the exact session that wrote the pull request with full context.
-- Perch caps automatic fix loops at three rounds so an agent stuck in a bad plan hands the decision back to you: send once more or close with a reason.
-- Agents can also call Perch's perch_check MCP tool before opening a PR to catch skipped tests or risky edits before they ever hit your queue.
+- Right-click the pull request and choose Copy link. Choose Open the chat to return to the linked T3 Code conversation.
+- Paste the link when you’re ready. Ask the agent to read the latest review and unresolved inline threads before proposing changes.
+- Agents can call perch_check before opening a PR to catch skipped tests or risky edits.
+- Connect Slack in Settings, then enable Perch in Agents. Ask your agent to send a PR to #engineering. The perch_send tool posts the link once per commit and channel. Your agent can follow GitHub feedback in the original conversation.
 
 #### 3. Open any file in your IDE and merge with a 5-second undo
 

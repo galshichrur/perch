@@ -29,7 +29,7 @@ extension PRStore {
       if let picture { thumbs[id] = Self.demoPicture(picture) }
     }
     // `--flow <step>` shows five pull requests that one chat opened, at three moments: just sent for review,
-    // one sent back and handed to the chat, and the end, where one waits for a person. For films.
+    // one with changes requested, and the end, where one waits for a person. For films.
     let args = CommandLine.arguments
     if let i = args.firstIndex(of: "--flow"), args.count > i + 1, let step = Int(args[i + 1]) {
       let m = 1.0 / 60
@@ -47,15 +47,13 @@ extension PRStore {
       prs = list
       let chat = Chat(id: "f1", title: "Editor overhaul", updated: now, working: step == 2, archived: false)
       for id in 451...455 { chats[id] = [chat] }
-      if step >= 2 { relayed["453|r0"] = now.addingTimeInterval(-20) }
-      if step >= 3 { relayed["455|r0"] = now.addingTimeInterval(-170) }
       updated = now
       error = nil
       loadDemoAsks()
       return
     }
     // `--loop <step>` is the site's "Many chats. One finish line." scene: three T3 Code chats in acme/billing and
-    // the pull requests they open, at four moments: chats write, #412 opens, its review goes back, it is ready to merge.
+    // the pull requests they open, at four moments: chats write, #412 opens, changes are requested, it is ready to merge.
     if let i = args.firstIndex(of: "--loop"), args.count > i + 1, let step = Int(args[i + 1]) {
       let m = 1.0 / 60
       func one(_ id: Int, _ title: String, _ line: String, _ status: Status, note: String = "", rounds r: [(Double, Status)] = [], pending: Double? = nil) {
@@ -77,7 +75,6 @@ extension PRStore {
       chats[412] = [Chat(id: "l1", title: "Add Billing Page CSV Export", updated: now, working: step == 0 || step == 2, archived: false)]
       chats[413] = [Chat(id: "l2", title: "Add Passkey Sign-In to Login", updated: now.addingTimeInterval(-540), working: false, archived: false)]
       chats[414] = [Chat(id: "l3", title: "Retry Failed Webhooks with Backoff", updated: now.addingTimeInterval(-480), working: false, archived: false)]
-      if step >= 2 { relayed["412|r0"] = now.addingTimeInterval(-40) }
       updated = now
       error = nil
       return
@@ -123,8 +120,6 @@ extension PRStore {
     chats[398] = [Chat(id: "c2", title: "Passkeys on sign in", updated: now.addingTimeInterval(-9000), working: false, archived: false)]
     chats[423] = [Chat(id: "c3", title: "Search as you type", updated: now.addingTimeInterval(-3000), working: true, archived: false),
                   Chat(id: "c4", title: "Fix the search debounce", updated: now.addingTimeInterval(-20000), working: false, archived: false)]
-    // One review already handed to its chat, so the "sent" mark shows; #415 still offers the button.
-    relayed["423|r0"] = now.addingTimeInterval(-200)
     updated = now
     error = nil
     loadDemoAsks()

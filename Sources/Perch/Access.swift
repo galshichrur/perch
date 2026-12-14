@@ -505,10 +505,9 @@ final class Connections: ObservableObject {
     }
   }
 
-  /// Turns Send to Slack on with this channel. False when the link is not a channel's.
   func sendToSlack(channel: String) -> Bool {
     let c = channel.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard Slack.id(in: c) != nil else { return false }
+    guard c.isEmpty || Slack.destination(c, fallback: nil) != nil else { return false }
     UserDefaults.standard.set(c, forKey: "slackChannel")
     Feel.play(.sent); changed()
     return true
@@ -597,12 +596,8 @@ struct ConnectionsBody: View {
   @StateObject private var token = Box("")
   @StateObject private var channel = Box(UserDefaults.standard.string(forKey: "slackChannel") ?? "")
   @StateObject private var slackBad = Box(false)
-  @StateObject private var sendOpen = Box(false)
   @ObservedObject private var missions = Missions.shared
   @StateObject private var missionsOpen = Box(false)
-  /// Open when Send reviews back was turned on with no agent connected: it asks for one first.
-  @StateObject private var needsAgent = Box(CommandLine.arguments.contains("--needs-agent"))
-  @StateObject private var connecting = Box(false)
   let go: (SetupView.Tab) -> Void
   var changed: () -> Void = {}
   /// Which half of the page: the accounts and what Perch does with them, or the agents and the apps.
@@ -628,10 +623,6 @@ struct ConnectionsBody: View {
       }
       // What Perch does for you comes first. Each runs on an agent of yours, so the agents follow, as what they need.
       group("What Perch does", "Each one runs on an agent of yours, on this Mac.") {
-        sendBack
-        rule
-        sendToSlackRow
-        rule
         access(.ai, icon: "sparkle", name: "Summaries", more: true) { aiPanel }
         rule
         guideRow
@@ -641,7 +632,7 @@ struct ConnectionsBody: View {
   }
 
   @ViewBuilder private var agentsPart: some View {
-      group("Agents", "Connecting one adds Perch's check to its own tools. Nothing else on this Mac changes.") {
+      group("Agents", "Connected agents can check changes and share PR links as you when Slack is connected.") {
         agents
       }
       group("Open in", "Where a press on a pull request's icon takes you. Right-click it for the others.") {
@@ -704,42 +695,6 @@ struct ConnectionsBody: View {
     return line(lead: ConnTile(icon: icon, tint: a.tint, size: z(30)), name: a.name, who: r.who, how: r.how, since: r.since, state: r.state, isOn: nil, open: false) {
       if a == .folders, model.allowFolders() { return }
       go(tab)
-    }
-  }
-
-  /// Send reviews back. It needs a connected agent: turned on without one, it opens and asks to connect one first,
-  /// and the one button connects the agents and turns it on.
-  @ViewBuilder private var sendBack: some View {
-    let ready = way.agentsDone
-    let names = ListFormatter.localizedString(byJoining: way.supported.filter { way.agents[$0] == .on }.map(\.title))
-    line(lead: ConnTile(icon: "arrow.uturn.backward", tint: Color(red: 0.94, green: 0.73, blue: 0.24), size: z(30)), name: "Send reviews back",
-         who: !way.back ? "Off" : ready ? "On" : "Needs an agent",
-         how: !way.back ? "a review that asks for changes goes to the agent that wrote the pull request" : ready ? (names.isEmpty ? "to the agent that wrote the pull request" : "through " + names) : "connect one below",
-         since: nil, state: !way.back ? .off : ready ? .on : .warn,
-         isOn: Binding(get: { way.back }, set: { on in
-           if on, way.known, !ready { needsAgent.v = true; return }
-           needsAgent.v = false; way.setBack(on); changed()
-         }))
-    if needsAgent.v, !ready {
-      HStack(spacing: z(12)) {
-        HStack(spacing: z(4)) { ForEach(way.supported) { k in AgentGlyph(kind: k, size: z(24)) } }
-        Text(way.supported.isEmpty ? "Reviews go back to an agent, so turn one on below first." : "Reviews go back to an agent, so connect one first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: z(8))
-        if connecting.v { ProgressView().controlSize(.small) }
-        else if !way.supported.isEmpty {
-          Button {
-            connecting.v = true
-            Task { await way.setUp(); connecting.v = false; if way.agentsDone { needsAgent.v = false; changed() } }
-          } label: {
-            Text("Connect and turn on").font(.system(size: Zoom.s * 12.5, weight: .bold)).foregroundStyle(.white)
-              .padding(.horizontal, z(14)).frame(height: z(28)).background(Capsule().fill(Status.approved.color))
-          }
-          .buttonStyle(Press())
-          .help("Connects " + ListFormatter.localizedString(byJoining: way.supported.map(\.title)))
-        }
-      }
-      .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14))
     }
   }
 
@@ -812,7 +767,7 @@ struct ConnectionsBody: View {
       let link = way.agents[k], can = way.supported.contains(k)
       line(lead: ConnTile(mark: k.mark, tint: k == .codex || k == .opencode ? .primary : k.color, size: z(30)), name: k.title,
            who: !can ? (k.enabled ? "On" : "Off") : link == .on ? "On" : link == .failed ? "That did not work" : link == .off ? "Off" : "Checking",
-           how: !can ? (k.enabled ? "Perch sends it reviews and conflicts" : "Perch does not use it") : link == .on ? "Perch's check is in its tools" : link == .off ? "add Perch's check to its tools" : "",
+           how: !can ? (k.enabled ? "Perch can find its sessions" : "Perch does not use it") : link == .on ? "Perch tools connected" : link == .off ? "connect Perch tools" : "",
            since: link == .on ? Since.words("agent." + k.rawValue) : nil,
            state: !can ? (k.enabled ? .on : .off) : link == .on ? .on : link == .failed ? .warn : link == .off ? .off : .checking,
            isOn: Binding(get: { can ? link == .on : k.enabled },
@@ -880,6 +835,14 @@ struct ConnectionsBody: View {
 
   @ViewBuilder private var slackPanel: some View {
     if (Secret.get("slack-token") ?? "") != "" {
+      Text("Ask your agent to send a PR to #channel, or right-click a PR. Leave the default blank to choose each time.")
+        .font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      HStack {
+        TextField("Optional default: #channel or channel link", text: $channel.v).textFieldStyle(.roundedBorder)
+        Button("Save") { slackBad.v = !model.sendToSlack(channel: channel.v) }
+          .disabled(channel.v == (UserDefaults.standard.string(forKey: "slackChannel") ?? ""))
+      }
+      if slackBad.v { Text("Enter #channel, a channel link or an ID.").foregroundStyle(Status.waiting.color) }
       Button("Connect again") { model.guideSlack() }
     } else {
       Text("Three short steps in Slack. Perch writes the app for you, so there is nothing to pick.")
@@ -896,46 +859,6 @@ struct ConnectionsBody: View {
          how: !on ? "the few places of a pull request a person has to read" : ai.map { "read by \($0.name), checked against the diff" } ?? "sorted by Perch, with no AI on",
          since: nil, state: on ? .on : .off,
          isOn: Binding(get: { GuideStore.isOn }, set: { GuideStore.setOn($0); Feel.play(.step); changed(); model.objectWillChange.send() }))
-  }
-
-  /// Send to Slack: a pull request goes to a channel, as you. Its own switch, off until you turn it on, and the
-  /// channel is asked for only then.
-  @ViewBuilder private var sendToSlackRow: some View {
-    let connected = (Secret.get("slack-token") ?? "") != ""
-    let on = Slack.channel != nil
-    line(lead: ConnTile(icon: "paperplane.fill", tint: Access.slack.tint, size: z(30)), name: "Send to Slack",
-         who: on ? "On" : "Off", how: on ? "right-click a pull request, Send to Slack" : "a pull request goes to a channel you pick, as you",
-         since: nil, state: on ? (connected ? .on : .warn) : .off,
-         isOn: Binding(get: { on || sendOpen.v }, set: { v in
-           if v { sendOpen.v = true; Feel.play(.step) }
-           else {
-             sendOpen.v = false; slackBad.v = false
-             UserDefaults.standard.removeObject(forKey: "slackChannel"); channel.v = ""
-             Feel.play(.step); changed()
-           }
-         }),
-         open: on ? sendOpen.v : nil) { if on { sendOpen.v.toggle() } }
-    if sendOpen.v {
-      VStack(alignment: .leading, spacing: z(10)) {
-        if !connected {
-          HStack(spacing: z(10)) {
-            Text("Connect Slack first.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(.secondary)
-            Button("Connect Slack") { model.guideSlack() }.buttonStyle(.borderedProminent).tint(.accentColor)
-          }
-        } else {
-          TextField("", text: $channel.v, prompt: Text("Channel link: in Slack, right-click a channel, Copy link")).textFieldStyle(.roundedBorder)
-          HStack(spacing: z(10)) {
-            Button(on ? "Save" : "Turn on") {
-              slackBad.v = !model.sendToSlack(channel: channel.v)
-              if !slackBad.v { sendOpen.v = false }
-            }
-            .buttonStyle(.borderedProminent).tint(.accentColor)
-            if slackBad.v { Text("That is not a channel link.").font(.system(size: Zoom.s * 12.5)).foregroundStyle(Status.waiting.color) }
-          }
-        }
-      }
-      .padding(.leading, z(58)).padding(.trailing, z(14)).padding(.bottom, z(14))
-    }
   }
 
   @ViewBuilder private var aiPanel: some View {

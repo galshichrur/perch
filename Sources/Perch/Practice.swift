@@ -1,8 +1,3 @@
-// Whether the agents on this Mac work the right way with Perch: each has Perch's check among its own tools
-// (the check's server itself asks the agent to call it before it says done), and a review that asks for a fix
-// goes back to the agent that wrote the change. It is set up in the first minute with the app, or with one
-// button on the Finish line, and changed under Settings, Connections. All of it stays on this Mac: Perch
-// never writes to a repository and never opens a pull request to set itself up.
 import AppKit
 import SwiftUI
 
@@ -13,7 +8,6 @@ final class BuildWay: ObservableObject {
   enum Link: Equatable { case checking, on, off, busy, failed }
 
   @Published private(set) var agents: [AgentKind: Link] = [:]
-  @Published private(set) var back = Settings.relayReviews
   /// The agents on this Mac, turned on in Perch or not, and those Perch can add its check to. Read while refreshing, never while drawing:
   /// the first look for a tool reads the shell's environment.
   @Published private(set) var kinds: [AgentKind] = []
@@ -37,18 +31,9 @@ final class BuildWay: ObservableObject {
     objectWillChange.send()
     Feel.play(.step)
   }
-  /// Connects every agent Perch can add its check to, and turns on sending reviews back. One press does it all.
+
   func setUp() async {
     for k in supported where agents[k] != .on { await connect(k) }
-    if agentsDone { setBack(true) }
-  }
-
-  /// The switch for sending reviews back. It acts at once, wherever it is pressed.
-  func setBack(_ on: Bool) {
-    guard on != back else { return }
-    UserDefaults.standard.set(on, forKey: "relayReviews")
-    back = on
-    Feel.play(.step)
   }
 
   func closeStrip() {
@@ -58,7 +43,6 @@ final class BuildWay: ObservableObject {
 
   /// Looks at the agents on this Mac again, at most once a minute unless forced.
   func refresh(force: Bool = false) async {
-    back = Settings.relayReviews
     guard force || Date().timeIntervalSince(last) > 60 else { return }
     last = Date()
     let refresh = refreshRead.begin()
@@ -68,7 +52,6 @@ final class BuildWay: ObservableObject {
       let undone = CommandLine.arguments.contains("--undone")
       kinds = [.claude, .codex, .gemini, .copilot]; supported = [.claude, .codex, .gemini]
       agents = [.claude: undone ? .off : .on, .codex: undone ? .off : .on, .gemini: .off]
-      back = !undone
       known = true
       return
     }
@@ -121,7 +104,7 @@ struct BuildStrip: View {
         }
         VStack(alignment: .leading, spacing: z(2)) {
           Text("Let your agents check their own work").font(.system(size: Zoom.s * 13, weight: .semibold))
-          Text("Adds Perch's check to their tools and sends review fixes back to them. Only on this Mac.")
+          Text("Adds PR checks and Slack sharing on this Mac.")
             .font(.system(size: Zoom.s * 12)).foregroundStyle(.secondary).lineLimit(1)
         }
         Spacer(minLength: z(8))

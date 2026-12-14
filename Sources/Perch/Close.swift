@@ -118,7 +118,6 @@ extension PRStore {
         flash("Could not close #\(pr.number). It is still open")
         return
       }
-      // The same ways a review goes back: the session that wrote it, then its chat. Told only when one took it.
       var told = false
       let text = Relay.closed(number: pr.number, repo: pr.repo, words: words)
       if form.tell, !demo {
@@ -126,10 +125,7 @@ extension PRStore {
           told = await AgentRuns.shared.reach(kind: writer.kind, title: "#\(pr.number) closed", prID: pr.id, cwd: writer.cwd, session: writer.id, prompt: text)
         }
         if !told, let t3 = chats[pr.id]?.first(where: { !$0.archived }) ?? chats[pr.id]?.first {
-          // Reviews of it may have gone to a chat of its own, when the first was busy. That one is working on it now.
-          let own = fixers[String(pr.id)]
-          let to = await Task.detached(priority: .userInitiated) { own.flatMap { T3.state(of: $0) == nil ? nil : $0 } }.value ?? t3.id
-          told = await T3.send(to, text)
+          told = await T3.send(t3.id, text)
         }
       }
       Feel.play(.step)

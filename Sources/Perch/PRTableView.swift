@@ -581,7 +581,6 @@ private final class PRTableCell: NSTableCellView {
       }
       m.addItem(.separator())
       if pr.ask == nil { add(pr.sentAt != nil || d.sent ? "Send to Slack again" : "Send to Slack for review") { store.sendToSlack(pr) } }
-      if pr.ask == nil, pr.status == .blocked { add("Send the review back to the agent") { store.relay(pr) } }
       if let a = pr.ask, a != .approved { add("Approve") { Task { _ = await store.review(pr.id, "APPROVE", "") } } }
       if pr.ciFailed { add("See the failed checks") { store.open(pr.id, tab: .checks) } }
       if pr.canMerge { add("Squash and merge") { store.merge(pr) } }

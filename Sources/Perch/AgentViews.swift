@@ -21,27 +21,17 @@ struct AgentGlyph: View {
   var body: some View { MarkView(mark: kind.mark, size: size, tile: kind == .codex || kind == .opencode ? .primary : kind.color) }
 }
 
-/// Who wrote the pull request, found on this Mac. A tap sends the newest review back to that session.
 struct WriterPill: View {
-  @ObservedObject var store: PRStore
-  let id: Int
   let session: AgentSession
   var body: some View {
-    let pr = store.find(id)
-    Button { if let pr { store.relay(pr) } } label: {
-      HStack(spacing: z(6)) {
-        AgentGlyph(kind: session.kind, size: z(16))
-        Text(session.kind.title).font(.system(size: Zoom.s * 12, weight: .semibold))
-        if session.live { Circle().fill(Status.waiting.color).frame(width: z(6), height: z(6)) }
-      }
-      .padding(.horizontal, z(9)).frame(height: z(26))
-      .glass(Capsule(), plain: Color.primary.opacity(0.1)).contentShape(Capsule())
+    HStack(spacing: z(6)) {
+      AgentGlyph(kind: session.kind, size: z(16))
+      Text(session.kind.title).font(.system(size: Zoom.s * 12, weight: .semibold))
+      if session.live { Circle().fill(Status.waiting.color).frame(width: z(6), height: z(6)) }
     }
-    .buttonStyle(.plain)
-    .disabled(pr?.status != .blocked)
-    .help(pr?.status == .blocked
-      ? "Written in the \(session.kind.title) session \"\(session.title)\". Send the review back to it"
-      : "Written in the \(session.kind.title) session \"\(session.title)\"" + (session.live ? ", working right now" : ""))
+    .padding(.horizontal, z(9)).frame(height: z(26))
+    .glass(Capsule(), plain: Color.primary.opacity(0.1)).contentShape(Capsule())
+    .help("Written in the \(session.kind.title) session \"\(session.title)\"" + (session.live ? ", working right now" : ""))
   }
 }
 
@@ -133,7 +123,7 @@ struct AgentsRows: View {
           AgentGlyph(kind: k, size: z(22))
           VStack(alignment: .leading, spacing: z(1)) {
             Text(k.title).font(.system(size: Zoom.s * 13, weight: .semibold))
-            Text(k.adapter != nil && Adapters.npm == nil ? "Needs Node to talk to Perch" : hasTools.v[k] == true ? "Talks to Perch, has Perch's check" : "Talks to Perch")
+            Text(k.adapter != nil && Adapters.npm == nil ? "Needs Node to talk to Perch" : hasTools.v[k] == true ? "Talks to Perch, has Perch tools" : "Talks to Perch")
               .font(.system(size: Zoom.s * 11.5)).foregroundStyle(.secondary)
           }
           Spacer()
@@ -152,7 +142,7 @@ struct AgentsRows: View {
       if !PerchToolsInstall.supported.isEmpty, PerchToolsInstall.supported.contains(where: { hasTools.v[$0] != true }) {
         // Only the agents whose own tools Perch can add to are named: the others get the check in sessions Perch starts.
         let names = ListFormatter.localizedString(byJoining: PerchToolsInstall.supported.map(\.title))
-        Button(adding.v ? "Adding" : "Give \(names) Perch's check") {
+        Button(adding.v ? "Adding" : "Give \(names) Perch tools") {
           adding.v = true
           Task {
             _ = await PerchToolsInstall.addAll()
@@ -162,7 +152,7 @@ struct AgentsRows: View {
           }
         }
         .disabled(adding.v)
-        .help("Adds perch_check to the tools of \(names), so each can check its change before it opens a pull request, in any app")
+        .help("Adds perch_check and perch_send to the tools of \(names), so each can check its change before it opens a pull request, in any app")
       }
     }
     .task { await refresh() }

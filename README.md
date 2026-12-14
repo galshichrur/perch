@@ -18,7 +18,7 @@
 
 <p align="center"><img src="docs/img/app.webp" width="640" alt="Perch showing the Finish line and stacked pull requests on macOS"></p>
 
-Coding agents open pull requests faster than you can track them across browser tabs. Perch sits quietly in your Mac menu bar as three dots, checks what your agents wrote, sends requested changes back to the session that wrote them, and merges what is ready.
+Coding agents open pull requests faster than you can track them across browser tabs. Perch sits quietly in your Mac menu bar as three dots, checks what your agents wrote, shows reviewer feedback, and merges what is ready.
 
 Free and open source (MIT). Zero Electron, zero servers, zero accounts, zero API keys.
 
@@ -36,7 +36,7 @@ Prefer a zip? Download [Perch.zip](https://github.com/galshichrur/perch/releases
 
 - **Finish line in your menu bar.** Three dots show what is ready (green), waiting on approval (amber), or blocked/needing changes (red). Press **Option-Space** from any app for Quick Look.
 - **Proof card on every PR (no LLM).** Deterministic rules run on the diff to flag deleted, skipped, or weakened tests (`XCTSkip`, `.skip`), CI config edits, missing tests, secrets, database migrations, and oversized diffs before you click Merge.
-- **Close the loop with your coding agents.** Works with **Claude Code**, **Codex**, **Gemini CLI**, **GitHub Copilot**, and **OpenCode** over ACP (Agent Client Protocol), plus the `perch_check` MCP tool. Reviews asking for changes go back to the session that wrote the PR (capped at 3 rounds).
+- **Work with your coding agents.** Works with **Claude Code**, **Codex**, **Gemini CLI**, **GitHub Copilot**, and **OpenCode** over ACP (Agent Client Protocol), plus the `perch_check` MCP tool. To discuss feedback in the original T3 Code conversation, right-click a PR, choose **Copy link**, then **Open the chat** and paste the link when ready.
 - **Read and review without the browser.** Full PR descriptions, inline comments under the code they belong to, failed checks first, commits, full diff, viewed marks, and a compact floating review bar. Open any file at its changed line in **Zed, VS Code, Cursor, Xcode, Antigravity, JetBrains**, and 20+ Mac editors.
 - **Stacked pull requests, merged safely.** Displays stacks in landing order and merges whole approved stacks in one click via `gh stack`, with a **5-second Undo countdown** and a lock on one-way doors (migrations, auth, secrets, payments).
 - **Local dev servers in the same sidebar.** Detects running localhost servers on your Mac with project, branch/worktree, and port, starts projects your way, and stops any port in one click.
@@ -49,6 +49,16 @@ Prefer a zip? Download [Perch.zip](https://github.com/galshichrur/perch/releases
 - Optional: Claude Code, Codex, or Gemini CLI already signed in on your Mac for short PR summaries and stack names — no API key needed.
 - Optional: `gh extension install github/gh-stack` for one-click whole-stack squash merges.
 - Optional: Slack token (stored locally on your Mac) to share PR links for review, or [T3 Code](https://t3.codes) to jump straight to the chat that opened a PR.
+
+## Request review from your agent
+
+1. Open **Settings → Connections → Slack → Connect Slack**. Follow the guided Slack app setup for your workspace. Paste the User OAuth Token only into Perch, never into chat or a repository. Sharing uses `chat:write` and `channels:read`. Message history is only requested if you also enable Slack missions. If an older token cannot look up names, reconnect or use a channel link.
+2. In **Settings → Agents**, enable Perch for your agent. For another MCP client, register the installed app's `Contents/MacOS/Perch` executable with `--mcp` over stdio. Refresh the client's tools and check for `perch_check` and `perch_send`.
+3. Ask: **“Send this PR for review in #engineering and #design.”** The agent calls `perch_send` once per channel, e.g. `{"url":"https://github.com/owner/repo/pull/12","channel":"#engineering"}`. Perch posts only the verified open PR link as you. Use an exact public channel name, channel link, or channel ID. Slack workspace restrictions still apply.
+
+The default channel is optional. An explicit channel overrides it; an invalid one never redirects to the default. Perch skips repeat deliveries of the same PR commit to the same channel on this Mac. For CLI use, first run `Perch --slack` without a URL and verify the usage includes `--channel` (older builds ignore it). Then run `Perch --slack '<PR URL>' --channel '#engineering'`.
+
+For team defaults, put the channel and review policy in the project's agent instructions. Have the original agent watch GitHub and read the review and inline comments in that conversation. Perch never starts a chat to deliver a review.
 
 ## Your data
 

@@ -17,14 +17,11 @@ final class PullRequestTests: XCTestCase {
     XCTAssertEqual(mark.value, false)
   }
 
-  func testOnlyTheLatestBlockingReviewCanBeRelayedAutomatically() {
-    var pr = PR(id: 1, title: "", url: "", head: "", base: "", updatedAt: "", headOid: "", reviewDecision: "", failedChecks: "", isDraft: false, status: .blocked, note: "")
-    pr.rounds = [Round(at: Date(), key: "new", status: .blocked, note: "")]
-    XCTAssertTrue(pr.canAutoRelay("new", enabled: true))
-    XCTAssertFalse(pr.canAutoRelay("new", enabled: false))
-    XCTAssertFalse(pr.canAutoRelay("old", enabled: true))
-    pr.status = .unreviewed
-    XCTAssertFalse(pr.canAutoRelay("new", enabled: true))
+  @MainActor func testRequestedChangesStayWithTheUserForReview() async {
+    let pr = PR(id: 1, title: "", url: "", head: "", base: "", updatedAt: "", headOid: "", reviewDecision: "", failedChecks: "", isDraft: false, status: .blocked, note: "Add a regression test")
+    let (pile, reason) = PRStore().pile(pr)
+    XCTAssertEqual(pile, .look)
+    XCTAssertEqual(reason, pr.note)
   }
 
   func testSettingsResetInvalidatesEachFeedIndependently() throws {

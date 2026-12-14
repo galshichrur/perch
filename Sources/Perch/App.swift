@@ -1711,8 +1711,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // `--finish` shows the review being written, `--split` the side by side diff.
         if args.contains("--finish") { Reviewing.shared.finishing = n }
         if args.contains("--split") { Reviewing.shared.split = true }
-        // `--capped` shows it after its review went back to the chat as many times as Perch sends it on its own.
-        if args.contains("--capped") { for r in 1...Proof.rounds { prs.relayed["\(n)|r\(r)"] = Date().addingTimeInterval(Double(-600 * r)) } }
         if args.contains("--comment"), let f = prs.parsed[n]?.files.first(where: { $0.path.hasSuffix("InvoiceRow.tsx") }), let l = f.lines.first(where: { $0.new == 13 }) {
           Reviewing.shared.pick(n, f, l, side: "RIGHT", shift: false)
         }

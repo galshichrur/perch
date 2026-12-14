@@ -15,10 +15,10 @@ Last updated: 2026-12-07
 ## Category & Positioning
 - **Old category (crowded):** GitHub menu bar notification app (Gitify, Trailer, PullBar, GitBar, RepoBar).
 - **Wedge category (wide open):** The native Mac finish line for pull requests — built for developers shipping with AI coding agents (Claude Code, Codex, Gemini CLI, Copilot, OpenCode) and stacked PRs.
-- **One-liner:** Your agents write the code. Perch checks it, sends reviews back to the agent session that wrote it, and lands what is ready — from your Mac menu bar.
+- **One-liner:** Your agents write the code. Perch checks it, shows reviewer feedback, and lands what is ready — from your Mac menu bar.
 - **Core differentiators:**
   1. **Deterministic Proof Card (no LLM):** Instantly flags deleted/skipped/weakened tests (`XCTSkip`, `.skip`), CI config edits, missing tests, secrets, migrations, and oversized diffs — catching what green checks hide.
-  2. **Closed-Loop ACP Agent Routing:** Reviews asking for changes go straight back to the coding agent session that wrote the PR (Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode) over ACP, capped at 3 rounds before handing back to you. Includes `perch_check` MCP tool.
+  2. **Original chat:** Open the linked T3 Code conversation and share the PR link when ready. Agents can check their changes with `perch_check`.
   3. **Full In-App PR Review + 20+ Mac IDEs:** Read descriptions, inline comments, checks, commits, and full diffs natively inside Perch. Open any file at the changed line in Zed, VS Code, Cursor, Xcode, Antigravity, JetBrains, etc.
   4. **First-Class Stacked PRs + Safe Merge:** Shows stacks in landing order, merges whole approved stacks in one click via `gh stack`, gives a 5-second Undo countdown, and locks one-way doors (migrations, secrets, auth, payments).
   5. **Menu Bar Dots + Option-Space Quick Look + Local Dev Servers:** Three dots in the menu bar (green = ready, amber = waiting on approval, red = needs you), instant `Option-Space` quick panel, and local dev server discovery/start/stop.

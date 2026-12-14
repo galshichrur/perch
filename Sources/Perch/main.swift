@@ -74,7 +74,10 @@ if let i = CommandLine.arguments.firstIndex(of: "--chats"), CommandLine.argument
 // `--slack <pull request link>` sends that pull request to the review channel, as Send to Slack does. Add `--again`
 // to post a commit a second time. For a chat that opened the pull request: one line comes back, and the exit code.
 // `--mcp` serves Perch's tools to an agent over MCP. See [[PerchMCP]].
-if CommandLine.arguments.contains("--mcp") { PerchMCP.serve() }
+if CommandLine.arguments.contains("--mcp") {
+  Task.detached { await PerchMCP.serve() }
+  dispatchMain()
+}
 // `--check [folder]` prints what perch_check would tell an agent.
 if let i = CommandLine.arguments.firstIndex(of: "--check") {
   print(PerchMCP.check(CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : FileManager.default.currentDirectoryPath))
@@ -127,20 +130,23 @@ if let i = CommandLine.arguments.firstIndex(of: "--writer"), CommandLine.argumen
   exit(0)
 }
 
-if let i = CommandLine.arguments.firstIndex(of: "--slack") {
-  let link = CommandLine.arguments.count > i + 1 ? CommandLine.arguments[i + 1] : ""
-  let again = CommandLine.arguments.contains("--again")
-  let watched = MainActor.assumeIsolated { Repos.all }
-  let sem = DispatchSemaphore(value: 0)
-  nonisolated(unsafe) var code: Int32 = 1
-  Task.detached {
-    let r = await Slack.send(link: link, again: again, watched: watched) { repo, n in Repos.id(repo, n) }
-    print(r.said)
-    code = r.ok ? 0 : 1
-    sem.signal()
+if CommandLine.arguments.dropFirst().first == "--slack" {
+  let args = Array(CommandLine.arguments.dropFirst(2))
+  let options = Array(args.dropFirst().filter { $0 != "--again" })
+  guard let link = args.first, options.isEmpty || (options.count == 2 && options.first == "--channel") else {
+    print("Usage: Perch --slack <PR URL> [--channel '#name'] [--again]")
+    exit(1)
   }
-  sem.wait()
-  exit(code)
+  Task.detached {
+    do {
+      print(try await Slack.share(link: link, channel: options.last, again: args.contains("--again")).message)
+      exit(0)
+    } catch {
+      print((error as? SlackSetupError)?.words ?? "Check Slack delivery before retrying.")
+      exit(1)
+    }
+  }
+  dispatchMain()
 }
 
 // `--clashtest <folder> <head> <base> <mine|both|theirs> [push]` reads the conflicts of two branches of a repository on

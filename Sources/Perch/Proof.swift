@@ -77,7 +77,7 @@ struct Proof: Equatable {
     return p
   }
 
-  static func make(pr: PR, d: PRDetail, files: [DiffFile], chats: [Chat], writer: AgentSession? = nil, sentBack: Int) -> Proof {
+  static func make(pr: PR, d: PRDetail, files: [DiffFile], chats: [Chat], writer: AgentSession? = nil) -> Proof {
     // GitHub's own file list counts too, so a diff too large to send still shows a migration.
     var p = fromDiff(files, more: d.viewed?.keys.sorted() ?? [])
     func add(_ id: String, _ kind: Kind, _ icon: String, _ text: String, _ go: Go? = nil) { p.facts.append(.init(id: id, kind: kind, icon: icon, text: text, go: go)) }
@@ -114,7 +114,6 @@ struct Proof: Equatable {
     else if let any = said.first { add("review", .info, "text.bubble", "Reviewed by \(any.key), not approved yet", .talk) }
     else if let asked = d.reviewers?.first(where: { $0.state == "REQUESTED" }) { add("review", .info, "person", "Waiting for \(asked.login) to review") }
     else { add("review", .info, "person", "No review yet") }
-    if sentBack > 0 { add("rounds", sentBack >= Proof.rounds ? .warn : .info, "arrow.triangle.2.circlepath", sentBack == 1 ? "Sent back to its agent once" : "Sent back to its agent \(sentBack) times") }
 
     // Evidence the agent left: its session, its chat, pictures of the change working.
     if let l = d.logs { add("logs", .info, "terminal", "The agent's session log", .link(l)) }
@@ -130,10 +129,7 @@ struct Proof: Equatable {
     return p
   }
 
-  /// After this many trips back to its chat, a pull request comes back to you.
-  static let rounds = 3
-
-  private static let ids = ["lane", "checks", "ci", "test-gone", "test-skip", "test-weak", "tests", "review", "rounds", "size", "pictures", "logs", "chat"]
+  private static let ids = ["lane", "checks", "ci", "test-gone", "test-skip", "test-weak", "tests", "review", "size", "pictures", "logs", "chat"]
   private static func order(_ id: String) -> Int { ids.firstIndex(of: String(id.split(separator: "|").first ?? "")) ?? ids.count }
   private static func count(_ n: Int, _ word: String) -> String { n == 1 ? "1 \(word)" : "\(n) \(word)s" }
   private static func name(_ path: String) -> String { (path as NSString).lastPathComponent }
@@ -210,17 +206,14 @@ struct Proof: Equatable {
 // MARK: - The store's side
 
 extension PRStore {
-  /// How many times its reviews went back to its chat.
-  func sentBack(_ id: Int) -> Int { relayed.keys.filter { $0.hasPrefix("\(id)|") && !$0.hasSuffix("|") }.count }
-
   /// The proof of an open pull request, once its page has been read. Worked out again only when what it reads changes.
   func proof(_ id: Int) -> Proof? {
     guard let d = details[id], let files = parsed[id]?.files, let pr = find(id) else { return nil }
     let chats = self.chats[id] ?? []
     let writer = Writers.shared.byPR[id]
-    let key = "\(d.stamp)|\(d.fetched.timeIntervalSince1970)|\(chats.count)|\(writer?.id ?? "")|\(sentBack(id))|\(pr.media.count)"
+    let key = "\(d.stamp)|\(d.fetched.timeIntervalSince1970)|\(chats.count)|\(writer?.id ?? "")|\(pr.media.count)"
     if let hit = ProofCache.shared.items[id], hit.key == key { return hit.proof }
-    let p = Proof.make(pr: pr, d: d, files: files, chats: chats, writer: writer, sentBack: sentBack(id))
+    let p = Proof.make(pr: pr, d: d, files: files, chats: chats, writer: writer)
     ProofCache.shared.put(id, key: key, proof: p)
     return p
   }

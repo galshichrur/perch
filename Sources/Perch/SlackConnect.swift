@@ -4,12 +4,10 @@ import SwiftUI
 
 // MARK: - Connecting Slack, one step at a time
 
-/// The one way to connect Slack: a link opens Slack's own "create app" page with Perch's app already filled in,
-/// so there is nothing to pick. It only connects your Slack account. What Perch then does with it, like sending a
-/// pull request to a channel or Slack missions, has its own switch, off until you turn it on.
 enum SlackSetup {
-  /// What the token may do: post as you, and read for missions. Nothing else.
-  static let scopes = ["chat:write"] + SlackRead.scopes
+  static var scopes: [String] {
+    ["chat:write"] + (UserDefaults.standard.bool(forKey: "missions") ? SlackRead.scopes : ["channels:read"])
+  }
 
   static var manifest: [String: Any] {
     [
@@ -119,7 +117,7 @@ struct SlackConnectCard: View {
         MarkView(mark: .slack, size: 40, tile: .primary)
         VStack(alignment: .leading, spacing: 2) {
           Text("Connect Slack").font(.system(size: 16, weight: .semibold))
-          Text("Your own Slack account, nothing turned on.").font(.system(size: 12.5)).foregroundStyle(.secondary)
+          Text(Missions.isOn ? "Share PRs and read messages for missions." : "Post PRs as you and look up public channels.").font(.system(size: 12.5)).foregroundStyle(.secondary)
         }
         Spacer()
         Text("\(f.step + 1) of 3").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).monospacedDigit()

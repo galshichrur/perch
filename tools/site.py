@@ -247,7 +247,7 @@ PAGES = [
       ("h2", "Without an AI tool"),
       ("p", "Perch still works. The colors then follow GitHub's own review state: approved is green, changes requested is red. Rows keep their real titles, and stacks are still shown in order."),
       ("h2", "Your coding agent"),
-      ("p", "Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. When a review asks for changes, it goes back to the session that wrote the pull request, with its whole context. If <a href=\"https://t3.codes\">T3 Code</a> is on your Mac, each pull request can also open the chat that made it."),
+      ("p", "Perch talks to Claude Code, Codex, Gemini CLI, GitHub Copilot and OpenCode over ACP, the Agent Client Protocol. If <a href=\"https://t3.codes\">T3 Code</a> is on your Mac, each pull request can also open the chat that made it."),
     ],
     faq=[("Do I need to give Perch an API key?", "No. Perch runs the tool you already use, with the sign-in that tool already has."),
          ("What does Perch send to the AI?", "The titles and the start of the descriptions of your open pull requests, and the text of a new review. It is sent by the AI tool on your Mac, under your own account with that tool."),
@@ -335,7 +335,7 @@ PAGES = [
         ["Idle resource footprint", "~0.075% CPU, ~77 MB RAM (measured on 200 PRs)", "Electron runtime footprint"],
         ["Read PR diffs & comments in-app", "Yes — full PR description, inline comments, checks, commits, and diff", "No — opens GitHub in your browser"],
         ["Approve / Request changes / Merge in-app", "Yes — plus one-click stacked PR merge and 5-second Undo", "No — mark read/done, then act in the browser"],
-        ["AI coding agent loop (ACP)", "Yes — sends changes back to Claude Code, Codex, Gemini CLI, Copilot, OpenCode", "No"],
+        ["Coding agent support (ACP)", "Yes — Claude Code, Codex, Gemini CLI, Copilot, OpenCode", "No"],
         ["Deterministic Proof Card", "Yes — flags skipped/deleted tests, CI edits, risky migrations", "No"],
         ["GitHub Enterprise / Issues / Linux", "No (github.com PRs on macOS 14+ only)", "Yes (Enterprise, issues, discussions, Windows/Linux)"],
         ["Price & license", "Free, MIT open source", "Free, MIT open source"]]),
@@ -345,7 +345,7 @@ PAGES = [
               "<b>You prefer reviewing inside GitHub in your browser</b> and only want a lightweight menu bar alert counter."]),
       ("h2", "When Perch is the better choice"),
       ("ul", ["<b>You want to finish pull requests without browser tabs:</b> read descriptions, check inline comments, inspect diffs, and approve or merge inside one native Mac window.",
-              "<b>You work with AI coding agents:</b> Perch checks agent diffs for skipped tests and risky changes, then routes review comments back to Claude Code, Codex, Gemini CLI, Copilot, or OpenCode.",
+              "<b>You work with AI coding agents:</b> Perch checks agent diffs for skipped tests and risky changes, and lets you open the original T3 Code chat.",
               "<b>You ship stacked PRs:</b> stacks stay grouped in landing order and merge together via <code>gh stack</code> without losing approvals.",
               "<b>You want native Mac speed:</b> 120 fps scrolling, Option-Space Quick Look, and 0% idle CPU with no Electron memory overhead."]),
       ("h2", "Can you run both?"),
@@ -354,7 +354,7 @@ PAGES = [
       ("p", "Perch needs no account or server — it reuses your local GitHub CLI (<code>gh</code>) sign-in. Run one line in Terminal:"),
       ("code", INSTALL),
     ],
-    faq=[("Is Perch a drop-in replacement for Gitify?", "For pull requests on macOS, yes — and it goes further by letting you read diffs, review, merge stacks, and loop back to coding agents in-app. For GitHub issues, discussions, releases, or Windows/Linux, keep Gitify."),
+    faq=[("Is Perch a drop-in replacement for Gitify?", "For pull requests on macOS, yes — and it goes further by letting you read diffs, review, merge stacks, and open linked T3 Code chats. For GitHub issues, discussions, releases, or Windows/Linux, keep Gitify."),
          ("Does Perch use Electron?", "No. Perch is written in ~20,500 lines of native Swift (AppKit and SwiftUI) with zero third-party packages."),
          ("Is Perch free like Gitify?", "Yes. Perch is $0 forever under the MIT license, with no account and no Pro tier.")],
     related=["alternatives", "github-menu-bar-app", "coding-agent-pull-requests"],
@@ -362,7 +362,7 @@ PAGES = [
   dict(
     slug="coding-agent-pull-requests", nav="Agent PR workflow",
     title="Review and merge pull requests from Claude Code, Codex and Gemini on Mac: Perch",
-    desc="Coding agents open pull requests faster than you can review them in browser tabs. Perch is a free native Mac app that verifies agent diffs, catches skipped tests, sends feedback back over ACP, and merges safely.",
+    desc="Coding agents open pull requests faster than you can review them in browser tabs. Perch is a free native Mac app that verifies agent diffs, catches skipped tests, shows reviewer feedback, and merges safely.",
     tok="agents", h1="How to review and land pull requests from Claude Code, Codex and Gemini",
     lead="Running three or more coding agents in parallel creates a new bottleneck: nine open pull requests, green CI ticks that hide skipped tests, and endless context switching. Perch is the native Mac finish line built for that workflow.",
     blocks=[
@@ -373,11 +373,12 @@ PAGES = [
               "<b>CI modifications:</b> changes to GitHub Actions workflows or check configurations.",
               "<b>One-way doors:</b> database migrations, secrets, auth, payment paths, or bulk file deletions.",
               "<b>Scope &amp; evidence:</b> lines, files, folders touched, plus a direct link to the agent session that opened the PR."]),
-      ("h2", "2. Send reviews straight back to the coding agent"),
+      ("h2", "2. Continue in the original chat"),
       ("p", "Perch connects to <b>Claude Code</b>, <b>Codex</b>, <b>Gemini CLI</b>, <b>GitHub Copilot</b>, and <b>OpenCode</b> through the open Agent Client Protocol (ACP) — whether you ran them in a terminal, Zed, VS Code, Cursor, T3 Code, Orca, or Conductor."),
-      ("ul", ["When you or a teammate request changes, Perch sends the review back to the exact session that wrote the pull request with full context.",
-              "Perch caps automatic fix loops at <b>three rounds</b> so an agent stuck in a bad plan hands the decision back to you: send once more or close with a reason.",
-              "Agents can also call Perch's <code>perch_check</code> MCP tool before opening a PR to catch skipped tests or risky edits before they ever hit your queue."]),
+      ("ul", ["Right-click the pull request and choose <b>Copy link</b>. Choose <b>Open the chat</b> to return to the linked T3 Code conversation.",
+              "Paste the link when you’re ready. Ask the agent to read the latest review and unresolved inline threads before proposing changes.",
+              "Agents can call <code>perch_check</code> before opening a PR to catch skipped tests or risky edits.",
+              "Connect Slack in Settings, then enable Perch in Agents. Ask your agent to send a PR to #engineering. The <code>perch_send</code> tool posts the link once per commit and channel. Your agent can follow GitHub feedback in the original conversation."]),
       ("h2", "3. Open any file in your IDE and merge with a 5-second undo"),
       ("p", "Review diffs directly inside Perch's 120 fps native Core Text viewer, or click one button to jump straight to the changed line in <b>Zed, VS Code, Cursor, Xcode</b>, or 20+ other Mac editors. When a PR or whole stack is ready:"),
       ("ul", ["<b>5-second Undo countdown:</b> pressing Merge counts down 5, 4, 3 so you can cancel immediately before touching <code>main</code>.",
@@ -386,7 +387,7 @@ PAGES = [
       ("h2", "Install in one command"),
       ("code", INSTALL),
     ],
-    faq=[("Which coding agents work with Perch?", "Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode over ACP, plus any MCP-capable agent via the perch_check tool."),
+    faq=[("Which coding agents work with Perch?", "Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode over ACP, plus MCP clients via perch_check and perch_send."),
          ("Does Perch require an API key or cloud account?", "No. Perch runs locally on your Mac, uses your local GitHub CLI sign-in, and optionally uses whichever AI CLI you are already signed into."),
          ("Does the Proof Card use an LLM?", "No. The Proof Card runs deterministic rules directly on the diff, so it is instant, free, and never hallucinates.")],
     related=["ai", "code-review", "stacked-pull-requests"],
@@ -435,14 +436,14 @@ APP_LD = {"@type": "SoftwareApplication", "@id": BASE + "/#app", "name": "Perch"
           "url": BASE + "/",
           "downloadUrl": f"https://github.com/{REPO}/releases/latest/download/Perch.zip",
           "releaseNotes": f"{BASE}/changelog/#v{VERSION}",
-          "description": "A free, open source native Swift Mac menu bar app for GitHub pull requests. Reviews diffs, checks what coding agents wrote, sends reviews back over ACP to Claude Code, Codex, Gemini CLI, Copilot and OpenCode, merges stacked PRs in one click, and manages local dev servers.",
+          "description": "A free, open source native Swift Mac menu bar app for GitHub pull requests. Reviews diffs, checks what coding agents wrote, opens linked T3 Code conversations, merges stacked PRs in one click, and manages local dev servers.",
           "featureList": [
               "GitHub pull request status dots in the macOS menu bar",
               "Full in-app PR viewer with Markdown, inline comments, checks, and diff review",
               "One-click stacked pull request merge via gh stack",
               "Deterministic proof card flagging skipped or deleted tests and risky migrations",
               "5-second undo countdown on merge",
-              "Agent Client Protocol (ACP) review loop with Claude Code, Codex, Gemini CLI, Copilot, and OpenCode",
+              "Agent Client Protocol (ACP) support for Claude Code, Codex, Gemini CLI, Copilot, and OpenCode",
               "Local dev server discovery, start, and one-click stop",
               "Open PR files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs"
           ],
@@ -575,7 +576,7 @@ def page(p):
             "name": "Mac menu bar apps for GitHub pull requests",
             "itemListElement": [
                 {"@type": "ListItem", "position": 1, "name": "Perch", "url": f"{BASE}/",
-                 "description": "Free, open source Mac app for your pull requests, review queue, stacked PR merging, coding agent loop, and local dev servers."},
+                 "description": "Free, open source Mac app for your pull requests, review queue, stacked PR merging, coding agent support, and local dev servers."},
                 {"@type": "ListItem", "position": 2, "name": "Gitify", "url": "https://gitify.io",
                  "description": "Free, open source menu bar app for GitHub notifications of every kind."},
                 {"@type": "ListItem", "position": 3, "name": "Trailer", "url": "https://github.com/ptsochantaris/trailer",
@@ -592,7 +593,7 @@ def page(p):
 ISSUES = f"https://github.com/{REPO}/issues"
 SIMPLE = [
   dict(
-    slug="privacy", nav="Privacy", tok="privacy", updated="1 December 2026",
+    slug="privacy", nav="Privacy", tok="privacy", updated="14 December 2026",
     title="Privacy: Perch", h1="Privacy",
     desc="Perch the app collects nothing: no account, no tracking and no server of ours. This page says what the app and this website do with data.",
     lead="The short version: the app collects nothing. There is no account, no tracking in the app, and no server of ours.",
@@ -600,7 +601,7 @@ SIMPLE = [
       ("h2", "The app"),
       ("p", "Perch runs on your Mac. It has no account and it sends nothing to us. What it does over the network is this:"),
       ("ul", ["<b>GitHub.</b> Perch reads and changes your pull requests through the GitHub CLI you signed in to. It also asks GitHub whether a newer Perch exists, and downloads it from there.",
-              "<b>Slack, if you set it up.</b> When you press Send, Perch posts the link of the pull request to the channel you chose, with your own token. The token stays on your Mac, in a file only you can read.",
+              "<b>Slack, if you set it up.</b> Perch can look up public channels and post PR links as you from the app, command line or a connected agent. Perch stores your token and delivery records locally. The agent tool does not return the token. Slack missions optionally read messages to find requests for you.",
               "<b>An AI tool, if one is on your Mac.</b> Perch can ask Claude Code, Codex or Gemini to read a review and to give pull requests short names. The tool runs on your Mac under your own account, and the text it reads goes to its maker under your agreement with them, not ours."]),
       ("p", "Settings, cached pictures and logs stay in a folder on your Mac. Delete the app and that folder, and nothing is left."),
       ("h2", "This website"),
@@ -1189,7 +1190,7 @@ HOME_FAQ = [("Is it really free?", "Yes. Perch is free and open source under the
 
 def home_head():
     title = "Perch: every pull request over the finish line, from your Mac menu bar"
-    desc = "Perch is a free, open source Mac menu bar app for GitHub pull requests. It checks what your coding agent wrote, sends reviews back to the session that wrote it, and lands what is ready. Works with Claude Code, Codex, Gemini, Copilot and OpenCode."
+    desc = "Perch is a free, open source Mac menu bar app for GitHub pull requests. It checks what your coding agent wrote, shows reviewer feedback, and lands what is ready. Works with Claude Code, Codex, Gemini, Copilot and OpenCode."
     graph = [ORG_LD, {"@type": "WebSite", "@id": BASE + "/#site", "url": BASE + "/", "name": "Perch", "description": desc, "inLanguage": "en", "publisher": {"@id": BASE + "/#org"}}, APP_LD, faq_ld(HOME_FAQ)]
     return f"""<title>{title}</title>
 <meta name="description" content="{desc}">
@@ -1198,11 +1199,11 @@ def home_head():
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Perch">
 <meta property="og:title" content="Perch: every pull request, over the finish line">
-<meta property="og:description" content="Your agents write the code. Perch checks it, sends it back to the agent that wrote it, and lands what is ready. Works with every coding agent. Free and open source.">
+<meta property="og:description" content="Your agents write the code. Perch checks it, shows reviewer feedback, and lands what is ready. Works with every coding agent. Free and open source.">
 <meta property="og:url" content="{BASE}/">
 {share("home", "Every pull request is one dot. The Perch window with a list of pull requests, each with a green, amber or red mark.")}
 <meta name="twitter:title" content="Perch: every pull request, over the finish line">
-<meta name="twitter:description" content="Your agents write the code. Perch checks it, sends it back to the agent that wrote it, and lands what is ready. Works with every coding agent. Free and open source.">
+<meta name="twitter:description" content="Your agents write the code. Perch checks it, shows reviewer feedback, and lands what is ready. Works with every coding agent. Free and open source.">
 {icons("#1c1c1f")}
 <link rel="alternate" type="text/plain" title="LLMs.txt" href="{BASE}/llms.txt">
 <link rel="alternate" type="application/rss+xml" title="Perch Blog &amp; Releases" href="{BASE}/feed.xml">
@@ -1262,7 +1263,7 @@ def main():
     write(INDEXNOW + ".txt", INDEXNOW + "\n")   # proves to Bing and the other IndexNow engines that the site is ours
     write("llms.txt", f"""# Perch
 
-> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, sends reviews asking for changes back to the coding agent session over ACP, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: $0 (free).
+> Perch is a free, open source native Swift Mac menu bar app for GitHub pull requests. It shows every pull request you opened and every one waiting for your review, opens full diffs and comments inside the app, merges a whole approved stack in one click, checks what coding agents wrote with a deterministic proof card, opens linked T3 Code conversations, opens PR files in your chosen IDE, and manages local dev servers. Requires macOS 14 or later and the GitHub CLI. Current version: {VERSION}. License: MIT. Price: $0 (free).
 
 - Install: `{INSTALL}`
 - Full machine-readable handbook: [{BASE}/llms-full.txt]({BASE}/llms-full.txt)
@@ -1279,7 +1280,7 @@ def main():
 - Architecture: 100% native Swift (AppKit + SwiftUI), zero Electron, zero third-party packages. ~0% idle CPU, 120 fps scrolling on 200-PR queues.
 - GitHub support: github.com via your local GitHub CLI sign-in. GitHub Enterprise is not supported yet.
 - Optional AI: Claude Code, Codex, or Gemini (through Antigravity) using the tool already signed in on your Mac. No API key required.
-- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through ACP (Agent Client Protocol), plus the `perch_check` MCP tool.
+- Coding agents: Claude Code, Codex, Gemini CLI, GitHub Copilot, and OpenCode through ACP (Agent Client Protocol), plus `perch_check` for PR checks and `perch_send` for Slack review requests over MCP.
 - Privacy: Perch has no server and no account. All GitHub requests go directly from your Mac using your own sign-in.
 
 ## Source
@@ -1299,7 +1300,7 @@ Install command: `{INSTALL}`
 Direct download: https://github.com/{REPO}/releases/latest/download/Perch.zip
 
 ## Summary
-Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, sends requested changes back to the coding agent session over ACP (Claude Code, Codex, Gemini CLI, GitHub Copilot, OpenCode), opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
+Perch is a native Swift macOS menu bar app for GitHub pull requests built for developers working with AI coding agents and stacked PRs. It lives in the menu bar as three status dots (green = approved/ready to merge, amber = waiting for approval, red = changes requested or blocked), opens full pull requests inside the app (description, inline comments, checks, commits, diff, viewed marks), merges whole approved stacks in one click via `gh stack` with a 5-second undo countdown, flags skipped or deleted tests and risky migrations on a deterministic proof card, opens linked T3 Code conversations, opens files in Zed, VS Code, Cursor, Xcode, and 20+ Mac IDEs, and lists/stops local dev servers.
 
 ## Verified Performance (v2.3.0)
 - Incremental release rebuilds: 1.17 s (347x faster than 406 s SwiftPM whole-module builds)

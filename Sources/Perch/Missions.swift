@@ -363,7 +363,7 @@ struct MissionStackView: View {
 
 /// Slack's Web API with your token. Only the methods in `allowed` can be called, and each of them only reads.
 enum SlackRead {
-  static let allowed: Set<String> = ["auth.test", "users.conversations", "conversations.history", "conversations.replies", "users.info"]
+  static let allowed: Set<String> = ["auth.test", "conversations.list", "users.conversations", "conversations.history", "conversations.replies", "users.info"]
   /// The user token scopes missions need. All of them only read.
   static let scopes = ["channels:read", "channels:history", "groups:read", "groups:history",
                        "im:read", "im:history", "mpim:read", "mpim:history", "users:read"]
@@ -401,6 +401,21 @@ enum SlackRead {
     guard let j = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.network }
     if j["ok"] as? Bool != true { throw Failure.slack(j["error"] as? String ?? "unknown_error") }
     return (j, http)
+  }
+
+  static func publicChannel(_ name: String, token: String) async throws -> String? {
+    do {
+      return try await Slack.lookup(name) { cursor in
+        var query = ["types": "public_channel", "exclude_archived": "true", "limit": "200"]
+        if !cursor.isEmpty { query["cursor"] = cursor }
+        let (result, _) = try await call("conversations.list", query, token: token)
+        guard let channels = result["channels"] as? [[String: Any]] else { throw Failure.network }
+        return (channels, (result["response_metadata"] as? [String: Any])?["next_cursor"] as? String ?? "")
+      }
+    } catch Failure.slack("missing_scope") { throw SlackSetupError("Reconnect Slack with channels:read or paste the channel link.") }
+    catch Failure.slack(let code) { throw SlackSetupError(Slack.plain(code)) }
+    catch Failure.limited(let seconds) { throw SlackSetupError("Slack rate limit. Try again in \(Int(seconds)) seconds.") }
+    catch { throw SlackSetupError("Could not load Slack channels. Nothing was posted.") }
   }
 
   static func me(token: String) async throws -> Me {
