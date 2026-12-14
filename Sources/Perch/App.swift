@@ -1128,7 +1128,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
       guard let self else { return }
       self.updateVisibility()
       KeyHints.shared.start()
-      Herald.onOpen = { [weak self] id in self?.prs.open(id); self?.showWindow() }
+      Herald.onOpen = { [weak self] notice in
+        if notice.opensReviews { self?.prs.show(.review) } else { self?.prs.open(notice.id) }
+        self?.showWindow()
+      }
       AgentRuns.shared.onNeedsYou = { [weak self] r in
         guard let id = r.prID else { return }
         Herald.post(.init(id: id, status: .waiting, image: self?.prs.thumbs[id], icon: "hand.raised.fill", words: "\(r.kind.title) asks you"))

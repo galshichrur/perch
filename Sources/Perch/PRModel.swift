@@ -675,8 +675,7 @@ final class PRStore: ObservableObject {
   var namings: [String: Naming] = [:]
   var namingBusy: Set<String> = []
   var askUpdated: Date?
-  var askLoaded = false
-  var knownAsk: [Int: String] = [:]
+  var reviewNews = ReviewNews()
   var viewer: String { get { UserDefaults.standard.string(forKey: "viewer") ?? Config.author } set { UserDefaults.standard.set(newValue, forKey: "viewer") } }
   var loading: Bool { reads.busy(.mine) }
   @Published var error: String?
@@ -880,7 +879,7 @@ final class PRStore: ObservableObject {
     chatRead.invalidate(); chats = [:]; thumbURL = [:]; thumbs = [:]
     closed = []; closedTotal = 0; closedCursor = nil
     nav.focus = nil; nav.list.objectWillChange.send(); nav.objectWillChange.send()
-    lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; teamError = nil; askUpdated = nil; askLoaded = false; knownAsk = [:]; clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
+    lastList = []; prs = []; askList = []; asks = []; teamList = []; team = []; teamUpdated = nil; teamError = nil; askUpdated = nil; reviewNews = ReviewNews(); clashes = [:]; stackOf = [:]; stacksSig = ""; error = nil; blocked = nil; accessAsked = .distantPast; updated = nil
     Task { await refresh() }
   }
 

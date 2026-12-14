@@ -47,6 +47,22 @@ enum Ask: String, Codable {
 
 enum Side: String { case finish, mine, review, team, agents }
 
+struct ReviewNews {
+  private var awaitingReview: [Int: Date]?
+
+  mutating func update(_ list: [PR], at now: Date = Date()) -> [PR] {
+    var active = awaitingReview ?? [:]
+    var arrivals: [PR] = []
+    for pr in list {
+      guard pr.ask?.yours == true else { active[pr.id] = nil; continue }
+      if awaitingReview != nil, active[pr.id] == nil { arrivals.append(pr) }
+      active[pr.id] = now
+    }
+    awaitingReview = active.filter { now.timeIntervalSince($0.value) < 86400 }
+    return arrivals
+  }
+}
+
 extension PR {
   /// The color of the dot at the start of the row.
   var dot: Color { ask == .team ? status.color : ask?.color ?? status.color }
@@ -63,14 +79,12 @@ extension PRStore {
 
   /// The list as it was when the app last ran, so this side is there with the first frame too.
   func restoreAsks() {
-    if demo { return }
+    if demo || askUpdated != nil { return }
     guard let d = try? Data(contentsOf: Self.askListURL), let s = try? JSONDecoder().decode(SavedAsks.self, from: d), s.repo == Repos.all.joined(separator: ",") else { return }
     askList = s.prs
     asks = layout(askList, review: true)
-    for p in askList { loadThumb(p); knownAsk[p.id] = Self.mark(p) }
+    for p in askList { loadThumb(p) }
   }
-
-  private static func mark(_ p: PR) -> String { "\(p.ask?.rawValue ?? "")|\(p.rounds.last?.key ?? "")|\(p.ask == .back ? p.headOid : "")" }
 
   /// Reads every open pull request of the repository that asks for your review or that you already reviewed.
   func refreshAsks() async {
@@ -90,7 +104,9 @@ extension PRStore {
     let base = "\(Repos.query) is:pr is:open -author:@me"
     // For trying this side on a repository where nobody asked you: PERCH_REVIEW_ALL=1 takes every open pull request of others.
     let wanted = ProcessInfo.processInfo.environment["PERCH_REVIEW_ALL"] == "1" ? "" : " review-requested:@me"
-    guard let data = await GitHub.graphql(query, ["a": base + wanted, "b": base + " reviewed-by:@me"]), reads.owns(ticket) else { return }
+    guard let data = await GitHub.graphql(query, ["a": base + wanted, "b": base + " reviewed-by:@me"]), reads.owns(ticket),
+          let requested = (data["a"] as? [String: Any])?["nodes"] as? [[String: Any]],
+          let reviewed = (data["b"] as? [String: Any])?["nodes"] as? [[String: Any]] else { return }
     func nodes(_ o: [String: Any], _ k: String) -> [[String: Any]] { (o[k] as? [String: Any])?["nodes"] as? [[String: Any]] ?? [] }
     func login(_ o: [String: Any], _ k: String = "author") -> String { (o[k] as? [String: Any])?["login"] as? String ?? "" }
     let me = ((data["viewer"] as? [String: Any])?["login"] as? String ?? viewer).lowercased()
@@ -100,10 +116,10 @@ extension PRStore {
       guard let num = o["number"] as? Int, let repo = Repos.named((o["repository"] as? [String: Any])?["nameWithOwner"] as? String) else { return nil }
       return Repos.id(repo, num)
     }
-    let asked = Set(nodes(data, "a").compactMap(key))
+    let asked = Set(requested.compactMap(key))
     var seen: Set<Int> = []
     var list: [PR] = []
-    for o in nodes(data, "a") + nodes(data, "b") {
+    for o in requested + reviewed {
       guard let n = key(o), seen.insert(n).inserted else { continue }
       if let state = o["state"] as? String, state != "OPEN" { continue }  // the search can list a merged one as open
       let commit = (nodes(o, "last").first?["commit"] as? [String: Any]) ?? [:]
@@ -168,15 +184,11 @@ extension PRStore {
     if laid != asks { asks = laid }
     for p in list { loadThumb(p) }
     // News: a pull request that became yours to look at since the last read.
-    for p in list {
-      let now = Self.mark(p), before = knownAsk[p.id]
-      knownAsk[p.id] = now
-      guard askLoaded, before != now, let a = p.ask, a.yours else { continue }
-      fresh.insert(p.id)
-      Herald.post(.init(id: p.id, status: .unreviewed, image: thumbs[p.id], tint: a.color, icon: a.icon))
+    let arrivals = reviewNews.update(list)
+    if let notice = Herald.Notice.reviews(arrivals, thumbnails: thumbs) {
+      fresh.formUnion(arrivals.map(\.id))
+      Herald.post(notice)
     }
-    knownAsk = knownAsk.filter { k, _ in list.contains { $0.id == k } }
-    askLoaded = true
     nameGroups(list, review: true)
     loadStacks(list)
     warmAll()

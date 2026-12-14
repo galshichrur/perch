@@ -15,24 +15,68 @@ enum Herald {
     var icon: String? = nil
     var words: String? = nil  // said in place of the number, for news that is more than a state
     var party = false         // a merge: the little burst and a sound, whatever the color
+    var opensReviews = false
+
+    static func reviews(_ requests: [PR], thumbnails: [Int: NSImage]) -> Notice? {
+      guard let first = requests.first, let ask = first.ask else { return nil }
+      let batch = requests.count > 1
+      return Notice(id: first.id, status: .unreviewed, image: batch ? nil : thumbnails[first.id],
+                    tint: ask.color, icon: ask.icon, words: batch ? "\(requests.count) reviews" : nil, opensReviews: batch)
+    }
   }
-  static var onOpen: ((Int) -> Void)?
+
+  enum Presentation<Panel: AnyObject> {
+    case idle, visible(Panel), dismissing(Panel)
+
+    var panel: Panel? {
+      switch self {
+      case .idle: return nil
+      case .visible(let current), .dismissing(let current): return current
+      }
+    }
+
+    mutating func show(_ candidate: Panel) -> Bool {
+      guard case .idle = self else { return false }
+      self = .visible(candidate)
+      return true
+    }
+
+    mutating func dismiss(_ candidate: Panel) -> Bool {
+      guard case .visible(let current) = self, current === candidate else { return false }
+      self = .dismissing(candidate)
+      return true
+    }
+
+    mutating func closed(_ candidate: Panel) -> Bool {
+      guard case .dismissing(let current) = self, current === candidate else { return false }
+      self = .idle
+      return true
+    }
+  }
+
+  static var onOpen: ((Notice) -> Void)?
   static var isOn: Bool {
     get { !UserDefaults.standard.bool(forKey: "noticesOff") }
-    set { UserDefaults.standard.set(!newValue, forKey: "noticesOff") }
+    set {
+      UserDefaults.standard.set(!newValue, forKey: "noticesOff")
+      if !newValue {
+        queue.removeAll()
+        if let panel { dismiss(panel) }
+      }
+    }
   }
-  private(set) static var panel: NSPanel?
+  private static var presentation = Presentation<NSPanel>.idle
+  static var panel: NSPanel? { presentation.panel }
   private static var queue: [Notice] = []
 
   static func post(_ n: Notice) {
     guard isOn else { return }
     queue.append(n)
-    if panel == nil { next() }
+    next()
   }
 
   private static func next() {
-    guard !queue.isEmpty, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
-    let n = queue.removeFirst()
+    guard isOn, panel == nil, !queue.isEmpty, let screen = NSScreen.main ?? NSScreen.screens.first else { return }
     let size = NSSize(width: 460, height: 230)
     let f = screen.visibleFrame
     let p = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: f.maxY - size.height, width: size.width, height: size.height),
@@ -40,25 +84,32 @@ enum Herald {
     p.isOpaque = false; p.backgroundColor = .clear; p.hasShadow = false
     p.level = .statusBar; p.hidesOnDeactivate = false; p.isReleasedWhenClosed = false
     p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
-    let host = NSHostingView(rootView: HeraldView(notice: n, open: { dismiss(); onOpen?(n.id) }, close: { dismiss() }))
+    guard presentation.show(p) else { return }
+    let notice = queue.removeFirst()
+    let host = NSHostingView(rootView: HeraldView(notice: notice, open: { [weak p] in
+      guard let p, dismiss(p) else { return }
+      onOpen?(notice)
+    }, close: { [weak p] in if let p { dismiss(p) } }))
     host.wantsLayer = true
     p.contentView = host
     p.orderFrontRegardless()
-    panel = p
-    if n.status == .approved || n.party {
+    if notice.status == .approved || notice.party {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.28) { burst(in: host, at: CGPoint(x: size.width / 2, y: size.height - 46)) }
     }
     // A merge plays this on top of its own sound: the two together are the party.
-    Feel.play(n.status == .approved ? .approved : n.status == .blocked ? .blocked : n.tint != nil ? .asked : .news)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 7) { if panel === p { dismiss() } }
+    Feel.play(notice.status == .approved ? .approved : notice.status == .blocked ? .blocked : notice.tint != nil ? .asked : .news)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak p] in if let p { dismiss(p) } }
   }
 
-  static func dismiss() {
-    guard let p = panel else { return }
-    panel = nil
-    NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; p.animator().alphaValue = 0 }, completionHandler: {
-      Task { @MainActor in p.close(); next() }
+  @discardableResult private static func dismiss(_ target: NSPanel) -> Bool {
+    guard presentation.dismiss(target) else { return false }
+    NSAnimationContext.runAnimationGroup({ $0.duration = 0.25; target.animator().alphaValue = 0 }, completionHandler: {
+      Task { @MainActor in
+        target.close()
+        if presentation.closed(target) { next() }
+      }
     })
+    return true
   }
 
   /// A short burst of confetti out of the pill.
@@ -138,7 +189,7 @@ struct HeraldView: View {
       .opacity(shown.v ? 1 : 0)
       .animation(.spring(response: 0.5, dampingFraction: 0.62), value: shown.v)
       .animation(.easeOut(duration: 0.15), value: hover.v)
-      .help("Click to open the pull request")
+      .help(notice.opensReviews ? "Click to open reviews" : "Click to open the pull request")
       Spacer()
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
