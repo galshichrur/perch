@@ -43,9 +43,9 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 |---|---|---|---|---|
 | **Day 1** | **X (Post #1)** + **Show HN** | Main launch: native Swift Mac finish line for agent PRs | `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4` (on X) | First 100–500 stars + real feedback |
 | **Day 2** | **Reddit (`r/macapps`)** | Free MIT native Swift Mac menu bar PR reviewer | `perch-launch-2026/renders/perch-launch-2026-1080p60.mp4` | Mac power users + backlinks |
-| **Day 3** | **Reddit (`r/ClaudeAI`, `r/ClaudeCode`)** | Workflow post: stopping agent PR chaos + Proof Card | `docs/img/proof-card.webp` | Core ICP (Claude Code users) |
-| **Day 5** | **X (Post #2)** + **HN / Lobste.rs** | "Green checks lie" (`/blog/green-is-not-proof/`) | `docs/img/proof-card.webp` | Bookmarks + DM shares |
-| **Day 7** | **X (Post #3)** + **`r/Swift`** + **HN** | "347× faster builds, 78× lower idle CPU" (`/blog/gemini-4-neon-347x-faster/`) | `docs/img/gemini-4-neon-scorecard.png` | Viral engineering reach |
+| **Day 3** | **Reddit (`r/ClaudeAI`, `r/ClaudeCode`)** | Workflow post: stopping agent PR chaos + Proof Card | `brand/img/proof-card.webp` | Core ICP (Claude Code users) |
+| **Day 5** | **X (Post #2)** + **HN / Lobste.rs** | "Green checks lie" (`/blog/green-is-not-proof/`) | `brand/img/proof-card.webp` | Bookmarks + DM shares |
+| **Day 7** | **X (Post #3)** + **`r/Swift`** + **HN** | "347× faster builds, 78× lower idle CPU" (`/blog/gemini-4-neon-347x-faster/`) | `brand/img/gemini-4-neon-scorecard.png` | Viral engineering reach |
 | **Day 9** | **Directories & Awesome Lists** | Permanent SEO backlinks + AI citation consensus | 6 links / PRs listed below | Rank in Google & ChatGPT/Perplexity |
 | **Day 10** | **Borrowed Channels (DMs/Emails)** | 5 targeted dev newsletters & Mac/AI creators | Direct 4-sentence personal note | 5k–50k developer eyeballs |
 | **Day 12** | **Product Hunt** | Full launch backed by GitHub stars + testimonials from Days 1–10 | Launch video + screenshots | Sustained discovery spike |
@@ -122,7 +122,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 ---
 
-### 4. Reddit Post — `r/ClaudeAI` / `r/ClaudeCode` (Day 3 — Attach `docs/img/proof-card.webp`)
+### 4. Reddit Post — `r/ClaudeAI` / `r/ClaudeCode` (Day 3 — Attach `brand/img/proof-card.webp`)
 
 **Title:**
 > Green CI kept hiding skipped tests in my Claude Code PRs, so I built a free open-source Mac app to catch them and close the review loop
@@ -143,7 +143,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 ---
 
-### 5. X Post #2 — "Green Checks Lie" (Day 5 — Attach `docs/img/proof-card.webp`)
+### 5. X Post #2 — "Green Checks Lie" (Day 5 — Attach `brand/img/proof-card.webp`)
 *Formula: X2 Data-Point Hook | Goal: Bookmarks + DM shares*
 
 **Tweet 1 (248 chars):**
@@ -158,7 +158,7 @@ Never dump every channel on Day 1. Stagger launches so each wave builds GitHub s
 
 ---
 
-### 6. X Post #3 — "347× Faster Native Swift" (Day 7 — Attach `docs/img/gemini-4-neon-scorecard.png`)
+### 6. X Post #3 — "347× Faster Native Swift" (Day 7 — Attach `brand/img/gemini-4-neon-scorecard.png`)
 *Formula: X2/X3 Engineering Numbers | Goal: Reposts + Bookmarks | Also submit `/blog/gemini-4-neon-347x-faster/` to HN & `r/Swift`!*
 
 **Tweet 1 (255 chars):**
@@ -190,7 +190,7 @@ Live search proved Perch is missing from the exact third-party directories Googl
 5. **Product Hunt (Day 12):**
    - Tagline: `Every GitHub PR over the finish line, from your Mac menu bar` (60 chars)
    - Topics: Developer Tools, Mac, Open Source, GitHub, Artificial Intelligence
-   - Assets: `launch-video/renders/perch-launch-v2-1440p120.mp4` + `docs/img/app.webp` + `docs/img/proof-card.webp` + `docs/img/menubar.webp` + `docs/img/gemini-4-neon-scorecard.png`.
+   - Assets: `launch-video/renders/perch-launch-v2-1440p120.mp4` + `brand/img/app.webp` + `brand/img/proof-card.webp` + `brand/img/menubar.webp` + `brand/img/gemini-4-neon-scorecard.png`.
 
 ---
 

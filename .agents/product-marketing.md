@@ -50,7 +50,7 @@ Last updated: 2026-12-07
 ## Proof Points & Assets Ready to Use
 - Launch video (1440p 120fps): `launch-video/renders/perch-launch-v2-1440p120.mp4`
 - Flow demo video: `flow-video/renders/perch-flow.mp4`
-- 2.3.0 benchmark scorecard image: `docs/img/gemini-4-neon-scorecard.png`
+- 2.3.0 benchmark scorecard image: `brand/img/gemini-4-neon-scorecard.png`
 - Flagship blog posts:
   - `https://perchgit.com/blog/gemini-4-neon-347x-faster/` (347× faster builds, 78× lower idle CPU, 120 fps AppKit rewrite)
   - `https://perchgit.com/blog/green-is-not-proof/` (LinearB 8.1M PRs + METR study + Perch Proof Card)

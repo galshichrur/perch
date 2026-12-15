@@ -1,6 +1,6 @@
 // Draws every share picture from cards.html. Needs Playwright: run it from a folder that has it installed,
 //   node tools/brand/render.mjs [only-this-name]
-// Link cards go to docs/og (1200 by 630, what X, Slack, Discord and iMessage show). The rest go to the folder given
+// Link cards go to og/ in the perch-landing checkout next to this repository, or SITE if set (1200 by 630, what X, Slack, Discord and iMessage show). The rest go to the folder given
 // in KIT (profile header, avatar, square posts, the repository's social picture), default tools/brand/kit.
 import { chromium } from "playwright";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,6 +9,7 @@ import fs from "node:fs";
 
 const here = path.dirname(fileURLToPath(import.meta.url)), root = path.resolve(here, "../..");
 const page = pathToFileURL(path.join(here, "cards.html")).href;
+const site = process.env.SITE || path.join(root, "..", "perch-landing", "site");
 const kit = process.env.KIT || path.join(here, "kit");
 
 // name, title, sub, picture, then where the window sits: width, left, top (in 1200-card pixels)
@@ -52,8 +53,9 @@ async function draw(file, layout, w, h, title, sub, img, iw, ix, iy, jpg) {
   await p.close();
   console.log(path.relative(root, file));
 }
-for (const [name, title, sub, img, iw, ix, iy] of cards) if (!only || only === name)
-  await draw(path.join(root, "docs/og", name + ".jpg"), "wide", 1200, 630, title, sub, img, iw, ix, iy, true);
+// The site is one landing page now, so only the home card is drawn. The other cards stay here for when pages come back.
+for (const [name, title, sub, img, iw, ix, iy] of cards) if (name === "home" && (!only || only === name))
+  await draw(path.join(site, "og", name + ".jpg"), "wide", 1200, 630, title, sub, img, iw, ix, iy, true);
 for (const [name, layout, w, h, title, sub, img, iw, ix, iy] of extra) if (!only || only === name)
   await draw(path.join(kit, name + ".png"), layout, w, h, title, sub, img, iw, ix, iy, false);
 await b.close();

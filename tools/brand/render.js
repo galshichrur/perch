@@ -3,10 +3,11 @@
 //   cd tools/brand && npm i --no-save playwright@1.49.1 && npx playwright install chromium
 //   node render.js && python3 ico.py
 //
-// Writes the site pictures into docs/ (og/, icons) and the launch kit into brand/.
+// Writes the site pictures (og/, icons) into the perch-landing checkout next to this repository, or SITE if set,
+// and the launch kit into brand/.
 const { chromium } = require("playwright");
 const path = require("path");
-const here = __dirname, root = path.join(here, "..", ".."), docs = path.join(root, "docs"), kit = path.join(root, "brand");
+const here = __dirname, root = path.join(here, "..", ".."), docs = process.env.SITE || path.join(root, "..", "perch-landing", "site"), kit = path.join(root, "brand");
 const file = p => "file://" + path.join(here, p);
 
 const PAGES = {
@@ -22,7 +23,8 @@ const PAGES = {
 };
 
 const jobs = [];
-for (const [slug, p] of Object.entries(PAGES)) jobs.push([path.join(docs, "og", slug + ".jpg"), "wide", 1200, 630, p]);
+// The site is one landing page now, so only its card is drawn. The other cards stay here for when pages come back.
+for (const [slug, p] of Object.entries(PAGES)) if (slug === "home") jobs.push([path.join(docs, "og", slug + ".jpg"), "wide", 1200, 630, p]);
 jobs.push(
   [path.join(kit, "github-social-preview.png"), "wide", 1280, 640, {}],
   [path.join(kit, "x-header.png"), "header", 1500, 500, {}],
@@ -69,6 +71,6 @@ const icons = [
     console.log("wrote", path.relative(root, out));
   }
   require("fs").copyFileSync(path.join(here, "favicon.svg"), path.join(docs, "icon.svg"));
-  console.log("wrote docs/icon.svg");
+  console.log("wrote", path.join(docs, "icon.svg"));
   await b.close();
 })();

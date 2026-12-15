@@ -1,10 +1,10 @@
 # Perch launch kit
 
-Pictures for sharing Perch. Every one is made from `tools/brand/cards.html` and the real app screenshots in `docs/img`. To change the text or make them again, see `tools/brand/render.js`.
+Pictures for sharing Perch. Every one is made from `tools/brand/cards.html` and the real app screenshots in `brand/img`. To change the text or make them again, see `tools/brand/render.js`.
 
 ## Link previews (nothing to do)
 
-Every page of perchgit.com has its own 1200 x 630 preview in `docs/og/`. X, Discord, Slack, WhatsApp, iMessage, Telegram, LinkedIn, Facebook and Reddit show it by themselves when you paste a link.
+The perchgit.com landing page has its own 1200 x 630 preview in `site/og/` of the [perch-landing](https://github.com/galshichrur/perch-landing) repository. X, Discord, Slack, WhatsApp, iMessage, Telegram, LinkedIn, Facebook and Reddit show it by themselves when you paste a link.
 
 ## Upload these by hand
 
